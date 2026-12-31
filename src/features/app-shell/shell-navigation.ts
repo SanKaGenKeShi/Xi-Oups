@@ -10,6 +10,8 @@ import type { ConsistencyIssue, SceneTimelineEntry } from '../../core/consistenc
 import type { SuggestionBlock } from '../../core/diff/suggestion-block';
 import type { ExportManuscript } from '../../core/export/export-options';
 import type { WebNovelSplitResult } from '../../core/export/web-novel-adapter';
+import type { InlineAnnotation } from '../../core/manuscript/annotation-model';
+import type { PlotLine } from '../../core/outline/plot-line';
 import type { ItemCard } from '../../core/item/item-card';
 import type { PossessionEvent } from '../../core/item/possession-stream';
 import type { ActBlueprint, SceneCard } from '../../core/outline/scene-card';
@@ -23,7 +25,10 @@ import type { KeymapBindingView } from '../editor/editor-ui';
 import type { ExportFormatId, ExportLayoutOptions, WebNovelExportOptions } from '../export/ExportPanel';
 import type { SnapshotListItem } from '../history/snapshot-ui';
 import type { OutlineCardViewMode, OutlineViewMode } from '../outline/OutlinePanel';
+import type { OutlineGenerationConfirmation, OutlineGenerationRequestPayload } from '../outline/OutlineGenerationPanel';
+import type { PlotLineCreateDraft } from '../outline/PlotLinePanel';
 import type { CharacterOption } from '../outline/SceneCardEditor';
+import type { AnnotationSelection } from '../interaction/annotation-editor';
 import type { CredentialProviderStatus, EditorPaperSettings } from '../settings/SettingsPanel';
 import type {
   DailyGoalState,
@@ -40,6 +45,7 @@ import type {
   PacingPoint,
   TimelineEventInput,
 } from '../visualization';
+import type { SettingNetworkEntity, SettingNetworkReference } from '../visualization/setting-network-graph';
 import type { WorldEntrySummary } from '../world/WorldPanel';
 import type { ThemeName } from '../app-state/store-types';
 import type { ReviewQueueItem } from '../interaction';
@@ -67,10 +73,12 @@ export const SHELL_VIEWS: readonly { readonly id: ShellViewId; readonly label: s
   { id: 'settings', label: '设置' },
 ];
 
-export type WorldCardTab = 'overview' | 'items' | 'locations' | 'factions' | 'terms';
-export type ReviewTab = 'consistency' | 'queue' | 'report' | 'dialogue';
-export type VisualizationTab = 'none' | 'graph' | 'timeline' | 'appearance' | 'pacing';
+export type WorldCardTab = 'overview' | 'items' | 'locations' | 'factions' | 'terms' | 'network';
+export type ReviewTab = 'consistency' | 'queue' | 'report' | 'dialogue' | 'annotations';
+export type VisualizationTab = 'none' | 'graph' | 'timeline' | 'appearance' | 'pacing' | 'setting-network';
 export type SettingsTab = 'settings' | 'prompts' | 'automation';
+export type CharacterCardTab = 'card' | 'import-export';
+export type OutlineSubTab = 'outline' | 'plot-lines' | 'generation';
 
 export interface ShellOutlineData {
   readonly sceneCard: SceneCard | null;
@@ -92,6 +100,14 @@ export interface ShellOutlineData {
   ) => void;
   readonly onReorderNodes?: (draggedNodeId: string, targetNodeId: string) => void;
   readonly onChangeNodeStatus?: (nodeId: string, status: NodeStatus) => void;
+  readonly plotLines?: readonly PlotLine[];
+  readonly onCreatePlotLine?: (draft: PlotLineCreateDraft) => void;
+  readonly onUpdatePlotLine?: (plotLine: PlotLine) => void;
+  readonly onAttachScene?: (plotLineId: string, nodeId: string) => void;
+  readonly onDetachScene?: (plotLineId: string, nodeId: string) => void;
+  readonly onRequestStepDraft?: (request: OutlineGenerationRequestPayload) => void;
+  readonly onConfirmStepDraft?: (confirmation: OutlineGenerationConfirmation) => void;
+  readonly onRejectStepDraft?: (stepId: OutlineGenerationConfirmation['stepId']) => void;
 }
 
 export interface ShellWorldData {
@@ -153,6 +169,13 @@ export interface ShellReviewData {
   readonly onDialogueCandidateSelected?: (candidate: string, score: VoiceConsistencyScore) => void;
   readonly onDialogueSubmitSuggestion?: (suggestion: SuggestionBlock) => void;
   readonly onDialogueLocalError?: (message: string) => void;
+  readonly annotations?: readonly InlineAnnotation[];
+  readonly annotationSelection?: AnnotationSelection;
+  readonly annotationAuthor?: string;
+  readonly onCreateAnnotation?: (annotation: InlineAnnotation) => void;
+  readonly onUpdateAnnotation?: (annotation: InlineAnnotation) => void;
+  readonly onDeleteAnnotation?: (annotationId: string) => void;
+  readonly onJumpToAnnotation?: (target: import('../interaction/annotation-ui').AnnotationJumpTarget) => void;
 }
 
 export interface ShellHistoryData {
@@ -227,6 +250,11 @@ export interface ShellVisualizationData {
   readonly onGraphDisplayModeChange?: (displayMode: 'public' | 'true') => void;
   readonly onPageChange?: (page: { actId: string | null; sequenceId: string | null }) => void;
   readonly onEventSelect?: (eventId: string) => void;
+  readonly settingNetworkEntities?: readonly SettingNetworkEntity[];
+  readonly settingNetworkReferences?: readonly SettingNetworkReference[];
+  readonly settingNetworkMaxNodes?: number;
+  readonly settingNetworkShowMiniMap?: boolean;
+  readonly onSelectSettingEntity?: (entityId: string) => void;
 }
 
 export function characterOptionsFromCards(

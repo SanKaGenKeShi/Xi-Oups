@@ -275,7 +275,7 @@ fn next_entity_version(
     Ok(maximum + 1)
 }
 
-/// 真源先原子 move 到回收站，再清理索引并写事件；任一步失败不留下半删除状态。
+/// 任一步失败不留下半删除状态。
 pub fn soft_delete_scene(
     project_id: &str,
     original_relative_path: &str,

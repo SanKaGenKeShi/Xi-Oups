@@ -701,6 +701,52 @@ export const TestProviderConnectionResultSchema = z.strictObject({
 });
 export type TestProviderConnectionResult = z.infer<typeof TestProviderConnectionResultSchema>;
 
+export const DraftRecoveryStatusSchema = z.enum(['unchanged', 'modified', 'missing', 'conflict']);
+export type DraftRecoveryStatus = z.infer<typeof DraftRecoveryStatusSchema>;
+
+export const DraftRecoveryCandidatePayloadSchema = z.strictObject({
+  projectId: z.string().min(1),
+  sceneRelativePath: SafeRelativePathSchema,
+  markedAt: z.string(),
+  status: DraftRecoveryStatusSchema,
+  currentHash: z.string().nullable(),
+  markerHash: z.string(),
+});
+export type DraftRecoveryCandidatePayload = z.infer<typeof DraftRecoveryCandidatePayloadSchema>;
+
+export const ListDraftRecoveryCandidatesArgsSchema = z.strictObject({
+  dataDirectory: z.string().min(1),
+});
+export type ListDraftRecoveryCandidatesArgs = z.infer<typeof ListDraftRecoveryCandidatesArgsSchema>;
+
+export const ListDraftRecoveryCandidatesResultSchema = z.array(DraftRecoveryCandidatePayloadSchema);
+export type ListDraftRecoveryCandidatesResult = z.infer<typeof ListDraftRecoveryCandidatesResultSchema>;
+
+export const ApplySnapshotRetentionPolicyArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  maxCountPerScene: z.number().int().positive().optional(),
+  retainDays: z.number().int().nonnegative().optional(),
+  keepLocked: z.boolean().optional(),
+});
+export type ApplySnapshotRetentionPolicyArgs = z.infer<typeof ApplySnapshotRetentionPolicyArgsSchema>;
+
+export const ApplySnapshotRetentionPolicyResultSchema = z.strictObject({
+  removedCount: z.number().int().nonnegative(),
+  remainingCount: z.number().int().nonnegative(),
+  removedSnapshotIds: z.array(StableIdSchema),
+});
+export type ApplySnapshotRetentionPolicyResult = z.infer<typeof ApplySnapshotRetentionPolicyResultSchema>;
+
+export const SetSnapshotLockArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  snapshotId: StableIdSchema,
+  locked: z.boolean(),
+});
+export type SetSnapshotLockArgs = z.infer<typeof SetSnapshotLockArgsSchema>;
+
+export const SetSnapshotLockResultSchema = z.boolean();
+export type SetSnapshotLockResult = z.infer<typeof SetSnapshotLockResultSchema>;
+
 export interface PlatformCommandContract {
   check_backend_connection: {
     args: CheckBackendConnectionArgs;
@@ -846,6 +892,18 @@ export interface PlatformCommandContract {
     args: TestProviderConnectionArgs;
     result: TestProviderConnectionResult;
   };
+  list_draft_recovery_candidates: {
+    args: ListDraftRecoveryCandidatesArgs;
+    result: ListDraftRecoveryCandidatesResult;
+  };
+  apply_snapshot_retention_policy: {
+    args: ApplySnapshotRetentionPolicyArgs;
+    result: ApplySnapshotRetentionPolicyResult;
+  };
+  set_snapshot_lock: {
+    args: SetSnapshotLockArgs;
+    result: SetSnapshotLockResult;
+  };
 }
 
 export type PlatformCommandName = keyof PlatformCommandContract;
@@ -882,6 +940,9 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'list_project_snapshots',
   'export_manuscript_file',
   'export_manuscript_file_bytes',
+  'list_draft_recovery_candidates',
+  'apply_snapshot_retention_policy',
+  'set_snapshot_lock',
   'archive_project_backup',
   'check_index_integrity',
   'set_provider_secret',
@@ -929,6 +990,9 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   list_project_snapshots: ListProjectSnapshotsArgsSchema,
   export_manuscript_file: ExportManuscriptFileArgsSchema,
   export_manuscript_file_bytes: ExportManuscriptFileBytesArgsSchema,
+  list_draft_recovery_candidates: ListDraftRecoveryCandidatesArgsSchema,
+  apply_snapshot_retention_policy: ApplySnapshotRetentionPolicyArgsSchema,
+  set_snapshot_lock: SetSnapshotLockArgsSchema,
   archive_project_backup: ArchiveProjectBackupArgsSchema,
   check_index_integrity: CheckIndexIntegrityArgsSchema,
   set_provider_secret: SetProviderSecretArgsSchema,
@@ -968,6 +1032,9 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   list_project_snapshots: ListProjectSnapshotsResultSchema,
   export_manuscript_file: ExportManuscriptFileResultSchema,
   export_manuscript_file_bytes: ExportManuscriptFileBytesResultSchema,
+  list_draft_recovery_candidates: ListDraftRecoveryCandidatesResultSchema,
+  apply_snapshot_retention_policy: ApplySnapshotRetentionPolicyResultSchema,
+  set_snapshot_lock: SetSnapshotLockResultSchema,
   archive_project_backup: ArchiveProjectBackupResultSchema,
   check_index_integrity: CheckIndexIntegrityResultSchema,
   set_provider_secret: SetProviderSecretResultSchema,

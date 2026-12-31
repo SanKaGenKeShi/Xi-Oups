@@ -134,13 +134,13 @@ fn resolve_card_path(project_directory: &Path, relative_path: &str) -> Result<Pa
     Ok(resolved)
 }
 
-// 通过 project_id 查项目目录内的 project.json 获得真源位置，避免前端传入任意目录绕过项目边界。
 #[cfg(test)]
 thread_local! {
     static TEST_PROJECT_DIRECTORY: std::cell::RefCell<Option<PathBuf>> =
         const { std::cell::RefCell::new(None) };
 }
 
+// 按 project_id 解析目录，避免前端传入任意路径绕过项目边界。
 fn open_project_by_id(project_id: &str) -> Result<(rusqlite::Connection, PathBuf), String> {
     validate_uuid(project_id, "projectId")?;
     #[cfg(test)]

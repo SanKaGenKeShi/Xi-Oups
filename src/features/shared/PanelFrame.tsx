@@ -8,7 +8,6 @@ export interface PanelFrameProps {
   children?: ReactNode;
 }
 
-/** 提供统一面板头；只有无内容时才显示职责空状态，去掉骨架阶段的视觉噪声。 */
 export function PanelFrame({ title, scope, responsibilities, children }: PanelFrameProps) {
   const hasContent = children !== undefined && children !== null;
 

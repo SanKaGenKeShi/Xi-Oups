@@ -91,6 +91,12 @@ export const platformClient = {
     invokePlatformCommand('export_manuscript_file', args),
   exportManuscriptFileBytes: (args: PlatformCommandCall['export_manuscript_file_bytes']['args']) =>
     invokePlatformCommand('export_manuscript_file_bytes', args),
+  listDraftRecoveryCandidates: (args: PlatformCommandCall['list_draft_recovery_candidates']['args']) =>
+    invokePlatformCommand('list_draft_recovery_candidates', args),
+  applySnapshotRetentionPolicy: (args: PlatformCommandCall['apply_snapshot_retention_policy']['args']) =>
+    invokePlatformCommand('apply_snapshot_retention_policy', args),
+  setSnapshotLock: (args: PlatformCommandCall['set_snapshot_lock']['args']) =>
+    invokePlatformCommand('set_snapshot_lock', args),
   archiveProjectBackup: (args: PlatformCommandCall['archive_project_backup']['args']) =>
     invokePlatformCommand('archive_project_backup', args),
   checkIndexIntegrity: (args: PlatformCommandCall['check_index_integrity']['args']) =>

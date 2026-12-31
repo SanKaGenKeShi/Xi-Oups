@@ -1260,7 +1260,6 @@ pub fn validate_scene_relative_segments(relative_path: &str) -> std::io::Result<
     Ok(segments)
 }
 
-/// 将相对路径归一为项目目录内的绝对路径，并断言规范化后的前缀未逃逸基准目录。
 pub fn resolve_scene_path(project_directory: &Path, relative_path: &str) -> std::io::Result<PathBuf> {
     let segments = validate_scene_relative_segments(relative_path)?;
     let mut resolved = project_directory.to_path_buf();
@@ -1275,7 +1274,6 @@ pub fn resolve_scene_path(project_directory: &Path, relative_path: &str) -> std:
     Ok(resolved)
 }
 
-/// 检查候选相对路径是否在同一目录下与已有路径发生大小写 / NFD 规范等价碰撞。
 pub fn detect_scene_path_collision<'a>(
     candidate_path: &str,
     existing_paths: impl IntoIterator<Item = &'a str>,
@@ -1287,7 +1285,6 @@ pub fn detect_scene_path_collision<'a>(
         .map(ToString::to_string)
 }
 
-/// 创建或导入场景前校验路径合法性，并在项目目录与索引中检查 case-fold + NFD 等价碰撞。
 pub fn check_scene_path_available(
     connection: &rusqlite::Connection,
     project_id: &str,

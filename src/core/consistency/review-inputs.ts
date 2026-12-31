@@ -379,7 +379,6 @@ export function buildConsistencyCheckInput(bundle: ReviewBundleInput): Consisten
   });
 }
 
-/** 所有 P0 审稿规则由此统一求值，供 App.tsx 直接生成 ReviewPanel 与 ConsistencyIssueList 所需数据。 */
 export function buildReviewIssueSummary(
   bundle: ReviewBundleInput,
   policy: RulePolicy | undefined = (bundle as { policy?: RulePolicy }).policy,

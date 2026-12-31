@@ -13,6 +13,7 @@ import type { NodeStatus, StructureNode } from '../../core/workspace/project-mod
 import { useWorkspaceStore, type WorkspaceStore } from '../app-state/workspace-store';
 import type { PanelVisibility, SaveStatus as StoreSaveStatus, ThemeName } from '../app-state/store-types';
 import { AiAssistantPanel, AutomationRulePanel, ContextPreviewPane, PromptTemplatePanel } from '../ai';
+import { CardImportExportPanel } from '../characters/CardImportExportPanel';
 import { CharacterCardPanel } from '../characters';
 import type { CharacterCardChange } from '../characters/CharacterCardEditor';
 import { EditorPanel } from '../editor';
@@ -21,8 +22,11 @@ import type { EditorWritingMode, KeymapBindingView } from '../editor/editor-ui';
 import { ExportPanel } from '../export';
 import { HistoryPanel } from '../history';
 import type { SnapshotListItem } from '../history/snapshot-ui';
+import { AnnotationEditorPane } from '../interaction/annotation-editor';
 import { DialoguePolishReview, ReviewQueuePane, type ReviewQueueItem } from '../interaction';
+import { OutlineGenerationPanel } from '../outline/OutlineGenerationPanel';
 import { OutlinePanel } from '../outline';
+import { PlotLinePanel } from '../outline/PlotLinePanel';
 import { ReviewPanel, ReviewReportPane, type IssueLocationPayload } from '../review';
 import { SettingsPanel } from '../settings';
 import { StatsPanel } from '../stats';
@@ -36,6 +40,7 @@ import {
   type CharacterRelationInput,
   type TimelineEventInput,
 } from '../visualization';
+import { SettingNetworkGraph } from '../visualization/setting-network-graph';
 import { WorkspacePanel, type WorkspaceProjectOption } from '../workspace';
 import type { StructureTreeActions } from '../workspace/StructureTree';
 import type { SmartViewDefinition } from '../workspace/structure-helpers';
@@ -64,6 +69,8 @@ import {
   relationshipInputsFromCards,
   sceneTimelineEntriesFromNodes,
   timelineInputsFromNodes,
+  type CharacterCardTab,
+  type OutlineSubTab,
   type ReviewTab,
   type SettingsTab,
   type ShellExportData,
@@ -84,6 +91,8 @@ export type SaveStatus = StoreSaveStatus;
 export type ThemeMode = ThemeName;
 export type SidebarTab = 'context' | 'characters' | 'ai';
 export type {
+  CharacterCardTab,
+  OutlineSubTab,
   SettingsTab,
   ReviewTab,
   ShellExportData,
@@ -190,6 +199,24 @@ export interface AppShellProps {
   readonly automationRules?: readonly AutomationRule[];
   readonly onToggleAutomationRule?: (ruleId: string, enabled: boolean) => void;
   readonly onSaveAutomationRule?: (rule: AutomationRule) => void;
+  readonly cardImportExportItems?: readonly {
+    readonly kind: import('../characters/card-import-export').CardKind;
+    readonly card: import('../characters/card-import-export').AnyCard;
+  }[];
+  readonly onImportCards?: (
+    cards: readonly {
+      readonly kind: import('../characters/card-import-export').CardKind;
+      readonly card: import('../characters/card-import-export').AnyCard;
+    }[],
+  ) => void;
+  readonly onExportCards?: (
+    documents: readonly { readonly format: 'json' | 'markdown'; readonly text: string }[],
+  ) => void;
+  readonly settingNetworkEntities?: readonly import('../visualization/setting-network-graph').SettingNetworkEntity[];
+  readonly settingNetworkReferences?: readonly import('../visualization/setting-network-graph').SettingNetworkReference[];
+  readonly settingNetworkMaxNodes?: number;
+  readonly settingNetworkShowMiniMap?: boolean;
+  readonly onSelectSettingEntity?: (entityId: string) => void;
 }
 
 const saveStatusLabels: Record<SaveStatus, string> = {
@@ -205,12 +232,24 @@ const sidebarTabs: ReadonlyArray<{ id: SidebarTab; label: string }> = [
   { id: 'ai', label: 'AI' },
 ];
 
+const characterCardTabs: ReadonlyArray<{ id: CharacterCardTab; label: string }> = [
+  { id: 'card', label: '卡面分层' },
+  { id: 'import-export', label: '导入导出' },
+];
+
+const outlineSubTabs: ReadonlyArray<{ id: OutlineSubTab; label: string }> = [
+  { id: 'outline', label: '大纲与场景卡' },
+  { id: 'plot-lines', label: '情节线' },
+  { id: 'generation', label: '分步生成' },
+];
+
 const worldCardTabs: ReadonlyArray<{ id: WorldCardTab; label: string }> = [
   { id: 'overview', label: '设定库' },
   { id: 'items', label: '物品卡' },
   { id: 'locations', label: '地点卡' },
   { id: 'factions', label: '组织/势力卡' },
   { id: 'terms', label: '术语卡' },
+  { id: 'network', label: '设定关系网' },
 ];
 
 const reviewTabs: ReadonlyArray<{ id: ReviewTab; label: string }> = [
@@ -218,6 +257,7 @@ const reviewTabs: ReadonlyArray<{ id: ReviewTab; label: string }> = [
   { id: 'queue', label: '待确认队列' },
   { id: 'report', label: '综合审稿报告' },
   { id: 'dialogue', label: '对白打磨审阅' },
+  { id: 'annotations', label: '行内批注' },
 ];
 
 const settingsTabs: ReadonlyArray<{ id: SettingsTab; label: string }> = [
@@ -232,6 +272,7 @@ const visualizationTabs: ReadonlyArray<{ id: VisualizationTab; label: string }> 
   { id: 'timeline', label: '双轴时间线' },
   { id: 'appearance', label: '出场矩阵' },
   { id: 'pacing', label: '节奏曲线' },
+  { id: 'setting-network', label: '设定关系网' },
 ];
 
 const noopStructureActions: StructureTreeActions = {
@@ -318,6 +359,9 @@ export function AppShell({
   typewriterScrollEnabled,
   paragraphFadeEnabled,
   comparisonSourceText,
+  cardImportExportItems,
+  onImportCards,
+  onExportCards,
 }: AppShellProps) {
   // 结构持久化与快照读取由调用方持有真源；AppShell 只透传回调，不缓存第二份结构或快照列表。
   void onSaveStructure;
@@ -328,6 +372,8 @@ export function AppShell({
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(themeMode ?? workspaceStore.themeName);
   const [activeView, setActiveView] = useState<ShellViewId>(initialView);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>('characters');
+  const [activeCharacterCardTab, setActiveCharacterCardTab] = useState<CharacterCardTab>('card');
+  const [activeOutlineSubTab, setActiveOutlineSubTab] = useState<OutlineSubTab>('outline');
   const [activeWorldTab, setActiveWorldTab] = useState<WorldCardTab>('overview');
   const [activeReviewTab, setActiveReviewTab] = useState<ReviewTab>('consistency');
   const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTab>('settings');
@@ -509,6 +555,21 @@ export function AppShell({
       case 'outline':
         return (
           <div className="app-shell__view-stack">
+            <nav className="app-shell__sub-tabs" role="tablist" aria-label="大纲子视图">
+              {outlineSubTabs.map((tab) => (
+                <button
+                  className="app-shell__sub-tab"
+                  type="button"
+                  role="tab"
+                  key={tab.id}
+                  aria-selected={activeOutlineSubTab === tab.id}
+                  onClick={() => setActiveOutlineSubTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+            {activeOutlineSubTab === 'outline' && (
             <OutlinePanel
               nodes={nodes}
               selectedNodeId={selectedNodeId}
@@ -531,12 +592,46 @@ export function AppShell({
               onChangeNodeStatus={outline?.onChangeNodeStatus}
               disabled={outline?.onSceneCardChange === undefined}
             />
+            )}
+            {activeOutlineSubTab === 'plot-lines' && (
+              <PlotLinePanel
+                plotLines={outline?.plotLines ?? []}
+                nodes={nodes}
+                selectedNodeId={selectedNodeId}
+                onCreatePlotLine={outline?.onCreatePlotLine}
+                onUpdatePlotLine={outline?.onUpdatePlotLine}
+                onAttachScene={outline?.onAttachScene}
+                onDetachScene={outline?.onDetachScene}
+              />
+            )}
+            {activeOutlineSubTab === 'generation' && (
+              <OutlineGenerationPanel
+                onRequestStepDraft={outline?.onRequestStepDraft}
+                onConfirmStepDraft={outline?.onConfirmStepDraft}
+                onRejectStepDraft={outline?.onRejectStepDraft}
+              />
+            )}
             {visualizationStrip}
           </div>
         );
       case 'characters':
         return (
           <div className="app-shell__view-stack">
+            <nav className="app-shell__sub-tabs" role="tablist" aria-label="角色卡子视图">
+              {characterCardTabs.map((tab) => (
+                <button
+                  className="app-shell__sub-tab"
+                  type="button"
+                  role="tab"
+                  key={tab.id}
+                  aria-selected={activeCharacterCardTab === tab.id}
+                  onClick={() => setActiveCharacterCardTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+            {activeCharacterCardTab === 'card' && (
             <CharacterCardPanel
               cards={characterCards}
               stateEvents={stateEvents}
@@ -556,6 +651,15 @@ export function AppShell({
               onAddStateEvent={(event) => onAddStateEvent?.(event)}
               onDeleteStateEvent={(eventId) => onDeleteStateEvent?.(eventId)}
             />
+            )}
+            {activeCharacterCardTab === 'import-export' && (
+              <CardImportExportPanel
+                existingCards={cardImportExportItems}
+                disabled={onImportCards === undefined && onExportCards === undefined}
+                onImportCards={onImportCards}
+                onExportCards={onExportCards}
+              />
+            )}
             {visualizationStrip}
           </div>
         );
@@ -713,6 +817,19 @@ export function AppShell({
                   onLocalError={review.onDialogueLocalError}
                 />
               )}
+            {activeReviewTab === 'annotations' && currentSceneId !== null && (
+              <AnnotationEditorPane
+                sceneId={currentSceneId}
+                sceneText={activeSceneText}
+                annotations={review?.annotations ?? []}
+                selection={review?.annotationSelection}
+                currentAuthor={review?.annotationAuthor}
+                onCreateAnnotation={review?.onCreateAnnotation}
+                onUpdateAnnotation={review?.onUpdateAnnotation}
+                onDeleteAnnotation={review?.onDeleteAnnotation}
+                onJumpToAnnotation={review?.onJumpToAnnotation}
+              />
+            )}
           </div>
         );
       case 'history':
@@ -1078,6 +1195,15 @@ function VisualizationStrip({
         />
       )}
       {activeTab === 'pacing' && <PacingCurveChart points={visualizationData?.pacingPoints ?? []} />}
+      {activeTab === 'setting-network' && (
+        <SettingNetworkGraph
+          entities={visualizationData?.settingNetworkEntities ?? []}
+          references={visualizationData?.settingNetworkReferences ?? []}
+          maxNodes={visualizationData?.settingNetworkMaxNodes}
+          showMiniMap={visualizationData?.settingNetworkShowMiniMap}
+          onSelectEntity={visualizationData?.onSelectSettingEntity}
+        />
+      )}
     </section>
   );
 }

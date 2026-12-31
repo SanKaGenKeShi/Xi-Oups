@@ -40,9 +40,7 @@ export interface FormatKeymapOptions {
   bracketPairs?: readonly AutoBracketPair[];
   /** 预设扩展字段 escTransitions；未提供时 Esc 不触发流转。 */
   escTransitions?: readonly EscTransitionTarget[];
-  /** Esc 或角色名补全用的候选角色名（可来自 mentionEntries）。 */
   characterNames?: readonly string[];
-  /** 角色名补全触发字符，默认 "@"。 */
   completionPrefix?: string;
   /** 粘贴时是否按预设自动识别并规范化行元素，默认关闭以保留纯文本原样。 */
   classifyOnPaste?: boolean;
@@ -222,7 +220,7 @@ function applyPastedText(
 
 export function createPasteClassifier(options: FormatKeymapOptions) {
   return {
-    /** 供测试与非 DOM 宿主直接调用；纯文本按预设行元素分类后写入。 */
+    /** 非 DOM 宿主没有 paste 事件，须由调用方传入纯文本。 */
     handlePlainTextPaste: (editorView: EditorView, pastedText: string): boolean =>
       applyPastedText(editorView, pastedText, options),
     domHandlers: EditorView.domEventHandlers({

@@ -137,7 +137,6 @@ export function serializeCardsToJson(
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
-/** 逐行 key: value 与缩进列表是 Markdown 卡面的可逆映射；不把用户正文当模板编译。 */
 export function serializeCardToMarkdown(
   kind: CardKind,
   card: AnyCard,

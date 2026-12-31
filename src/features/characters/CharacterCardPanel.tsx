@@ -34,7 +34,6 @@ export interface CharacterCardPanelProps {
     displayName: string,
   ) => void;
   readonly onDeriveCharacter?: (sourceCharacterId: string, displayName: string) => void;
-  /** 角色体检数据由父层传入，未提供时只展示完成度概览。 */
   readonly appearanceRowsByCharacter?: Readonly<Record<string, readonly CharacterAppearanceRow[]>>;
   readonly disabled?: boolean;
   readonly onSelectCharacter: (characterId: string) => void;

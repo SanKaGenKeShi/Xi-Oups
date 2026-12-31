@@ -99,9 +99,7 @@ export interface DualAxisEvent {
   narrativeOrder: number;
   storyTick: number | null;
   storyTimeRange: string;
-  /** 叙事顺序映射到绘图时间轴的毫秒坐标，用于右轴对照。 */
   narrativeMillis: number;
-  /** 故事时间刻度映射到绘图时间轴的毫秒坐标，null 表示无绝对刻度。 */
   storyMillis: number | null;
   actId: string | null;
   sequenceId: string | null;

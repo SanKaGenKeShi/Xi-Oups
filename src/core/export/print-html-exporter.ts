@@ -100,10 +100,7 @@ function renderPrintToc(entries: ReturnType<typeof flattenExportEntries>): strin
   return `<nav id="xiopus-print-toc" aria-label="目录">\n<h2>目录</h2>\n<ol>\n${items}\n</ol>\n</nav>`;
 }
 
-/**
- * 生成交给 WebView2/WKWebView 系统打印 API 的自包含 HTML；
- * 不使用 window.print()，不引用脚本或外链资源。
- */
+/** 不使用 window.print()，不引用脚本或外链资源。 */
 export function exportPrintHtml(
   manuscript: ExportManuscript,
   options: PrintHtmlOptions = {},

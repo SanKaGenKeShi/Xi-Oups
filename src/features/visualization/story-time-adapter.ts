@@ -34,7 +34,6 @@ export interface DualAxisTimelinePreparedProps extends DualAxisTimelineProps {
   conflictEvents: StoryTimeConflict[];
 }
 
-/** 把结构树、场景卡与状态事件流一键装配为共用故事时间源的输入。 */
 export function createStoryTimeSourceInput(input: StoryTimeAdapterInput): StoryTimeSourceInput {
   return {
     structureNodes: input.structureNodes,

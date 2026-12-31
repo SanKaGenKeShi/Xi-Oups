@@ -152,6 +152,22 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
   ],
   export_manuscript_file: 'D:/导出/长夜录.md',
   export_manuscript_file_bytes: 'D:/导出/长夜录.docx',
+  list_draft_recovery_candidates: [
+    {
+      projectId,
+      sceneRelativePath: sceneRelativePath,
+      markedAt: timestamp,
+      status: 'modified',
+      currentHash: contentHash,
+      markerHash: '1111',
+    },
+  ],
+  apply_snapshot_retention_policy: {
+    removedCount: 2,
+    remainingCount: 8,
+    removedSnapshotIds: [snapshotId],
+  },
+  set_snapshot_lock: true,
   archive_project_backup: 'D:/备份/长夜录.zip',
   check_index_integrity: { consistent: true, discrepancyCount: 0, detail: '索引与正文一致' },
   set_provider_secret: { providerId: 'deepseek', status: 'configured' },
@@ -248,7 +264,7 @@ afterEach(() => {
 
 describe('IPC 命令契约与入参校验', () => {
   it('全部声明命令均有入参与返回 schema', () => {
-    expect(PLATFORM_COMMAND_NAMES).toHaveLength(36);
+    expect(PLATFORM_COMMAND_NAMES).toHaveLength(39);
   });
 
   it('按命令名发送参数并返回经校验的结果', async () => {
@@ -429,6 +445,9 @@ describe('IPC 命令契约与入参校验', () => {
       targetPath: 'D:/导出/长夜录.docx',
       contentBase64: 'UEsDBAoAAAA=',
     });
+    await platformClient.listDraftRecoveryCandidates({ dataDirectory: 'D:/应用数据/XiOpus' });
+    await platformClient.applySnapshotRetentionPolicy({ projectId });
+    await platformClient.setSnapshotLock({ projectId, snapshotId, locked: true });
     await platformClient.archiveProjectBackup({
       projectId,
       targetPath: 'D:/备份/长夜录.zip',
@@ -466,6 +485,9 @@ describe('IPC 命令契约与入参校验', () => {
       'list_project_snapshots',
       'export_manuscript_file',
       'export_manuscript_file_bytes',
+      'list_draft_recovery_candidates',
+      'apply_snapshot_retention_policy',
+      'set_snapshot_lock',
       'archive_project_backup',
       'check_index_integrity',
       'set_provider_secret',
@@ -1052,6 +1074,65 @@ describe('F11.4 外部导入与 F10.1 字数统计', () => {
       period: 'year' as never,
     })).rejects.toBeInstanceOf(PlatformCommandValidationError);
     expect(recordedCalls).toHaveLength(0);
+  });
+});
+
+describe('草稿恢复候选、快照保留策略与锁定', () => {
+  it('草稿恢复候选返回状态、当前哈希与可空哈希且拒绝额外秘密字段', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    const candidates = await platformClient.listDraftRecoveryCandidates({
+      dataDirectory: 'D:/应用数据/XiOpus',
+    });
+    expect(candidates[0]).toEqual({
+      projectId,
+      sceneRelativePath,
+      markedAt: timestamp,
+      status: 'modified',
+      currentHash: contentHash,
+      markerHash: '1111',
+    });
+    expect(recordedCalls[0].args).toEqual({ dataDirectory: 'D:/应用数据/XiOpus' });
+
+    mockIPC(() => [{
+      projectId,
+      sceneRelativePath,
+      markedAt: timestamp,
+      status: 'conflict',
+      currentHash: null,
+      markerHash: '1111',
+      secret: 'sk-leak',
+    }]);
+    await expect(platformClient.listDraftRecoveryCandidates({ dataDirectory: 'D:/应用数据/XiOpus' }))
+      .rejects.toMatchObject({ direction: 'result', commandName: 'list_draft_recovery_candidates' });
+  });
+
+  it('保留策略可选参数与锁定开关校验入参', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    expect(await platformClient.applySnapshotRetentionPolicy({
+      projectId,
+      maxCountPerScene: 10,
+      retainDays: 7,
+      keepLocked: true,
+    })).toEqual({
+      removedCount: 2,
+      remainingCount: 8,
+      removedSnapshotIds: [snapshotId],
+    });
+    expect(recordedCalls[0].args).toEqual({
+      projectId,
+      maxCountPerScene: 10,
+      retainDays: 7,
+      keepLocked: true,
+    });
+
+    expect(await platformClient.setSnapshotLock({ projectId, snapshotId, locked: true })).toBe(true);
+    await expect(platformClient.applySnapshotRetentionPolicy({ projectId, maxCountPerScene: 0 }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.setSnapshotLock({ projectId, snapshotId: 'bad-id', locked: true }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(2);
   });
 });
 

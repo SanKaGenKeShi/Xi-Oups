@@ -46,6 +46,13 @@ import { FactionCardSchema, type FactionCard } from './core/world/faction-card';
 import { LocationCardSchema, type LocationCard } from './core/world/location-card';
 import { TermCardSchema, type TermCard } from './core/world/term-card';
 import { WorldRuleSchema, type WorldRule } from './core/world/world-rules';
+import { PlotLineSchema, type PlotLine } from './core/outline/plot-line';
+import { computeAnchorHash, InlineAnnotationSchema, type InlineAnnotation } from './core/manuscript/annotation-model';
+import { parseCardImportText, resolveCardImport, type AnyCard, type CardKind } from './features/characters/card-import-export';
+import type { OutlineGenerationConfirmation, OutlineGenerationRequestPayload } from './features/outline/OutlineGenerationPanel';
+import type { PlotLineCreateDraft } from './features/outline/PlotLinePanel';
+import type { SettingNetworkEntity, SettingNetworkReference } from './features/visualization/setting-network-graph';
+import { DEFAULT_SNAPSHOT_RETENTION_POLICY, isSnapshotLockToggleAllowed } from './features/history/snapshot-ui';
 import {
   NODE_STATUS_LABELS,
   formatChineseProjectPath,
@@ -54,6 +61,7 @@ import {
   type StructureTreeActions,
 } from './features/workspace';
 import { ForeshadowBoard } from './features/outline';
+import { SnapshotHistoryPanel } from './features/history/SnapshotHistoryPanel';
 import { ProjectWizardPanel } from './features/workspace/ProjectWizardPanel';
 import { MentionHoverCard } from './features/interaction/mention-hover-card';
 import { buildMentionLookup, createMentionRegex, findMentionsInRanges } from './features/editor-infra/mention-decoration';
@@ -163,6 +171,8 @@ interface CardBundle {
   readonly factionCards: readonly FactionCard[];
   readonly worldRules: readonly WorldRule[];
   readonly termCards: readonly TermCard[];
+  readonly plotLines: readonly PlotLine[];
+  readonly annotations: readonly InlineAnnotation[];
   readonly suppressedReviewKeys: readonly string[];
   readonly promptTemplates?: readonly PromptTemplate[];
   readonly automationRules?: readonly AutomationRule[];
@@ -204,6 +214,8 @@ const EMPTY_CARD_BUNDLE: CardBundle = {
   factionCards: [],
   worldRules: [],
   termCards: [],
+  plotLines: [],
+  annotations: [],
   suppressedReviewKeys: [],
 };
 
@@ -283,6 +295,8 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
   const factionCards: FactionCard[] = [];
   const worldRules: WorldRule[] = [];
   const termCards: TermCard[] = [];
+  const plotLines: PlotLine[] = [];
+  const annotations: InlineAnnotation[] = [];
   const promptTemplates: PromptTemplate[] = [];
   const automationRules: AutomationRule[] = [];
   const stateEvents: StateEvent[] = [];
@@ -382,6 +396,18 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
         else invalidCount += 1;
         break;
       }
+      case 'plot_line': {
+        const parsed = PlotLineSchema.safeParse(content);
+        if (parsed.success) plotLines.push(parsed.data);
+        else invalidCount += 1;
+        break;
+      }
+      case 'annotation': {
+        const parsed = InlineAnnotationSchema.safeParse(content);
+        if (parsed.success) annotations.push(parsed.data);
+        else invalidCount += 1;
+        break;
+      }
       case 'prompt_template': {
         const parsed = PromptTemplateSchema.safeParse(content);
         if (parsed.success) promptTemplates.push(parsed.data);
@@ -424,6 +450,8 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
       factionCards,
       worldRules,
       termCards,
+      plotLines,
+      annotations,
       suppressedReviewKeys,
       promptTemplates,
       automationRules,
@@ -973,6 +1001,8 @@ function App() {
       ...bundle.factionCards.map((card) => ({ cardType: 'faction', card: card as unknown as Record<string, unknown> })),
       ...bundle.worldRules.map((card) => ({ cardType: 'world_rule', card: card as unknown as Record<string, unknown> })),
       ...bundle.termCards.map((card) => ({ cardType: 'term', card: card as unknown as Record<string, unknown> })),
+      ...bundle.plotLines.map((card) => ({ cardType: 'plot_line', card: card as unknown as Record<string, unknown> })),
+      ...bundle.annotations.map((card) => ({ cardType: 'annotation', card: card as unknown as Record<string, unknown> })),
       { cardType: 'state_events', card: { events: bundle.stateEvents } as unknown as Record<string, unknown> },
       { cardType: 'possession_events', card: { events: bundle.possessionEvents } as unknown as Record<string, unknown> },
       { cardType: 'review_suppressions', card: { suppressedKeys: bundle.suppressedReviewKeys } as unknown as Record<string, unknown> },
@@ -1308,7 +1338,16 @@ function App() {
 
 
   useEffect(() => {
+    workspaceStore.loadFromStorage();
     let isMounted = true;
+    platformClient
+      .listDraftRecoveryCandidates({ dataDirectory: '.' })
+      .then((candidates) => {
+        if (isMounted && candidates.length > 0) {
+          setUncleanDraftNotice(`检测到 ${candidates.length} 条未正常关闭的场景草稿标记`);
+        }
+      })
+      .catch(() => {});
     platformClient
       .checkBackendConnection()
       .then((result) => {
@@ -1376,6 +1415,10 @@ function App() {
       isMounted = false;
     };
   }, [openProject]);
+
+  useEffect(() => {
+    workspaceStore.saveToStorage();
+  }, [workspaceStore.themeName, workspaceStore.editorPaper, workspaceStore.dailyGoalWords, workspaceStore.dailyRecords]);
 
   useEffect(() => {
     const flushBeforeUnload = () => {
@@ -2542,6 +2585,198 @@ function App() {
   const hasStatusError =
     backendProbe.errorText !== null || saveErrorText !== null || aiErrorText !== null;
 
+  const cardImportExportItems: readonly { readonly kind: CardKind; readonly card: AnyCard }[] = useMemo(() => [
+    ...cardBundle.characterCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'character', card })),
+    ...Object.values(cardBundle.sceneCards).map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'scene', card })),
+    ...cardBundle.itemCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'item', card })),
+    ...cardBundle.locationCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'location', card })),
+    ...cardBundle.factionCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'faction', card })),
+    ...cardBundle.worldRules.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'worldRule', card })),
+  ], [cardBundle]);
+
+  const settingNetworkEntities: readonly SettingNetworkEntity[] = useMemo(() => [
+    ...cardBundle.characterCards.map((card) => ({ entityId: card.id, displayName: card.canonicalName, kind: 'character' as const })),
+    ...cardBundle.locationCards.map((card) => ({ entityId: card.locationId, displayName: card.canonicalName, kind: 'location' as const })),
+    ...cardBundle.factionCards.map((card) => ({ entityId: card.factionId, displayName: card.shortName, kind: 'faction' as const })),
+    ...cardBundle.itemCards.map((card) => ({ entityId: card.id, displayName: card.name, kind: 'item' as const })),
+  ], [cardBundle.characterCards, cardBundle.factionCards, cardBundle.itemCards, cardBundle.locationCards]);
+
+  const settingNetworkReferences: readonly SettingNetworkReference[] = useMemo(() => [
+    ...cardBundle.factionCards.flatMap((faction) => faction.coreMemberIds.map((characterId) => ({
+      referenceId: `${faction.factionId}-member-${characterId}`,
+      sourceEntityId: faction.factionId,
+      targetEntityId: characterId,
+      relationLabel: '核心成员',
+    }))),
+    ...cardBundle.factionCards.flatMap((faction) => faction.relations.map((relation) => ({
+      referenceId: `${faction.factionId}-rel-${relation.targetFactionId}`,
+      sourceEntityId: faction.factionId,
+      targetEntityId: relation.targetFactionId,
+      relationLabel: relation.stance,
+    }))),
+    ...cardBundle.itemCards.flatMap((item) => item.references.characterIds.map((characterId) => ({
+      referenceId: `${item.id}-ref-${characterId}`,
+      sourceEntityId: item.id,
+      targetEntityId: characterId,
+      relationLabel: '关联角色',
+    }))),
+  ], [cardBundle.factionCards, cardBundle.itemCards]);
+
+  const handleImportCards = useCallback((incoming: readonly { readonly kind: CardKind; readonly card: AnyCard }[]) => {
+    const preview = parseCardImportText(JSON.stringify({ format: 'xiopus-card-bundle', version: 1, cards: incoming }), cardImportExportItems);
+    const resolutionByCardId: Record<string, 'skip' | 'overwrite' | 'keepBoth'> = {};
+    for (const conflict of preview.conflicts) {
+      resolutionByCardId[conflict.cardId] = 'skip';
+    }
+    const resolved = resolveCardImport(preview, cardImportExportItems, resolutionByCardId);
+    if (resolved.accepted.length === 0) {
+      setSlotStatusText(`导入预览：${preview.conflicts.length} 条冲突已跳过，无新卡片写入`);
+      return;
+    }
+    setCardBundle((previous) => {
+      const next = { ...previous };
+      for (const entry of resolved.accepted) {
+        switch (entry.kind) {
+          case 'character': next.characterCards = [...next.characterCards, entry.card as unknown as CharacterCard]; break;
+          case 'scene': next.sceneCards = { ...next.sceneCards, [(entry.card as unknown as SceneCard).nodeId]: entry.card as unknown as SceneCard }; break;
+          case 'item': next.itemCards = [...next.itemCards, entry.card as unknown as ItemCard]; break;
+          case 'location': next.locationCards = [...next.locationCards, entry.card as unknown as LocationCard]; break;
+          case 'faction': next.factionCards = [...next.factionCards, entry.card as unknown as FactionCard]; break;
+          case 'worldRule': next.worldRules = [...next.worldRules, entry.card as unknown as WorldRule]; break;
+        }
+      }
+      return next;
+    });
+    markCardsChanged();
+    const currentProject = projectRef.current;
+    if (currentProject !== null) {
+      void persistCardBundle(cardBundleRef.current, currentProject.projectId);
+    }
+    setSlotStatusText(`已导入 ${resolved.accepted.length} 张卡，跳过 ${preview.conflicts.length} 条冲突并落盘`);
+  }, [cardImportExportItems, markCardsChanged, persistCardBundle]);
+
+  const handleExportCards = useCallback((documents: readonly { readonly format: 'json' | 'markdown'; readonly text: string }[]) => {
+    const currentProject = projectRef.current;
+    if (currentProject === null || documents.length === 0) return;
+    void Promise.all(documents.map((document, index) =>
+      platformClient.exportManuscriptFile({
+        targetPath: `${currentProject.projectDirectory}/exports/cards-${index + 1}.${document.format === 'json' ? 'json' : 'md'}`,
+        content: document.text,
+      }),
+    )).then((paths) => setSlotStatusText(`卡片导出完成：${paths.join('、')}`))
+      .catch((error: unknown) => setSlotStatusText(`卡片导出失败：${String(error)}`));
+  }, []);
+
+  const handleCreatePlotLine = useCallback((draft: PlotLineCreateDraft) => {
+    const parsed = PlotLineSchema.safeParse(draft);
+    if (!parsed.success) {
+      setSlotStatusText(`情节线校验失败：${parsed.error.issues[0]?.message ?? '未知原因'}`);
+      return;
+    }
+    setCardBundle((previous) => ({ ...previous, plotLines: [...previous.plotLines, parsed.data] }));
+    markCardsChanged();
+    const currentProject = projectRef.current;
+    if (currentProject !== null) void persistCardBundle(cardBundleRef.current, currentProject.projectId);
+  }, [markCardsChanged, persistCardBundle]);
+
+  const handleUpdatePlotLine = useCallback((plotLine: PlotLine) => {
+    setCardBundle((previous) => ({
+      ...previous,
+      plotLines: previous.plotLines.map((entry) => (entry.plotLineId === plotLine.plotLineId ? plotLine : entry)),
+    }));
+    markCardsChanged();
+    const currentProject = projectRef.current;
+    if (currentProject !== null) void persistCardBundle(cardBundleRef.current, currentProject.projectId);
+  }, [markCardsChanged, persistCardBundle]);
+
+  const handleRequestStepDraft = useCallback((request: OutlineGenerationRequestPayload) => {
+    if (project === null) return;
+    void startAiStream({
+      operationId: uuidv7(),
+      projectId: project.projectId,
+      providerId: modelBySlot[request.stepId] ?? DEFAULT_AI_PROVIDER_ID,
+      taskKind: 'continue_writing',
+      slotId: request.stepId,
+      prompt: [request.instruction, request.delimiter, request.wrappedText].join('\n'),
+      onChunk: (chunk) => setStreamState((previous) => previous === null ? previous : { ...previous, draftText: previous.draftText + chunk.deltaText }),
+      onCompletion: (completion) => setSlotStatusText(`分步大纲草稿 ${request.stepId}：${completion.reason}（须人工确认后才写结构树）`),
+    }).catch((error: unknown) => setAiErrorText(`分步大纲草稿失败：${String(error)}`));
+  }, [modelBySlot, project]);
+
+  const handleConfirmStepDraft = useCallback((confirmation: OutlineGenerationConfirmation) => {
+    if (activeSceneId === null || activeSuggestion !== null) return;
+    setActiveSuggestion(SuggestionBlockSchema.parse({
+      id: uuidv7(),
+      sceneId: activeSceneId,
+      originalText: activeSceneText,
+      suggestedText: confirmation.acceptedText,
+      status: 'pending',
+      origin: 'ai',
+      snapshotBeforeAcceptance: null,
+      acceptedText: null,
+    }));
+    setSlotStatusText(`分步草稿 ${confirmation.stepId} 已进入建议块审阅，人工采纳后才写真源`);
+  }, [activeSceneId, activeSceneText, activeSuggestion]);
+
+  const handleCreateAnnotation = useCallback((annotation: InlineAnnotation) => {
+    const normalized = annotation.anchorHash.length === 0
+      ? { ...annotation, anchorHash: computeAnchorHash(activeSceneText.slice(annotation.startOffset, annotation.endOffset)) }
+      : annotation;
+    const parsed = InlineAnnotationSchema.safeParse(normalized);
+    if (!parsed.success) return;
+    setCardBundle((previous) => ({ ...previous, annotations: [...previous.annotations, parsed.data] }));
+    markCardsChanged();
+    const currentProject = projectRef.current;
+    if (currentProject !== null) void persistCardBundle(cardBundleRef.current, currentProject.projectId);
+  }, [markCardsChanged, persistCardBundle]);
+
+  const handleUpdateAnnotation = useCallback((annotation: InlineAnnotation) => {
+    setCardBundle((previous) => ({
+      ...previous,
+      annotations: previous.annotations.map((entry) => (entry.annotationId === annotation.annotationId ? annotation : entry)),
+    }));
+    markCardsChanged();
+  }, [markCardsChanged]);
+
+  const handleDeleteAnnotation = useCallback((annotationId: string) => {
+    setCardBundle((previous) => ({
+      ...previous,
+      annotations: previous.annotations.filter((entry) => entry.annotationId !== annotationId),
+    }));
+    markCardsChanged();
+  }, [markCardsChanged]);
+
+  const handleApplyRetentionPolicy = useCallback((_snapshotIds: readonly string[]) => {
+    const currentProject = projectRef.current;
+    if (currentProject === null) return;
+    void platformClient.applySnapshotRetentionPolicy({
+      projectId: currentProject.projectId,
+      ...DEFAULT_SNAPSHOT_RETENTION_POLICY,
+    }).then((result) => {
+      const removed = new Set(result.removedSnapshotIds);
+      setSnapshots((previous) => previous.filter((entry) => !removed.has(entry.snapshotId)));
+      setSnapshotStatusText(`已按保留策略清理 ${result.removedCount} 条快照，剩余 ${result.remainingCount} 条`);
+    }).catch((error: unknown) => setSnapshotStatusText(`保留策略执行失败：${String(error)}`));
+  }, []);
+
+  const handleToggleSnapshotLock = useCallback((snapshotId: string, locked: boolean) => {
+    const currentProject = projectRef.current;
+    if (currentProject === null) return;
+    void platformClient.setSnapshotLock({
+      projectId: currentProject.projectId,
+      snapshotId,
+      locked,
+    }).then((applied) => {
+      if (!applied) return;
+      setSnapshots((previous) => previous.map((entry) => (
+        entry.snapshotId === snapshotId && isSnapshotLockToggleAllowed(entry)
+          ? { ...entry, isLocked: locked }
+          : entry
+      )));
+      setSnapshotStatusText(`快照 ${snapshotId} 锁定状态已更新为 ${locked ? '已锁定' : '未锁定'}`);
+    }).catch((error: unknown) => setSnapshotStatusText(`快照锁定失败：${String(error)}`));
+  }, []);
+
   const shellProps: AppShellProps = {
     workspaceStore,
     themeMode: workspaceStore.themeName,
@@ -2685,7 +2920,68 @@ function App() {
     onPartialAcceptSuggestion: handlePartialAcceptSuggestion,
     onCancelAiOperation: handleCancelAiOperation,
     initialView: 'writing',
+    cardImportExportItems,
+    onImportCards: handleImportCards,
+    onExportCards: handleExportCards,
+    settingNetworkEntities,
+    settingNetworkReferences,
+    settingNetworkMaxNodes: 60,
+    settingNetworkShowMiniMap: true,
+    visualization: {
+      settingNetworkEntities,
+      settingNetworkReferences,
+      settingNetworkMaxNodes: 60,
+      settingNetworkShowMiniMap: true,
+      onSelectSettingEntity: (entityId) => {
+        const character = cardBundle.characterCards.find((card) => card.id === entityId);
+        if (character !== undefined) setSelectedCharacterId(character.id);
+        const location = cardBundle.locationCards.find((card) => card.locationId === entityId);
+        if (location !== undefined) setSelectedLocationId(location.locationId);
+        const faction = cardBundle.factionCards.find((card) => card.factionId === entityId);
+        if (faction !== undefined) setSelectedFactionId(faction.factionId);
+        const item = cardBundle.itemCards.find((card) => card.id === entityId);
+        if (item !== undefined) setSelectedItemId(item.id);
+      },
+    },
+    onSelectSettingEntity: (entityId) => {
+      const character = cardBundle.characterCards.find((card) => card.id === entityId);
+      if (character !== undefined) setSelectedCharacterId(character.id);
+      const location = cardBundle.locationCards.find((card) => card.locationId === entityId);
+      if (location !== undefined) setSelectedLocationId(location.locationId);
+      const faction = cardBundle.factionCards.find((card) => card.factionId === entityId);
+      if (faction !== undefined) setSelectedFactionId(faction.factionId);
+      const item = cardBundle.itemCards.find((card) => card.id === entityId);
+      if (item !== undefined) setSelectedItemId(item.id);
+    },
     outline: {
+      plotLines: cardBundle.plotLines,
+      onCreatePlotLine: handleCreatePlotLine,
+      onUpdatePlotLine: handleUpdatePlotLine,
+      onAttachScene: (plotLineId, nodeId) => {
+        setCardBundle((previous) => ({
+          ...previous,
+          plotLines: previous.plotLines.map((entry) => (
+            entry.plotLineId === plotLineId && !entry.sceneNodeIds.includes(nodeId)
+              ? { ...entry, sceneNodeIds: [...entry.sceneNodeIds, nodeId] }
+              : entry
+          )),
+        }));
+        markCardsChanged();
+      },
+      onDetachScene: (plotLineId, nodeId) => {
+        setCardBundle((previous) => ({
+          ...previous,
+          plotLines: previous.plotLines.map((entry) => (
+            entry.plotLineId === plotLineId
+              ? { ...entry, sceneNodeIds: entry.sceneNodeIds.filter((candidate) => candidate !== nodeId) }
+              : entry
+          )),
+        }));
+        markCardsChanged();
+      },
+      onRequestStepDraft: handleRequestStepDraft,
+      onConfirmStepDraft: handleConfirmStepDraft,
+      onRejectStepDraft: () => setSlotStatusText('已丢弃分步大纲草稿，未写真源'),
       sceneCard: activeSceneCard,
       blueprints: cardBundle.blueprints,
       foreshadows: cardBundle.foreshadows,
@@ -2860,6 +3156,13 @@ function App() {
       },
     },
     review: {
+      annotations: cardBundle.annotations,
+      onCreateAnnotation: handleCreateAnnotation,
+      onUpdateAnnotation: handleUpdateAnnotation,
+      onDeleteAnnotation: handleDeleteAnnotation,
+      onJumpToAnnotation: () => {
+        if (activeSceneId !== null) structureActions.onSelectNode(activeSceneId);
+      },
       issues: reviewSummary.issues,
       onIssueToSuggestion: handleIssueToSuggestion,
       onLocateReviewIssue: (issue) => {
@@ -3213,6 +3516,17 @@ function App() {
       ),
       history: (
         <div className="xiopus-tool-stack">
+          <SnapshotHistoryPanel
+            snapshots={snapshots}
+            currentSceneId={activeSceneId}
+            currentSceneText={activeSceneText}
+            onNamedCheckpoint={handleNamedCheckpoint}
+            onCompareSnapshot={(snapshotId) => setSnapshotStatusText(`已选择对比快照 ${snapshotId}`)}
+            onBeforeRestoreBackup={(snapshotId) => setSnapshotStatusText(`回退前为快照 ${snapshotId} 留档`)}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onApplyRetentionPolicy={handleApplyRetentionPolicy}
+            onToggleSnapshotLock={handleToggleSnapshotLock}
+          />
           <section className="xi-feature-panel" aria-label="回收站">
             <header className="xi-feature-panel__header">
               <h2 className="xi-feature-panel__title">回收站</h2>

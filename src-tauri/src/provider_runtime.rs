@@ -318,7 +318,7 @@ pub fn build_connectivity_request_spec(
     })
 }
 
-/// 构造连通性请求；Authorization 头只在栈帧内出现，返回值不含密钥。
+/// Authorization 头只在栈帧内出现，返回值不含密钥。
 pub fn build_connectivity_request(
     client: &Client,
     endpoint: &ProviderEndpoint,

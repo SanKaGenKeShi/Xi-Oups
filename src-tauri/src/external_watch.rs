@@ -42,7 +42,7 @@ pub struct ExternalWatchHandle {
 }
 
 impl ExternalWatchHandle {
-    /// 停止轮询并等待工作线程退出；Drop 也保证退出避免线程泄漏。
+    /// Drop 也调用 stop，防止后台线程泄漏。
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
@@ -88,7 +88,7 @@ fn hash_if_present(project_directory: &std::path::Path, relative_path: &str) -> 
     }
 }
 
-/// 对照基线哈希与磁盘真源，返回每个受监控场景的事件；`expected_hashes` 缺失的场景视为新增外部文件。
+/// `expected_hashes` 缺失的场景视为新增外部文件。
 /// self-write 过滤：应用自身保存应先把新内容哈希更新到基线（或传入本次写入的哈希），
 /// 使轮询仅对来自其他编辑器的改动产生 `Modified`，避免把自身原子保存误报为冲突。
 pub fn poll_external_scene_changes(

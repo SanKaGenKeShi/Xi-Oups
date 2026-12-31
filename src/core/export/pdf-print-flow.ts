@@ -7,10 +7,7 @@ export const PRINT_PAPER_SIZE = "A4" as const;
 export const PRINT_MARGIN_MM = { top: 22, right: 18, bottom: 22, left: 18 } as const;
 export const PRINT_COMMAND_NAME = "print_html_to_pdf" as const;
 
-/**
- * 系统打印另存 PDF 由隐藏 WebView 渲染自包含 HTML（Windows WebView2 PrintToPdf / macOS WKWebView NSPrintOperation），
- * 本层只产出文档载荷与调用约定，不生成 PDF 二进制，也不提供 .pdf 文件字节。
- */
+/** 只产出文档载荷与调用约定，不生成 PDF 二进制或 .pdf 文件字节。 */
 export type PdfDeliveryMode = "system_print_save_as_pdf";
 
 export interface PrintPageSettings {

@@ -124,10 +124,7 @@ function buildContentOpf(
   ].join("\n");
 }
 
-/**
- * 按 ExportManuscript 结构与格式预设的层级标签拆分 EPUB 3 章节；
- * mimetype 首项 STORE 不压缩，返回真 EPUB ZIP 字节，不写磁盘。
- */
+/** mimetype 首项 STORE 不压缩；不写磁盘，由调用方负责落盘。 */
 export async function exportEpub(
   manuscript: ExportManuscript,
   preset: FormatPreset,

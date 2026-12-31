@@ -1,0 +1,178 @@
+import { useState } from "react";
+import { NODE_STATUS_LABELS, NODE_STATUS_ORDER } from "./structure-helpers";
+import type { NodeStatus, StructureNode } from "../../core/workspace/project-model";
+import type { DualViewSortMode, StoryTimeResolutionContext } from "../../core/workspace/dual-view";
+import {
+  applyBatchStatus,
+  buildDualViewComparison,
+  clearNodeSelection,
+  duplicateSelectedNodes,
+  listStatusFilteredNodes,
+  selectAllVisibleNodes,
+  toggleNodeSelection,
+  type DualViewComparison,
+} from "./structure-batch-actions-ui";
+
+export interface StructureBatchActionCallbacks {
+  readonly onBatchUpdateNodes?: (nodes: readonly StructureNode[], changedNodeIds: readonly string[]) => void;
+  readonly onDuplicateNodes?: (nodes: readonly StructureNode[], copiedNodeIds: readonly string[]) => void;
+  readonly onSelectNodes?: (selectedNodeIds: readonly string[]) => void;
+}
+
+export interface StructureBatchActionsProps extends StructureBatchActionCallbacks {
+  readonly nodes: readonly StructureNode[];
+  readonly storyTimeContext: StoryTimeResolutionContext;
+  readonly initialSelectedNodeIds?: readonly string[];
+}
+
+export function StructureBatchActions({
+  nodes,
+  storyTimeContext,
+  initialSelectedNodeIds = [],
+  onBatchUpdateNodes,
+  onDuplicateNodes,
+  onSelectNodes,
+}: StructureBatchActionsProps) {
+  const [selectedNodeIds, setSelectedNodeIds] = useState<readonly string[]>(initialSelectedNodeIds);
+  const [targetStatus, setTargetStatus] = useState<NodeStatus>("revising");
+  const [dualViewMode, setDualViewMode] = useState<DualViewSortMode>("narrative");
+  const [showDualView, setShowDualView] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const orderedNodes = [...nodes].sort((left, right) => left.narrativeOrder - right.narrativeOrder);
+  const selectedSet = new Set(selectedNodeIds);
+  const comparison: DualViewComparison = buildDualViewComparison(orderedNodes, dualViewMode, storyTimeContext);
+
+  const updateSelection = (nextSelectedNodeIds: readonly string[]) => {
+    setSelectedNodeIds(nextSelectedNodeIds);
+    onSelectNodes?.(nextSelectedNodeIds);
+  };
+
+  const handleBatchStatus = () => {
+    const result = applyBatchStatus(orderedNodes, selectedNodeIds, targetStatus);
+    if (result.changedNodeIds.length === 0) {
+      setFeedback("所选单元已处于目标状态");
+      return;
+    }
+    onBatchUpdateNodes?.(result.updatedNodes, result.changedNodeIds);
+    setFeedback("批量状态流转已提交，正文真源未改动");
+  };
+
+  const handleBatchDuplicate = () => {
+    const result = duplicateSelectedNodes(orderedNodes, selectedNodeIds);
+    if (!result.ok) {
+      setFeedback("批量复制失败：所选单元不存在或父节点不合法");
+      return;
+    }
+    onDuplicateNodes?.(result.nodes, result.copiedNodeIds);
+    setFeedback(null);
+  };
+
+  return (
+    <section className="interaction-pane" aria-label="结构树批操作与双轴对照">
+      <header className="interaction-pane__header">
+        <h3>结构树批操作</h3>
+        <span className="interaction-pane__hint">
+          批量流转与复制均经回调提交，不直接改动正文真源
+        </span>
+      </header>
+
+      <div className="interaction-pane__section">
+        <h4>多选单元（已选 <span className="xi-numeric">{selectedNodeIds.length}</span> / <span className="xi-numeric">{orderedNodes.length}</span>）</h4>
+        <div className="interaction-pane__actions">
+          <button type="button" onClick={() => updateSelection(selectAllVisibleNodes(orderedNodes))}>
+            全选
+          </button>
+          <button type="button" disabled={selectedNodeIds.length === 0} onClick={() => updateSelection(clearNodeSelection())}>
+            清空选择
+          </button>
+          <button type="button" onClick={() => setShowDualView((previous) => !previous)}>
+            {showDualView ? "收起双轴对照" : "展开双轴对照"}
+          </button>
+        </div>
+        <ul className="review-queue-pane__list">
+          {orderedNodes.map((node) => (
+            <li key={node.nodeId}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selectedSet.has(node.nodeId)}
+                  onChange={() => updateSelection(toggleNodeSelection(selectedNodeIds, node.nodeId))}
+                />
+                <span>
+                  <span className="xi-numeric">{node.narrativeOrder}</span> · {node.displayTitle} ·{" "}
+                  {NODE_STATUS_LABELS[node.status]}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="interaction-pane__section">
+        <h4>批量操作</h4>
+        <label>
+          目标状态
+          <select value={targetStatus} onChange={(event) => setTargetStatus(event.target.value as NodeStatus)}>
+            {NODE_STATUS_ORDER.map((status) => (
+              <option key={status} value={status}>
+                {NODE_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="interaction-pane__actions">
+          <button
+            type="button"
+            disabled={selectedNodeIds.length === 0}
+            onClick={handleBatchStatus}
+          >
+            批量流转状态
+          </button>
+          <button
+            type="button"
+            disabled={selectedNodeIds.length === 0}
+            onClick={handleBatchDuplicate}
+          >
+            批量复制（新稳定 ID）
+          </button>
+        </div>
+      </div>
+
+      {feedback !== null && <p className="interaction-pane__hint">{feedback}</p>}
+
+      {showDualView && (
+        <div className="interaction-pane__section">
+          <h4>文档序与故事时序对照</h4>
+          <p className="interaction-pane__hint">
+            倒叙 <span className="xi-numeric">{comparison.flashbackCount}</span> 处 · 偏移条目{" "}
+            <span className="xi-numeric">{comparison.displacements.filter((entry) => entry.orderDelta !== null && entry.orderDelta !== 0).length}</span>
+          </p>
+          <label>
+            排序依据
+            <select value={dualViewMode} onChange={(event) => setDualViewMode(event.target.value as DualViewSortMode)}>
+              <option value="narrative">文档序</option>
+              <option value="story-time">故事时序</option>
+            </select>
+          </label>
+          <ul className="review-queue-pane__list">
+            {comparison.rows.map((row) => {
+              const displacement = comparison.displacements.find((entry) => entry.nodeId === row.node.nodeId);
+              return (
+                <li key={row.node.nodeId}>
+                  <span className="xi-numeric">{row.node.displayTitle}</span> · 文档序{" "}
+                  <span className="xi-numeric">{row.narrativeOrder}</span> · 故事时序{" "}
+                  <span className="xi-numeric">{row.storyTimeOrder ?? "未定"}</span> · 偏移{" "}
+                  <span className="xi-numeric">{displacement?.orderDelta ?? "未定"}</span>
+                  {row.isFlashback === true && " · 倒叙"}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export { listStatusFilteredNodes };

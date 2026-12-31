@@ -45,7 +45,6 @@ pub fn decode_strict_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(output)
 }
 
-/// Encodes arbitrary bytes as canonical padded base64 for IPC export payloads.
 pub fn encode_strict_base64(input: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = String::with_capacity(input.len().div_ceil(3) * 4);

@@ -16,7 +16,7 @@ export interface DailyWritingRecord {
   readonly minutes: number;
 }
 
-/** 三口径字数按场景纯文本计算，中文字符与英文词分别计数，排除标点含符号与空白。 */
+/** 字数按场景纯文本计数，中文按字、英文按词，排除标点与空白；勿混用 FTS 派生文本。 */
 export interface WordCountMetrics {
   readonly chineseCharacters: number;
   readonly englishWords: number;

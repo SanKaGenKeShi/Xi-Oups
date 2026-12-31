@@ -24,7 +24,7 @@ export interface MentionEntry {
   aliases?: readonly string[];
   summary?: string;
   kind?: "character" | "term";
-  /** 悬停联动的目标实体稳定 ID；角色取 characterId，术语取 ruleId。 */
+  /** 须与目标实体稳定 ID 一致，否则悬停无法定位卡片。 */
   targetEntityId?: string;
   /** 按叙事位置求值的即时状态摘要，仅用于展示，绝不写回正文。 */
   effectiveStateSummary?: string;

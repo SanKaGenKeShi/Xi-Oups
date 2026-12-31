@@ -52,7 +52,7 @@ export interface CreateWorkspaceStoreOptions {
 
 const uniqueSceneIds = (sceneIds: readonly string[]): readonly string[] => [...new Set(sceneIds)];
 
-/** 同一天多次打卡累加字数与时长，保证热力图按日历日唯一。 */
+/** 按日历日合并，保证热力图每日只有一条记录。 */
 function mergeDailyRecords(
   records: readonly DailyCheckInRecord[],
   incoming: DailyCheckInRecord,

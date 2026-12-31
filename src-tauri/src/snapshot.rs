@@ -409,7 +409,6 @@ pub fn create_snapshot_for_project(
     Ok(created)
 }
 
-/// 创建快照后按保留策略清理旧版，返回本次创建结果与清理报告供命令接线。
 pub fn create_snapshot_with_retention(
     connection: &mut Connection,
     project_directory: &Path,

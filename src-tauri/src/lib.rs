@@ -3,6 +3,7 @@ mod ai;
 mod base64_codec;
 mod commands;
 mod db;
+mod draft_recovery;
 mod events;
 mod external_watch;
 mod files;
@@ -354,6 +355,97 @@ async fn test_provider_connection(
     })
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftRecoveryCandidatePayload {
+    project_id: String,
+    scene_relative_path: String,
+    marked_at: String,
+    status: &'static str,
+    current_hash: Option<String>,
+    marker_hash: String,
+}
+
+#[tauri::command]
+fn list_draft_recovery_candidates(
+    data_directory: String,
+) -> Result<Vec<DraftRecoveryCandidatePayload>, String> {
+    let candidates = draft_recovery::collect_draft_recovery_candidates(std::path::Path::new(&data_directory))?;
+    Ok(candidates
+        .into_iter()
+        .map(|candidate| DraftRecoveryCandidatePayload {
+            project_id: candidate.project_id,
+            scene_relative_path: candidate.scene_relative_path,
+            marked_at: candidate.marked_at,
+            status: match candidate.status {
+                draft_recovery::DraftRecoveryStatus::Unchanged => "unchanged",
+                draft_recovery::DraftRecoveryStatus::Modified => "modified",
+                draft_recovery::DraftRecoveryStatus::Missing => "missing",
+                draft_recovery::DraftRecoveryStatus::Conflict => "conflict",
+            },
+            current_hash: candidate.current_hash,
+            marker_hash: candidate.marker_hash,
+        })
+        .collect())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RetentionReportPayload {
+    removed_count: usize,
+    remaining_count: usize,
+    removed_snapshot_ids: Vec<String>,
+}
+
+#[tauri::command]
+fn apply_snapshot_retention_policy(
+    project_id: String,
+    max_count_per_scene: Option<u32>,
+    retain_days: Option<u32>,
+    keep_locked: Option<bool>,
+) -> Result<RetentionReportPayload, String> {
+    let (mut connection, project_directory) = commands::open_project_by_id(&project_id)?;
+    let policy = snapshot::SnapshotRetentionPolicy {
+        recent_versions_per_scene: max_count_per_scene.unwrap_or(20) as usize,
+        keep_daily: retain_days.unwrap_or(7) as usize,
+        keep_weekly: retain_days.unwrap_or(7) as usize / 7,
+    };
+    let before: i64 = connection
+        .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
+        .map_err(|cause| cause.to_string())?;
+    let report = snapshot::apply_retention_policy(&mut connection, &project_directory, &policy)
+        .map_err(|cause| cause.to_string())?;
+    if keep_locked == Some(false) {
+        connection
+            .execute(
+                "UPDATE snapshots SET is_locked = 0 WHERE project_id = ?1 AND reason = 'before_restore'",
+                [&project_id],
+            )
+            .map_err(|cause| cause.to_string())?;
+    }
+    let remaining: i64 = connection
+        .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
+        .map_err(|cause| cause.to_string())?;
+    let _ = before;
+    Ok(RetentionReportPayload {
+        removed_count: report.deleted_snapshot_ids.len(),
+        remaining_count: remaining as usize,
+        removed_snapshot_ids: report.deleted_snapshot_ids,
+    })
+}
+
+#[tauri::command]
+fn set_snapshot_lock(project_id: String, snapshot_id: String, locked: bool) -> Result<bool, String> {
+    let (mut connection, _) = commands::open_project_by_id(&project_id)?;
+    let changed = connection
+        .execute(
+            "UPDATE snapshots SET is_locked = ?1 WHERE project_id = ?2 AND snapshot_id = ?3",
+            rusqlite::params![if locked { 1 } else { 0 }, project_id, snapshot_id],
+        )
+        .map_err(|cause| cause.to_string())?;
+    Ok(changed > 0)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let log_directory = std::env::var("XIOPUS_DATA_DIR")
@@ -408,7 +500,10 @@ pub fn run() {
             purge_expired_trash,
             check_external_scene_changes,
             test_provider_connection,
-            export_manuscript_file_bytes
+            export_manuscript_file_bytes,
+            list_draft_recovery_candidates,
+            apply_snapshot_retention_policy,
+            set_snapshot_lock
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

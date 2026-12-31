@@ -503,7 +503,6 @@ pub(crate) fn candidate_project_directories() -> BTreeMap<String, PathBuf> {
     discovered
 }
 
-/// 测试辅助：在同一个进程内按项目 ID 登记临时项目目录，避免修改进程级环境变量。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotListItemPayload {
@@ -573,6 +572,7 @@ pub fn list_project_snapshots(
 static TEST_PROJECT_DIRECTORIES: std::sync::Mutex<std::collections::BTreeMap<String, PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+// 避免测试改写进程级环境变量。
 #[cfg(test)]
 pub(crate) fn register_test_project_directory(project_id: &str, directory: PathBuf) {
     TEST_PROJECT_DIRECTORIES

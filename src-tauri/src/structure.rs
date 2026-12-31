@@ -196,7 +196,7 @@ fn archive_changed_scene_before_structure_update(
     Ok(())
 }
 
-/// 单事务保存结构树，返回落库节点数；重复调用同一载荷保持幂等。
+/// 重复调用同一载荷保持幂等。
 pub fn save_project_structure(
     project_id: String,
     nodes: Vec<StructureNodeInput>,

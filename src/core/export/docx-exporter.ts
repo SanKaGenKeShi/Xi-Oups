@@ -157,7 +157,7 @@ function buildCoreXml(title: string, author: string): string {
   ].join("");
 }
 
-/** 产出可直接写入磁盘的真 DOCX ZIP 字节；不写磁盘、不依赖平台 API。 */
+/** 不写磁盘、不依赖平台 API；由调用方负责落盘。 */
 export async function exportDocx(
   manuscript: ExportManuscript,
   options: Partial<ExportOptions> = {},
