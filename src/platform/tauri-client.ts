@@ -1,0 +1,118 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { z } from 'zod';
+import {
+  COMMAND_ARGS_SCHEMAS,
+  COMMAND_RESULT_SCHEMAS,
+  type PlatformCommandCall,
+  type PlatformCommandName,
+} from './commands';
+
+export class PlatformCommandValidationError extends Error {
+  readonly commandName: string;
+  readonly direction: 'args' | 'result';
+  readonly issues: string[];
+
+  constructor(commandName: string, direction: 'args' | 'result', issues: string[]) {
+    super(`IPC 契约校验失败（${direction === 'args' ? '入参' : '返回'}，命令 ${commandName}）：${issues.join('；')}`);
+    this.name = 'PlatformCommandValidationError';
+    this.commandName = commandName;
+    this.direction = direction;
+    this.issues = issues;
+  }
+}
+
+function formatIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`);
+}
+
+export async function invokePlatformCommand<CommandName extends PlatformCommandName>(
+  commandName: CommandName,
+  args: PlatformCommandCall[CommandName]['args'],
+): Promise<PlatformCommandCall[CommandName]['result']> {
+  const argsSchema = COMMAND_ARGS_SCHEMAS[commandName];
+  const parsedArgs = argsSchema.safeParse(args);
+  if (!parsedArgs.success) {
+    throw new PlatformCommandValidationError(commandName, 'args', formatIssues(parsedArgs.error));
+  }
+
+  const rawResult: unknown = await invoke(commandName, parsedArgs.data as Record<string, unknown>);
+
+  const resultSchema = COMMAND_RESULT_SCHEMAS[commandName];
+  const parsedResult = resultSchema.safeParse(rawResult);
+  if (!parsedResult.success) {
+    throw new PlatformCommandValidationError(commandName, 'result', formatIssues(parsedResult.error));
+  }
+  return parsedResult.data as PlatformCommandCall[CommandName]['result'];
+}
+
+export const platformClient = {
+  checkBackendConnection: () => invokePlatformCommand('check_backend_connection', {}),
+  fetchSqliteCompileOptions: () => invokePlatformCommand('fetch_sqlite_compile_options', {}),
+  loadSceneText: (args: PlatformCommandCall['load_scene_text']['args']) =>
+    invokePlatformCommand('load_scene_text', args),
+  saveSceneText: (args: PlatformCommandCall['save_scene_text']['args']) =>
+    invokePlatformCommand('save_scene_text', args),
+  listProjects: () => invokePlatformCommand('list_projects', {}),
+  createProject: (args: PlatformCommandCall['create_project']['args']) =>
+    invokePlatformCommand('create_project', args),
+  searchManuscript: (args: PlatformCommandCall['search_manuscript']['args']) =>
+    invokePlatformCommand('search_manuscript', args),
+  replaceManuscript: (args: PlatformCommandCall['replace_manuscript']['args']) =>
+    invokePlatformCommand('replace_manuscript', args),
+  importExternalManuscript: (args: PlatformCommandCall['import_external_manuscript']['args']) =>
+    invokePlatformCommand('import_external_manuscript', args),
+  fetchWordCount: (args: PlatformCommandCall['fetch_word_count']['args']) =>
+    invokePlatformCommand('fetch_word_count', args),
+  createSnapshot: (args: PlatformCommandCall['create_snapshot']['args']) =>
+    invokePlatformCommand('create_snapshot', args),
+  restoreSnapshot: (args: PlatformCommandCall['restore_snapshot']['args']) =>
+    invokePlatformCommand('restore_snapshot', args),
+  startAiOperation: (args: PlatformCommandCall['start_ai_operation']['args']) =>
+    invokePlatformCommand('start_ai_operation', args),
+  cancelOperation: (operationId: string) =>
+    invokePlatformCommand('cancel_ai_operation', { operationId }),
+  loadProjectCards: (args: PlatformCommandCall['load_project_cards']['args']) =>
+    invokePlatformCommand('load_project_cards', args),
+  saveCharacterCard: (args: PlatformCommandCall['save_character_card']['args']) =>
+    invokePlatformCommand('save_character_card', args),
+  saveSceneCard: (args: PlatformCommandCall['save_scene_card']['args']) =>
+    invokePlatformCommand('save_scene_card', args),
+  saveWorldCard: (args: PlatformCommandCall['save_world_card']['args']) =>
+    invokePlatformCommand('save_world_card', args),
+  deleteCard: (args: PlatformCommandCall['delete_card']['args']) =>
+    invokePlatformCommand('delete_card', args),
+  loadProjectStructure: (args: PlatformCommandCall['load_project_structure']['args']) =>
+    invokePlatformCommand('load_project_structure', args),
+  saveProjectStructure: (args: PlatformCommandCall['save_project_structure']['args']) =>
+    invokePlatformCommand('save_project_structure', args),
+  listProjectSnapshots: (args: PlatformCommandCall['list_project_snapshots']['args']) =>
+    invokePlatformCommand('list_project_snapshots', args),
+  exportManuscriptFile: (args: PlatformCommandCall['export_manuscript_file']['args']) =>
+    invokePlatformCommand('export_manuscript_file', args),
+  exportManuscriptFileBytes: (args: PlatformCommandCall['export_manuscript_file_bytes']['args']) =>
+    invokePlatformCommand('export_manuscript_file_bytes', args),
+  archiveProjectBackup: (args: PlatformCommandCall['archive_project_backup']['args']) =>
+    invokePlatformCommand('archive_project_backup', args),
+  checkIndexIntegrity: (args: PlatformCommandCall['check_index_integrity']['args']) =>
+    invokePlatformCommand('check_index_integrity', args),
+  setProviderSecret: (args: PlatformCommandCall['set_provider_secret']['args']) =>
+    invokePlatformCommand('set_provider_secret', args),
+  deleteProviderSecret: (args: PlatformCommandCall['delete_provider_secret']['args']) =>
+    invokePlatformCommand('delete_provider_secret', args),
+  getProviderSecretStatus: (args: PlatformCommandCall['get_provider_secret_status']['args']) =>
+    invokePlatformCommand('get_provider_secret_status', args),
+  listUncleanDrafts: (args: PlatformCommandCall['list_unclean_drafts']['args']) =>
+    invokePlatformCommand('list_unclean_drafts', args),
+  listTrashEntries: (args: PlatformCommandCall['list_trash_entries']['args']) =>
+    invokePlatformCommand('list_trash_entries', args),
+  softDeleteScene: (args: PlatformCommandCall['soft_delete_scene']['args']) =>
+    invokePlatformCommand('soft_delete_scene', args),
+  restoreFromTrash: (args: PlatformCommandCall['restore_from_trash']['args']) =>
+    invokePlatformCommand('restore_from_trash', args),
+  purgeExpiredTrash: (args: PlatformCommandCall['purge_expired_trash']['args']) =>
+    invokePlatformCommand('purge_expired_trash', args),
+  checkExternalSceneChanges: (args: PlatformCommandCall['check_external_scene_changes']['args']) =>
+    invokePlatformCommand('check_external_scene_changes', args),
+  testProviderConnection: (args: PlatformCommandCall['test_provider_connection']['args']) =>
+    invokePlatformCommand('test_provider_connection', args),
+};

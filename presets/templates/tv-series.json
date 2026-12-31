@@ -1,0 +1,72 @@
+{
+  "templateId": "tv-series",
+  "displayName": "剧集分集",
+  "description": "以集为单位组织幕与场次的剧集结构",
+  "defaultFormatPresetId": "tv-series",
+  "defaultSceneFileExtension": ".fountain",
+  "nodes": [
+    {
+      "specId": "season-1",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第一季",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "episode-1",
+      "parentSpecId": "season-1",
+      "levelKind": "sequence",
+      "displayTitle": "第 1 集",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "episode-1-act-1",
+      "parentSpecId": "episode-1",
+      "levelKind": "act",
+      "displayTitle": "第 1 集·上幕",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "episode-1-scene-1",
+      "parentSpecId": "episode-1-act-1",
+      "levelKind": "scene",
+      "displayTitle": "首场",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一季/第1集/首场.fountain"
+    },
+    {
+      "specId": "episode-2",
+      "parentSpecId": "season-1",
+      "levelKind": "sequence",
+      "displayTitle": "第 2 集",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "episode-2-act-1",
+      "parentSpecId": "episode-2",
+      "levelKind": "act",
+      "displayTitle": "第 2 集·上幕",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "episode-2-scene-1",
+      "parentSpecId": "episode-2-act-1",
+      "levelKind": "scene",
+      "displayTitle": "承接场",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一季/第2集/承接场.fountain"
+    }
+  ]
+}

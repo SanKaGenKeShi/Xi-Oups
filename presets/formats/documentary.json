@@ -1,0 +1,375 @@
+{
+  "presetId": "documentary",
+  "displayName": "纪录片与综艺脚本",
+  "mode": "screenplay",
+  "lineElements": [
+    {
+      "elementId": "segmentHeading",
+      "displayName": "流程段标题",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 14,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.25,
+        "spaceBeforePt": 16,
+        "spaceAfterPt": 8
+      },
+      "recognitionRule": {
+        "regex": "^(?:第[零一二三四五六七八九十百千0-9]+[段集环节]|流程段|环节|SEGMENT)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-segment-heading"
+    },
+    {
+      "elementId": "sceneHeading",
+      "displayName": "场景标题",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 10,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "regex": "^(?:场次|场景|INT\\.?|EXT\\.?|内景|外景|SCENE)",
+        "matchesScenePathHint": true,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-scene-heading"
+    },
+    {
+      "elementId": "narration",
+      "displayName": "解说词",
+      "indentLeft": 0,
+      "indentRight": 40,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.45,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "prefix": "解说：",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-narration"
+    },
+    {
+      "elementId": "action",
+      "displayName": "现场动作与画面",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.4,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-action"
+    },
+    {
+      "elementId": "interviewOutline",
+      "displayName": "采访提纲",
+      "indentLeft": 24,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 11,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.3,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:采访提纲|提问|追问|Q\\d*[：:]|INTERVIEW)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-interview-outline"
+    },
+    {
+      "elementId": "character",
+      "displayName": "受访者与出镜人",
+      "indentLeft": 96,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^[^，。！？；：、（）【】《》]{1,24}(?:\\([^)]*\\))?$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": true,
+        "allowedPreviousElementIds": ["action", "dialogue", "parenthetical", "sceneHeading", "segmentHeading", "interviewOutline", "narration"],
+        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "requiresFollowingNonBlankLine": true,
+        "rejectsAllUppercaseLatin": false,
+        "maxLineLength": 40,
+        "excludesTrailingColon": true,
+        "excludesCjkPunctuation": true
+      },
+      "cssClass": "xiopuspreset-documentary-character"
+    },
+    {
+      "elementId": "dialogue",
+      "displayName": "同期声与回答",
+      "indentLeft": 48,
+      "indentRight": 120,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.35,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-dialogue"
+    },
+    {
+      "elementId": "parenthetical",
+      "displayName": "括号提示",
+      "indentLeft": 72,
+      "indentRight": 96,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^\\(.+\\)$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-parenthetical"
+    },
+    {
+      "elementId": "footage",
+      "displayName": "素材标注",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans Mono CJK SC, Consolas",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.25,
+        "spaceBeforePt": 2,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:素材|资料|档案|空镜|FOOTAGE|ARCHIVE|STOCK)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-footage"
+    },
+    {
+      "elementId": "note",
+      "displayName": "备注",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 10,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:\\[\\[|//|注：)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-documentary-note"
+    }
+  ],
+  "transitions": {
+    "Enter": [
+      { "fromElementId": "segmentHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "sceneHeading", "toElementId": "action" },
+      { "fromElementId": "action", "toElementId": "action" },
+      { "fromElementId": "narration", "toElementId": "action" },
+      { "fromElementId": "interviewOutline", "toElementId": "character" },
+      { "fromElementId": "character", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "action" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "footage", "toElementId": "narration" },
+      { "fromElementId": "note", "toElementId": "action" }
+    ],
+    "Tab": [
+      { "fromElementId": "segmentHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "sceneHeading", "toElementId": "action" },
+      { "fromElementId": "action", "toElementId": "narration" },
+      { "fromElementId": "narration", "toElementId": "footage" },
+      { "fromElementId": "footage", "toElementId": "interviewOutline" },
+      { "fromElementId": "interviewOutline", "toElementId": "character" },
+      { "fromElementId": "character", "toElementId": "parenthetical" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "note" }
+    ],
+    "Shift+Enter": [
+      { "fromElementId": "segmentHeading", "toElementId": "segmentHeading" },
+      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "action", "toElementId": "action" },
+      { "fromElementId": "narration", "toElementId": "narration" },
+      { "fromElementId": "interviewOutline", "toElementId": "interviewOutline" },
+      { "fromElementId": "character", "toElementId": "character" },
+      { "fromElementId": "dialogue", "toElementId": "dialogue" },
+      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
+      { "fromElementId": "footage", "toElementId": "footage" },
+      { "fromElementId": "note", "toElementId": "note" }
+    ]
+  },
+  "numbering": {
+    "autoNumber": true,
+    "formatTemplate": "第{act}段第{sequence}场",
+    "targetElementId": "sceneHeading",
+    "startAt": 1
+  },
+  "duration": {
+    "segmentHeading": { "unit": "secondsPerLine", "seconds": 0 },
+    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
+    "narration": { "unit": "secondsPerCharacter", "seconds": 0.2 },
+    "action": { "unit": "secondsPerLine", "seconds": 2 },
+    "interviewOutline": { "unit": "secondsPerLine", "seconds": 0 },
+    "character": { "unit": "secondsPerLine", "seconds": 0 },
+    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.2 },
+    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
+    "footage": { "unit": "secondsPerLine", "seconds": 2 },
+    "note": { "unit": "secondsPerLine", "seconds": 0 }
+  },
+  "levelLabels": {
+    "act": "段",
+    "sequence": "场次",
+    "scene": "场景"
+  },
+  "exportMapping": {
+    "fountainElementName": {
+      "segmentHeading": "Section",
+      "sceneHeading": "Scene Heading",
+      "narration": "Dialogue",
+      "action": "Action",
+      "interviewOutline": "Note",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "footage": "Shot",
+      "note": "Note"
+    },
+    "fdxParagraphType": {
+      "segmentHeading": "General",
+      "sceneHeading": "Scene Heading",
+      "narration": "Dialogue",
+      "action": "Action",
+      "interviewOutline": "General",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "footage": "Shot",
+      "note": "General"
+    },
+    "csvColumns": [
+      { "columnName": "流程段", "sourceElementId": "segmentHeading" },
+      { "columnName": "解说词", "sourceElementId": "narration" },
+      { "columnName": "采访提纲", "sourceElementId": "interviewOutline" },
+      { "columnName": "受访者", "sourceElementId": "character" },
+      { "columnName": "同期声", "sourceElementId": "dialogue" },
+      { "columnName": "素材标注", "sourceElementId": "footage" }
+    ],
+    "cssClassPrefix": "xiopuspreset-documentary-"
+  }
+}

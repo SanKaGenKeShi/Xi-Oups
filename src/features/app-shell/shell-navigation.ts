@@ -1,0 +1,297 @@
+import type { DialoguePolishTask, VoiceConsistencyScore } from '../../core/ai/dialogue-polish';
+import type {
+  CharacterCard,
+  CharacterRelationEntry,
+} from '../../core/character/character-card';
+import type { AutomationRule } from '../../core/ai/automation-rule';
+import type { PromptTemplate } from '../../core/ai/prompt-template';
+import type { ReviewIssue, ReviewReport } from '../../core/ai/review-report';
+import type { ConsistencyIssue, SceneTimelineEntry } from '../../core/consistency/rule-engine';
+import type { SuggestionBlock } from '../../core/diff/suggestion-block';
+import type { ExportManuscript } from '../../core/export/export-options';
+import type { WebNovelSplitResult } from '../../core/export/web-novel-adapter';
+import type { ItemCard } from '../../core/item/item-card';
+import type { PossessionEvent } from '../../core/item/possession-stream';
+import type { ActBlueprint, SceneCard } from '../../core/outline/scene-card';
+import type { ForeshadowEntry } from '../../core/outline/foreshadow-tracker';
+import type { NodeStatus, StructureNode } from '../../core/workspace/project-model';
+import type { FactionCard } from '../../core/world/faction-card';
+import type { LocationCard } from '../../core/world/location-card';
+import type { TermCard } from '../../core/world/term-card';
+import type { WorldRule } from '../../core/world/world-rules';
+import type { KeymapBindingView } from '../editor/editor-ui';
+import type { ExportFormatId, ExportLayoutOptions, WebNovelExportOptions } from '../export/ExportPanel';
+import type { SnapshotListItem } from '../history/snapshot-ui';
+import type { OutlineCardViewMode, OutlineViewMode } from '../outline/OutlinePanel';
+import type { CharacterOption } from '../outline/SceneCardEditor';
+import type { CredentialProviderStatus, EditorPaperSettings } from '../settings/SettingsPanel';
+import type {
+  DailyGoalState,
+  DailyWritingRecord,
+  LengthComparisonSegment,
+  WordCountBreakdown,
+  WordCountMetrics,
+  WordCountReport,
+} from '../stats/StatsPanel';
+import type {
+  AppearanceMatrixCell,
+  CharacterGraphNodeInput,
+  CharacterRelationInput,
+  PacingPoint,
+  TimelineEventInput,
+} from '../visualization';
+import type { WorldEntrySummary } from '../world/WorldPanel';
+import type { ThemeName } from '../app-state/store-types';
+import type { ReviewQueueItem } from '../interaction';
+
+export type ShellViewId =
+  | 'writing'
+  | 'outline'
+  | 'characters'
+  | 'world'
+  | 'review'
+  | 'history'
+  | 'stats'
+  | 'export'
+  | 'settings';
+
+export const SHELL_VIEWS: readonly { readonly id: ShellViewId; readonly label: string }[] = [
+  { id: 'writing', label: '写作' },
+  { id: 'outline', label: '大纲' },
+  { id: 'characters', label: '角色卡' },
+  { id: 'world', label: '世界设定' },
+  { id: 'review', label: '审稿与待办' },
+  { id: 'history', label: '快照历史' },
+  { id: 'stats', label: '统计' },
+  { id: 'export', label: '导出' },
+  { id: 'settings', label: '设置' },
+];
+
+export type WorldCardTab = 'overview' | 'items' | 'locations' | 'factions' | 'terms';
+export type ReviewTab = 'consistency' | 'queue' | 'report' | 'dialogue';
+export type VisualizationTab = 'none' | 'graph' | 'timeline' | 'appearance' | 'pacing';
+export type SettingsTab = 'settings' | 'prompts' | 'automation';
+
+export interface ShellOutlineData {
+  readonly sceneCard: SceneCard | null;
+  readonly blueprints?: readonly ActBlueprint[];
+  readonly foreshadows?: readonly ForeshadowEntry[];
+  readonly maxNarrativePositions?: number;
+  readonly onSelectNode?: (nodeId: string) => void;
+  readonly onSceneCardChange?: (updatedCard: SceneCard) => void;
+  readonly onExpandToManuscript?: (card: SceneCard) => void;
+  readonly onBlueprintChange?: (updatedBlueprint: ActBlueprint) => void;
+  readonly onCreateBlueprint?: (blueprint: ActBlueprint) => void;
+  readonly onCreateForeshadow?: (entry: ForeshadowEntry) => void;
+  readonly onUpdateForeshadow?: (entry: ForeshadowEntry) => void;
+  readonly onDeleteForeshadow?: (foreshadowId: string) => void;
+  readonly overdueWarnings?: readonly string[];
+  readonly onChangeViewMode?: (
+    viewMode: OutlineViewMode,
+    cardViewMode: OutlineCardViewMode,
+  ) => void;
+  readonly onReorderNodes?: (draggedNodeId: string, targetNodeId: string) => void;
+  readonly onChangeNodeStatus?: (nodeId: string, status: NodeStatus) => void;
+}
+
+export interface ShellWorldData {
+  readonly entries?: readonly WorldEntrySummary[];
+  readonly activeEntryType?: WorldEntrySummary['entryType'];
+  readonly ruleVisibility?: 'all' | 'few' | 'author';
+  readonly selectedRuleId?: string | null;
+  readonly items?: readonly ItemCard[];
+  readonly possessionEvents?: readonly PossessionEvent[];
+  readonly locations?: readonly LocationCard[];
+  readonly factions?: readonly FactionCard[];
+  readonly worldRules?: readonly WorldRule[];
+  readonly selectedItemId?: string | null;
+  readonly selectedLocationId?: string | null;
+  readonly selectedFactionId?: string | null;
+  readonly selectedTermId?: string | null;
+  readonly termCards?: readonly TermCard[];
+  readonly onEntryTypeSelect?: (entryType: WorldEntrySummary['entryType']) => void;
+  readonly onQuickCapture?: (entryType: WorldEntrySummary['entryType']) => void;
+  readonly onEntryOpen?: (entry: WorldEntrySummary) => void;
+  readonly onRuleVisibilityChange?: (visibility: 'all' | 'few' | 'author') => void;
+  readonly onScrapbookDragStart?: (entryId: string) => void;
+  readonly onSelectItem?: (itemId: string) => void;
+  readonly onCreateItem?: () => void;
+  readonly onUpdateItem?: (itemId: string, patch: Partial<ItemCard>) => void;
+  readonly onAddPossessionEvent?: (event: PossessionEvent) => void;
+  readonly onSelectLocation?: (locationId: string) => void;
+  readonly onUpdateLocation?: (card: LocationCard) => void;
+  readonly onSelectFaction?: (factionId: string) => void;
+  readonly onUpdateFaction?: (card: FactionCard) => void;
+  readonly onCreateFaction?: () => void;
+  readonly onCreateScrapbook?: (text: string) => void;
+  readonly onCreateRule?: (rule: WorldRule) => void;
+  readonly onUpdateRule?: (rule: WorldRule) => void;
+  readonly onDeleteRule?: (ruleId: string) => void;
+  readonly onSelectTerm?: (termId: string) => void;
+  readonly onCreateTerm?: (card: TermCard) => void;
+  readonly onUpdateTerm?: (card: TermCard) => void;
+  readonly onDeleteTerm?: (termId: string) => void;
+}
+
+export interface ShellReviewData {
+  readonly issues?: readonly ConsistencyIssue[];
+  readonly scenes?: readonly SceneTimelineEntry[];
+  readonly suppressedKeys?: readonly string[];
+  readonly reviewQueueItems?: readonly ReviewQueueItem[];
+  readonly onLocateOriginal?: (issue: ConsistencyIssue) => void;
+  readonly onSuppressIssues?: (keys: readonly string[]) => void;
+  readonly onRestoreSuppressedKey?: (key: string) => void;
+  readonly onAcceptFact?: (fact: import('../../core/consistency/incremental-fact-validator').IncrementalFact) => void;
+  readonly onRejectFact?: (fact: import('../../core/consistency/incremental-fact-validator').IncrementalFact) => void;
+  readonly onBatchApproveLowRisk?: (itemIds: readonly string[]) => void;
+  readonly reviewReport?: ReviewReport | null;
+  readonly onIssueToSuggestion?: (suggestion: SuggestionBlock) => void;
+  readonly onLocateReviewIssue?: (issue: ReviewIssue) => void;
+  readonly onSuppressReviewIssue?: (suppressionKey: string) => void;
+  readonly dialoguePolishTask?: DialoguePolishTask;
+  readonly dialogueVoiceScore?: VoiceConsistencyScore;
+  readonly onDialogueCandidateSelected?: (candidate: string, score: VoiceConsistencyScore) => void;
+  readonly onDialogueSubmitSuggestion?: (suggestion: SuggestionBlock) => void;
+  readonly onDialogueLocalError?: (message: string) => void;
+}
+
+export interface ShellHistoryData {
+  readonly snapshots?: readonly SnapshotListItem[];
+  readonly onNamedCheckpoint?: (sceneId: string, label: string) => void;
+  readonly onCompareSnapshot?: (snapshotId: string, otherSnapshotId?: string) => void;
+  readonly onRestoreSnapshot?: (snapshotId: string) => void;
+  readonly onBeforeRestoreBackup?: (snapshotId: string) => void;
+}
+
+export interface ShellStatsData {
+  readonly wordCounts?: WordCountBreakdown;
+  readonly dailyGoalWords?: number;
+  readonly dailyGoalMinutes?: number;
+  readonly dailyRecords?: readonly DailyWritingRecord[];
+  readonly pacingPoints?: readonly PacingPoint[];
+  readonly onDailyGoalChange?: (goal: { words: number; minutes?: number }) => void;
+  readonly onOpenPacingCurve?: () => void;
+  readonly wordCountMetrics?: WordCountMetrics;
+  readonly lengthComparison?: readonly LengthComparisonSegment[];
+  readonly savedDailyGoal?: DailyGoalState;
+  readonly onExportWordCountReport?: (report: WordCountReport) => void;
+}
+
+export interface ShellExportData {
+  readonly selectedFormat?: ExportFormatId;
+  readonly layoutOptions?: ExportLayoutOptions;
+  readonly isExporting?: boolean;
+  readonly isBackingUp?: boolean;
+  readonly onFormatChange?: (format: ExportFormatId) => void;
+  readonly onLayoutOptionsChange?: (options: ExportLayoutOptions) => void;
+  readonly onExportRequested?: (format: ExportFormatId, options: ExportLayoutOptions) => void;
+  readonly onProjectArchiveRequested?: () => void;
+  readonly manuscript?: ExportManuscript;
+  readonly webNovelOptions?: WebNovelExportOptions;
+  readonly onWebNovelOptionsChange?: (options: WebNovelExportOptions) => void;
+  readonly onWebNovelExport?: (
+    result: WebNovelSplitResult,
+    options: WebNovelExportOptions,
+  ) => void;
+}
+
+export interface ShellSettingsData {
+  readonly editorPaper?: EditorPaperSettings;
+  readonly keymapBindings?: readonly KeymapBindingView[];
+  readonly credentialProviders?: readonly CredentialProviderStatus[];
+  readonly onThemeChange?: (themeName: ThemeName) => void;
+  readonly onEditorPaperChange?: (paper: EditorPaperSettings) => void;
+  readonly onKeymapBindingChange?: (commandId: string, hotkey: string) => void;
+  readonly onCredentialManageRequested?: (providerId: string) => void;
+  readonly onIntegrityCheckRequested?: () => void;
+  readonly onTestProviderConnection?: (providerId: string, baseUrl?: string) => void;
+  readonly onCustomBaseUrlChange?: (providerId: string, baseUrl: string) => void;
+  readonly onPersistKeymap?: (bindings: readonly KeymapBindingView[]) => void;
+  readonly onPersistEditorPaper?: (paper: EditorPaperSettings) => void;
+  readonly promptTemplates?: readonly PromptTemplate[];
+  readonly selectedPromptTemplateId?: string | null;
+  readonly onSelectPromptTemplate?: (templateId: string) => void;
+  readonly onSavePromptTemplate?: (template: PromptTemplate) => void;
+  readonly onRenderPromptPreview?: (systemPrompt: string, delimiter: string | null) => void;
+  readonly automationRules?: readonly AutomationRule[];
+  readonly onToggleAutomationRule?: (ruleId: string, enabled: boolean) => void;
+  readonly onSaveAutomationRule?: (rule: AutomationRule) => void;
+}
+
+export interface ShellVisualizationData {
+  readonly graphCharacters?: readonly CharacterGraphNodeInput[];
+  readonly graphRelations?: readonly CharacterRelationInput[];
+  readonly timelineEvents?: readonly TimelineEventInput[];
+  readonly appearanceCells?: readonly AppearanceMatrixCell[];
+  readonly pacingPoints?: readonly PacingPoint[];
+  readonly onGraphDisplayModeChange?: (displayMode: 'public' | 'true') => void;
+  readonly onPageChange?: (page: { actId: string | null; sequenceId: string | null }) => void;
+  readonly onEventSelect?: (eventId: string) => void;
+}
+
+export function characterOptionsFromCards(
+  cards: readonly CharacterCard[],
+): readonly CharacterOption[] {
+  return cards.map((card) => ({
+    characterId: card.id,
+    canonicalName: card.canonicalName,
+  }));
+}
+
+export function characterNamesByIdFromCards(
+  cards: readonly CharacterCard[],
+): Readonly<Record<string, string>> {
+  return Object.fromEntries(cards.map((card) => [card.id, card.canonicalName]));
+}
+
+export function characterNamesFromCards(cards: readonly CharacterCard[]): readonly string[] {
+  return cards.map((card) => card.canonicalName);
+}
+
+export function relationshipInputsFromCards(
+  cards: readonly CharacterCard[],
+): readonly CharacterRelationInput[] {
+  const relations: CharacterRelationInput[] = [];
+  for (const card of cards) {
+    for (const relation of card.relationLayer as readonly CharacterRelationEntry[]) {
+      relations.push({
+        relationId: relation.id,
+        sourceCharacterId: card.id,
+        targetCharacterId: relation.targetCharacterId,
+        publicAttitude: relation.publicAttitude,
+        trueAttitude: relation.trueAttitude,
+        trustLevel: relation.trustLevel,
+        powerDifference: relation.powerDifference,
+        startActId: relation.startSceneId,
+      });
+    }
+  }
+  return relations;
+}
+
+export function timelineInputsFromNodes(
+  nodes: readonly StructureNode[],
+): readonly TimelineEventInput[] {
+  return [...nodes]
+    .filter((node) => node.levelKind === 'scene')
+    .sort((left, right) => left.narrativeOrder - right.narrativeOrder)
+    .map((node) => ({
+      eventId: node.nodeId,
+      title: node.displayTitle,
+      narrativeOrder: node.narrativeOrder,
+      actId: node.parentNodeId,
+    }));
+}
+
+export function sceneTimelineEntriesFromNodes(
+  nodes: readonly StructureNode[],
+): readonly SceneTimelineEntry[] {
+  return [...nodes]
+    .filter((node) => node.levelKind === 'scene')
+    .sort((left, right) => left.narrativeOrder - right.narrativeOrder)
+    .map((node) => ({
+      sceneId: node.nodeId,
+      narrativeOrder: node.narrativeOrder,
+      timeWindow: null,
+    }));
+}

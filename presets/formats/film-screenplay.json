@@ -1,0 +1,306 @@
+{
+  "presetId": "film-screenplay",
+  "displayName": "电影长片剧本",
+  "mode": "screenplay",
+  "lineElements": [
+    {
+      "elementId": "sceneHeading",
+      "displayName": "场景标题",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "always",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 12,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "regex": "^(?:INT\\.?|EXT\\.?|INT/EXT\\.?|内景|外景|内外景|场景|场次|SCENE)",
+        "matchesScenePathHint": true,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-scene-heading"
+    },
+    {
+      "elementId": "action",
+      "displayName": "动作",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-action"
+    },
+    {
+      "elementId": "character",
+      "displayName": "角色",
+      "indentLeft": 112,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^[^，。！？；：、（）【】《》]{1,24}(?:\\([^)]*\\))?$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": true,
+        "allowedPreviousElementIds": ["action", "dialogue", "parenthetical", "transition", "sceneHeading"],
+        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "requiresFollowingNonBlankLine": true,
+        "rejectsAllUppercaseLatin": false,
+        "maxLineLength": 40,
+        "excludesTrailingColon": true,
+        "excludesCjkPunctuation": true
+      },
+      "cssClass": "xiopuspreset-film-character"
+    },
+    {
+      "elementId": "dialogue",
+      "displayName": "对白",
+      "indentLeft": 56,
+      "indentRight": 168,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-dialogue"
+    },
+    {
+      "elementId": "parenthetical",
+      "displayName": "括号提示",
+      "indentLeft": 84,
+      "indentRight": 140,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^\\(.+\\)$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-parenthetical"
+    },
+    {
+      "elementId": "transition",
+      "displayName": "转场",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "always",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "regex": "^(?:FADE|DISSOLVE|CUT TO|SMASH CUT|淡入|淡出|切至|叠化)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-transition"
+    },
+    {
+      "elementId": "shot",
+      "displayName": "镜头",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "always",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "prefix": ">",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-shot"
+    },
+    {
+      "elementId": "note",
+      "displayName": "备注",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Courier New, Noto Sans Mono CJK SC",
+        "fontSizePt": 10,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.1,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:\\[\\[|//|注：)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-film-note"
+    }
+  ],
+  "transitions": {
+    "Enter": [
+      { "fromElementId": "sceneHeading", "toElementId": "action" },
+      { "fromElementId": "action", "toElementId": "action" },
+      { "fromElementId": "character", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "action" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "transition", "toElementId": "sceneHeading" },
+      { "fromElementId": "shot", "toElementId": "action" },
+      { "fromElementId": "note", "toElementId": "action" }
+    ],
+    "Tab": [
+      { "fromElementId": "sceneHeading", "toElementId": "action" },
+      { "fromElementId": "action", "toElementId": "character" },
+      { "fromElementId": "character", "toElementId": "parenthetical" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "transition" },
+      { "fromElementId": "transition", "toElementId": "shot" },
+      { "fromElementId": "shot", "toElementId": "note" }
+    ],
+    "Shift+Enter": [
+      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "action", "toElementId": "action" },
+      { "fromElementId": "character", "toElementId": "character" },
+      { "fromElementId": "dialogue", "toElementId": "dialogue" },
+      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
+      { "fromElementId": "transition", "toElementId": "transition" },
+      { "fromElementId": "shot", "toElementId": "shot" },
+      { "fromElementId": "note", "toElementId": "note" }
+    ]
+  },
+  "numbering": {
+    "autoNumber": true,
+    "formatTemplate": "{sequence}.{scene}",
+    "targetElementId": "sceneHeading",
+    "startAt": 1
+  },
+  "duration": {
+    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
+    "action": { "unit": "secondsPerLine", "seconds": 3 },
+    "character": { "unit": "secondsPerLine", "seconds": 0 },
+    "dialogue": { "unit": "secondsPerLine", "seconds": 3 },
+    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
+    "transition": { "unit": "secondsPerLine", "seconds": 0 },
+    "shot": { "unit": "secondsPerLine", "seconds": 1 },
+    "note": { "unit": "secondsPerLine", "seconds": 0 }
+  },
+  "levelLabels": {
+    "act": "幕",
+    "sequence": "场次",
+    "scene": "场景"
+  },
+  "exportMapping": {
+    "fountainElementName": {
+      "sceneHeading": "Scene Heading",
+      "action": "Action",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "transition": "Transition",
+      "shot": "Shot",
+      "note": "Note"
+    },
+    "fdxParagraphType": {
+      "sceneHeading": "Scene Heading",
+      "action": "Action",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "transition": "Transition",
+      "shot": "Shot",
+      "note": "General"
+    },
+    "csvColumns": [
+      { "columnName": "场次号", "sourceElementId": "sceneHeading" },
+      { "columnName": "角色", "sourceElementId": "character" },
+      { "columnName": "对白", "sourceElementId": "dialogue" }
+    ],
+    "cssClassPrefix": "xiopuspreset-film-"
+  }
+}

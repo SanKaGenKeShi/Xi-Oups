@@ -1,0 +1,183 @@
+/* 语义令牌是组件唯一颜色与字号入口，裸色值只出现在明暗两套定义中。 */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --xi-bg: #f4f2ec;
+  --xi-surface: #ffffff;
+  --xi-surface-muted: #faf9f6;
+  --xi-surface-translucent: rgba(255, 255, 255, 0.86);
+  --xi-surface-muted-translucent: rgba(250, 249, 246, 0.86);
+  --xi-border: #e0dcd2;
+  --xi-border-strong: #c4bfb3;
+  --xi-text: #1f2329;
+  --xi-text-muted: #5f6773;
+  --xi-text-on-accent: #ffffff;
+  --xi-accent: #2f6f63;
+  --xi-accent-soft: #e7f2ef;
+  --xi-danger: #b42318;
+  --xi-status-saved: #2f6f63;
+  --xi-status-saving: #9a6b1f;
+  --xi-status-unsaved: #9a6b1f;
+  --xi-status-error: #b42318;
+  --xi-suggestion: #1d5f9e;
+  --xi-editor-paper: #fffdf8;
+  --xi-editor-text: #1f2329;
+  --xi-editor-selection: #cce3dd;
+  --xi-editor-caret: #2f6f63;
+  --xi-editor-margin: #8a8578;
+  --xi-scrollbar-thumb: #c4bfb3;
+  --xi-scrollbar-thumb-hover: #9b9586;
+  --xi-scrollbar-track: #f4f2ec;
+
+  --xi-font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --xi-font-family-editor: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
+  --xi-font-size-compact: 12px;
+  --xi-font-size-body: 14px;
+  --xi-font-size-title: 16px;
+  --xi-font-size-editor: 16px;
+  --xi-line-height-body: 1.7;
+  --xi-line-height-editor: 1.9;
+
+  --xi-radius-small: 4px;
+  --xi-radius-medium: 6px;
+  --xi-radius-large: 10px;
+  --xi-spacing-xs: 4px;
+  --xi-spacing-sm: 8px;
+  --xi-spacing-md: 12px;
+  --xi-spacing-lg: 16px;
+  --xi-spacing-xl: 24px;
+
+  --xi-motion-duration: 160ms;
+  --xi-blur-surface: blur(12px);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --xi-bg: #17191d;
+  --xi-surface: #1f2228;
+  --xi-surface-muted: #252931;
+  --xi-surface-translucent: rgba(31, 34, 40, 0.86);
+  --xi-surface-muted-translucent: rgba(37, 41, 49, 0.86);
+  --xi-border: #353a44;
+  --xi-border-strong: #4b525e;
+  --xi-text: #e6e8ec;
+  --xi-text-muted: #a3abb9;
+  --xi-text-on-accent: #111417;
+  --xi-accent: #6bc4b0;
+  --xi-accent-soft: #203a36;
+  --xi-danger: #f28473;
+  --xi-status-saved: #6bc4b0;
+  --xi-status-saving: #e0b35c;
+  --xi-status-unsaved: #e0b35c;
+  --xi-status-error: #f28473;
+  --xi-suggestion: #7ab8f5;
+  --xi-editor-paper: #1c1f25;
+  --xi-editor-text: #e6e8ec;
+  --xi-editor-selection: #2f5a52;
+  --xi-editor-caret: #6bc4b0;
+  --xi-editor-margin: #8a93a3;
+  --xi-scrollbar-thumb: #4b525e;
+  --xi-scrollbar-thumb-hover: #6b7484;
+  --xi-scrollbar-track: #17191d;
+}
+
+/* 数字列对齐依赖等宽数字，避免字数与偏移量跳动时抖动排版。 */
+.xi-numeric {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* 细窄滚动条只作用于可滚动容器，避免挤压中文正文行长。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--xi-scrollbar-thumb) var(--xi-scrollbar-track);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: var(--xi-scrollbar-thumb);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--xi-scrollbar-thumb-hover);
+}
+
+/* 浮层与框架面使用克制模糊，@supports 保证无 backdrop-filter 时回落实色。 */
+.xi-glass-surface {
+  background: var(--xi-surface-translucent);
+}
+
+.xi-glass-surface-muted {
+  background: var(--xi-surface-muted-translucent);
+}
+
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .xi-glass-surface {
+    -webkit-backdrop-filter: var(--xi-blur-surface);
+    backdrop-filter: var(--xi-blur-surface);
+  }
+
+  .xi-glass-surface-muted {
+    -webkit-backdrop-filter: var(--xi-blur-surface);
+    backdrop-filter: var(--xi-blur-surface);
+  }
+}
+
+/* 高对比度与降动效下撤掉半透明与模糊，保证文字对比度并避免 GPU 合成开销。 */
+[data-contrast='high'] {
+  --xi-border: var(--xi-text);
+  --xi-border-strong: var(--xi-text);
+  --xi-text-muted: var(--xi-text);
+  --xi-accent-soft: var(--xi-surface-muted);
+  --xi-editor-margin: var(--xi-editor-text);
+  --xi-blur-surface: none;
+  --xi-surface-translucent: var(--xi-surface);
+  --xi-surface-muted-translucent: var(--xi-surface-muted);
+}
+
+[data-reduced-motion='true'] {
+  --xi-motion-duration: 0ms;
+  --xi-blur-surface: none;
+  --xi-surface-translucent: var(--xi-surface);
+  --xi-surface-muted-translucent: var(--xi-surface-muted);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --xi-border: var(--xi-text);
+    --xi-border-strong: var(--xi-text);
+    --xi-text-muted: var(--xi-text);
+    --xi-accent-soft: var(--xi-surface-muted);
+    --xi-editor-margin: var(--xi-editor-text);
+    --xi-blur-surface: none;
+    --xi-surface-translucent: var(--xi-surface);
+    --xi-surface-muted-translucent: var(--xi-surface-muted);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --xi-motion-duration: 0ms;
+    --xi-blur-surface: none;
+    --xi-surface-translucent: var(--xi-surface);
+    --xi-surface-muted-translucent: var(--xi-surface-muted);
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

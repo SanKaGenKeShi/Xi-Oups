@@ -1,0 +1,226 @@
+.outline-pane {
+  font-size: var(--xi-font-size-body);
+}
+
+.outline-pane__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--xi-border, #e0dcd2);
+}
+
+.outline-pane__header h3 {
+  margin: 0;
+  font-size: var(--xi-font-size-body);
+}
+
+.outline-pane__hint {
+  color: var(--xi-text-muted, #5f6773);
+  font-size: var(--xi-font-size-compact);
+}
+
+.outline-pane__section {
+  margin-top: 12px;
+}
+
+.outline-pane__section h4 {
+  margin: 0 0 6px;
+  font-size: var(--xi-font-size-body);
+}
+
+.outline-pane__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.outline-pane__actions button,
+.outline-pane__tab-bar button {
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 4px;
+  background: var(--xi-surface, #ffffff);
+  color: var(--xi-text, #1f2329);
+  padding: 3px 10px;
+  font-size: var(--xi-font-size-compact);
+  cursor: pointer;
+}
+
+.outline-pane__actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.outline-pane__actions button[aria-pressed='true'],
+.outline-pane__tab-bar button[aria-pressed='true'] {
+  background: var(--xi-accent-soft, #e7f2ef);
+  border-color: var(--xi-accent, #2f6f63);
+}
+
+.outline-pane__tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.scene-card-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.scene-card-editor__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scene-card-editor__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scene-card-editor__field--wide {
+  grid-column: 1 / -1;
+}
+
+.scene-card-editor__field label {
+  font-size: var(--xi-font-size-compact);
+  font-weight: 600;
+}
+
+.scene-card-editor__field input[type='text'],
+.scene-card-editor__field select,
+.scene-card-editor__field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 4px;
+  background: var(--xi-surface, #ffffff);
+  color: var(--xi-text, #1f2329);
+  font: inherit;
+  font-size: var(--xi-font-size-compact);
+}
+
+.scene-card-editor__field textarea {
+  min-height: 54px;
+  resize: vertical;
+}
+
+.scene-card-editor__tension {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.scene-card-editor__summary {
+  border-left: 1px solid var(--xi-border, #e0dcd2);
+  padding-left: 12px;
+}
+
+.scene-card-editor__summary h4 {
+  margin: 0 0 6px;
+  font-size: var(--xi-font-size-body);
+}
+
+.scene-card-editor__summary p {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.foreshadow-board__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+}
+
+.foreshadow-board__columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.foreshadow-board__column {
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.foreshadow-board__column h4 {
+  margin: 0 0 8px;
+  font-size: var(--xi-font-size-body);
+}
+
+.foreshadow-board__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.foreshadow-board__item {
+  border-bottom: 1px solid var(--xi-border, #e0dcd2);
+  padding: 6px 0;
+}
+
+.foreshadow-board__item:last-child {
+  border-bottom: 0;
+}
+
+.foreshadow-board__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--xi-text-muted, #5f6773);
+  font-size: var(--xi-font-size-compact);
+}
+
+.foreshadow-board__warning {
+  color: var(--xi-danger, #b42318);
+  font-size: var(--xi-font-size-compact);
+  font-weight: 600;
+}
+
+.outline-panel__blueprint {
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.outline-panel__blueprint h4 {
+  margin: 0 0 8px;
+  font-size: var(--xi-font-size-body);
+}
+
+.outline-panel__blueprint-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.outline-panel__blueprint-fields p {
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .scene-card-editor,
+  .foreshadow-board__columns {
+    grid-template-columns: 1fr;
+  }
+
+  .scene-card-editor__summary {
+    border-left: 0;
+    border-top: 1px solid var(--xi-border, #e0dcd2);
+    padding-left: 0;
+    padding-top: 10px;
+  }
+}

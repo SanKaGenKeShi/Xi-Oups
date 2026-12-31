@@ -1,0 +1,81 @@
+{
+  "templateId": "web-serial",
+  "displayName": "网文连载",
+  "description": "以卷与章组织持续更新的连载节奏",
+  "defaultFormatPresetId": "novel-default",
+  "defaultSceneFileExtension": ".md",
+  "nodes": [
+    {
+      "specId": "volume-1",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第一卷·起步",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "chapter-1",
+      "parentSpecId": "volume-1",
+      "levelKind": "sequence",
+      "displayTitle": "第 1 章·登场",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "chapter-1-scene-1",
+      "parentSpecId": "chapter-1",
+      "levelKind": "scene",
+      "displayTitle": "登场场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一卷/第1章/登场场景.md"
+    },
+    {
+      "specId": "chapter-2",
+      "parentSpecId": "volume-1",
+      "levelKind": "sequence",
+      "displayTitle": "第 2 章·首个冲突",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "chapter-2-scene-1",
+      "parentSpecId": "chapter-2",
+      "levelKind": "scene",
+      "displayTitle": "冲突场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一卷/第2章/冲突场景.md"
+    },
+    {
+      "specId": "volume-2",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第二卷·升级",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "chapter-3",
+      "parentSpecId": "volume-2",
+      "levelKind": "sequence",
+      "displayTitle": "第 3 章·新地图",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "chapter-3-scene-1",
+      "parentSpecId": "chapter-3",
+      "levelKind": "scene",
+      "displayTitle": "新地图场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第二卷/第3章/新地图场景.md"
+    }
+  ]
+}

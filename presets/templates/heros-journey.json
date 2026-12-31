@@ -1,0 +1,90 @@
+{
+  "templateId": "heros-journey",
+  "displayName": "英雄之旅",
+  "description": "启程、试炼、归返三阶段的旅程结构",
+  "defaultFormatPresetId": "novel-default",
+  "defaultSceneFileExtension": ".md",
+  "nodes": [
+    {
+      "specId": "departure",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "启程",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "departure-seq",
+      "parentSpecId": "departure",
+      "levelKind": "sequence",
+      "displayTitle": "召唤与拒绝",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "departure-scene",
+      "parentSpecId": "departure-seq",
+      "levelKind": "scene",
+      "displayTitle": "踏上旅途",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/启程/召唤与拒绝/踏上旅途.md"
+    },
+    {
+      "specId": "trial",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "试炼",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "trial-seq",
+      "parentSpecId": "trial",
+      "levelKind": "sequence",
+      "displayTitle": "考验与深渊",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "trial-scene",
+      "parentSpecId": "trial-seq",
+      "levelKind": "scene",
+      "displayTitle": "核心考验",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/试炼/考验与深渊/核心考验.md"
+    },
+    {
+      "specId": "return",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "归返",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "return-seq",
+      "parentSpecId": "return",
+      "levelKind": "sequence",
+      "displayTitle": "带宝归来",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "return-scene",
+      "parentSpecId": "return-seq",
+      "levelKind": "scene",
+      "displayTitle": "归返场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/归返/带宝归来/归返场景.md"
+    }
+  ]
+}

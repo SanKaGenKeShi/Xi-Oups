@@ -1,0 +1,90 @@
+{
+  "templateId": "film-screenplay",
+  "displayName": "电影剧本",
+  "description": "幕、场次、场景三层的影视剧本结构",
+  "defaultFormatPresetId": "film-screenplay",
+  "defaultSceneFileExtension": ".fountain",
+  "nodes": [
+    {
+      "specId": "act-1",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第一幕·建置",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "seq-1",
+      "parentSpecId": "act-1",
+      "levelKind": "sequence",
+      "displayTitle": "场次 1·开场",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "scene-1",
+      "parentSpecId": "seq-1",
+      "levelKind": "scene",
+      "displayTitle": "开场场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一幕/场次1/开场场景.fountain"
+    },
+    {
+      "specId": "act-2",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第二幕·对抗",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "seq-2",
+      "parentSpecId": "act-2",
+      "levelKind": "sequence",
+      "displayTitle": "场次 2·中点转折",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "scene-2",
+      "parentSpecId": "seq-2",
+      "levelKind": "scene",
+      "displayTitle": "中点场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第二幕/场次2/中点场景.fountain"
+    },
+    {
+      "specId": "act-3",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第三幕·解决",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "seq-3",
+      "parentSpecId": "act-3",
+      "levelKind": "sequence",
+      "displayTitle": "场次 3·高潮",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "scene-3",
+      "parentSpecId": "seq-3",
+      "levelKind": "scene",
+      "displayTitle": "高潮场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第三幕/场次3/高潮场景.fountain"
+    }
+  ]
+}

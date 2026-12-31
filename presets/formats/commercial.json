@@ -1,0 +1,376 @@
+{
+  "presetId": "commercial",
+  "displayName": "广告与短视频脚本",
+  "mode": "commercial",
+  "lineElements": [
+    {
+      "elementId": "timecode",
+      "displayName": "时间码",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans Mono CJK SC, Consolas",
+        "fontSizePt": 11,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 8,
+        "spaceAfterPt": 2
+      },
+      "recognitionRule": {
+        "regex": "^(?:时间码|TC\\s*|\\d{1,2}:\\d{2}(?::\\d{2})?\\s*[-–—~]\\s*)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-timecode"
+    },
+    {
+      "elementId": "sceneHeading",
+      "displayName": "段落标题",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 13,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.25,
+        "spaceBeforePt": 12,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "regex": "^(?:场次|场景|段落|镜头|分镜|INT\\.?|EXT\\.?|内景|外景|SCENE)",
+        "matchesScenePathHint": true,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-scene-heading"
+    },
+    {
+      "elementId": "visual",
+      "displayName": "画面",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.4,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "prefix": "画面：",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-visual"
+    },
+    {
+      "elementId": "voiceover",
+      "displayName": "旁白",
+      "indentLeft": 24,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.4,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:旁白|VO|V\\.O\\.|画外音|OS)：",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-voiceover"
+    },
+    {
+      "elementId": "character",
+      "displayName": "角色",
+      "indentLeft": 56,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 6,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^[^，。！？；：、（）【】《》]{1,20}(?:\\([^)]*\\))?$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": true,
+        "allowedPreviousElementIds": ["visual", "voiceover", "dialogue", "sceneHeading", "subtitle"],
+        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "requiresFollowingNonBlankLine": true,
+        "rejectsAllUppercaseLatin": false,
+        "maxLineLength": 36,
+        "excludesTrailingColon": true,
+        "excludesCjkPunctuation": true
+      },
+      "cssClass": "xiopuspreset-commercial-character"
+    },
+    {
+      "elementId": "dialogue",
+      "displayName": "对白",
+      "indentLeft": 40,
+      "indentRight": 80,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.35,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-dialogue"
+    },
+    {
+      "elementId": "parenthetical",
+      "displayName": "表演提示",
+      "indentLeft": 60,
+      "indentRight": 60,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.2,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^\\(.+\\)$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-parenthetical"
+    },
+    {
+      "elementId": "subtitle",
+      "displayName": "字幕",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": false,
+        "underline": true,
+        "lineSpacing": 1.25,
+        "spaceBeforePt": 2,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:字幕|花字|标题字|SUPER|CAPTION)：",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-subtitle"
+    },
+    {
+      "elementId": "music",
+      "displayName": "音乐与音效",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.25,
+        "spaceBeforePt": 2,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:音乐|配乐|音效|BGM|MUSIC|SFX)：",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-music"
+    },
+    {
+      "elementId": "note",
+      "displayName": "备注",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei",
+        "fontSizePt": 10,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.15,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^(?:\\[\\[|//|注：)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-commercial-note"
+    }
+  ],
+  "transitions": {
+    "Enter": [
+      { "fromElementId": "timecode", "toElementId": "sceneHeading" },
+      { "fromElementId": "sceneHeading", "toElementId": "visual" },
+      { "fromElementId": "visual", "toElementId": "voiceover" },
+      { "fromElementId": "voiceover", "toElementId": "subtitle" },
+      { "fromElementId": "character", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "visual" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "subtitle", "toElementId": "music" },
+      { "fromElementId": "music", "toElementId": "note" }
+    ],
+    "Tab": [
+      { "fromElementId": "timecode", "toElementId": "sceneHeading" },
+      { "fromElementId": "sceneHeading", "toElementId": "visual" },
+      { "fromElementId": "visual", "toElementId": "character" },
+      { "fromElementId": "voiceover", "toElementId": "character" },
+      { "fromElementId": "character", "toElementId": "parenthetical" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "subtitle" },
+      { "fromElementId": "subtitle", "toElementId": "music" },
+      { "fromElementId": "music", "toElementId": "note" }
+    ],
+    "Shift+Enter": [
+      { "fromElementId": "timecode", "toElementId": "timecode" },
+      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "visual", "toElementId": "visual" },
+      { "fromElementId": "voiceover", "toElementId": "voiceover" },
+      { "fromElementId": "character", "toElementId": "character" },
+      { "fromElementId": "dialogue", "toElementId": "dialogue" },
+      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
+      { "fromElementId": "subtitle", "toElementId": "subtitle" },
+      { "fromElementId": "music", "toElementId": "music" },
+      { "fromElementId": "note", "toElementId": "note" }
+    ]
+  },
+  "numbering": {
+    "autoNumber": true,
+    "formatTemplate": "分镜 {sequence}",
+    "targetElementId": "sceneHeading",
+    "startAt": 1
+  },
+  "duration": {
+    "timecode": { "unit": "secondsPerLine", "seconds": 0 },
+    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
+    "visual": { "unit": "secondsPerLine", "seconds": 2 },
+    "voiceover": { "unit": "secondsPerCharacter", "seconds": 0.2 },
+    "character": { "unit": "secondsPerLine", "seconds": 0 },
+    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.18 },
+    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
+    "subtitle": { "unit": "secondsPerLine", "seconds": 1 },
+    "music": { "unit": "secondsPerLine", "seconds": 1 },
+    "note": { "unit": "secondsPerLine", "seconds": 0 }
+  },
+  "levelLabels": {
+    "act": "篇",
+    "sequence": "分镜",
+    "scene": "场景"
+  },
+  "exportMapping": {
+    "fountainElementName": {
+      "timecode": "Note",
+      "sceneHeading": "Scene Heading",
+      "visual": "Action",
+      "voiceover": "Dialogue",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "subtitle": "Note",
+      "music": "Note",
+      "note": "Note"
+    },
+    "fdxParagraphType": {
+      "timecode": "General",
+      "sceneHeading": "Scene Heading",
+      "visual": "Action",
+      "voiceover": "Dialogue",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "subtitle": "General",
+      "music": "General",
+      "note": "General"
+    },
+    "csvColumns": [
+      { "columnName": "时间码", "sourceElementId": "timecode" },
+      { "columnName": "画面", "sourceElementId": "visual" },
+      { "columnName": "旁白", "sourceElementId": "voiceover" },
+      { "columnName": "角色", "sourceElementId": "character" },
+      { "columnName": "对白", "sourceElementId": "dialogue" },
+      { "columnName": "字幕", "sourceElementId": "subtitle" },
+      { "columnName": "音乐与音效", "sourceElementId": "music" }
+    ],
+    "cssClassPrefix": "xiopuspreset-commercial-"
+  }
+}

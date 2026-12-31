@@ -1,0 +1,90 @@
+{
+  "templateId": "three-act",
+  "displayName": "三幕式",
+  "description": "建置、对抗、结局三段推进的长篇结构",
+  "defaultFormatPresetId": "novel-default",
+  "defaultSceneFileExtension": ".md",
+  "nodes": [
+    {
+      "specId": "act-1",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第一幕·建置",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-1-seq-1",
+      "parentSpecId": "act-1",
+      "levelKind": "sequence",
+      "displayTitle": "第一章·日常与触发",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-1-scene-1",
+      "parentSpecId": "act-1-seq-1",
+      "levelKind": "scene",
+      "displayTitle": "开端场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第一幕/第一章/开端场景.md"
+    },
+    {
+      "specId": "act-2",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第二幕·对抗",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-2-seq-1",
+      "parentSpecId": "act-2",
+      "levelKind": "sequence",
+      "displayTitle": "第二章·尝试与挫败",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-2-scene-1",
+      "parentSpecId": "act-2-seq-1",
+      "levelKind": "scene",
+      "displayTitle": "转折场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第二幕/第二章/转折场景.md"
+    },
+    {
+      "specId": "act-3",
+      "parentSpecId": null,
+      "levelKind": "act",
+      "displayTitle": "第三幕·结局",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-3-seq-1",
+      "parentSpecId": "act-3",
+      "levelKind": "sequence",
+      "displayTitle": "第三章·决战与收束",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": null
+    },
+    {
+      "specId": "act-3-scene-1",
+      "parentSpecId": "act-3-seq-1",
+      "levelKind": "scene",
+      "displayTitle": "收束场景",
+      "summary": "",
+      "status": "concept",
+      "sceneFileRelativePath": "scenes/第三幕/第三章/收束场景.md"
+    }
+  ]
+}

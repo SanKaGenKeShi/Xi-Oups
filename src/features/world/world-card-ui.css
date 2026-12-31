@@ -1,0 +1,114 @@
+.xi-world-card-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xi-spacing-md, 12px);
+}
+
+.xi-world-card-panel__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xi-spacing-sm, 8px);
+}
+
+.xi-world-card-panel__filters label,
+.xi-world-card-field {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: var(--xi-spacing-xs, 4px);
+  font-size: var(--xi-font-size-compact);
+  color: var(--xi-text-muted, #5f6773);
+}
+
+.xi-world-card-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xi-spacing-md, 12px);
+}
+
+.xi-world-card-panel__list ul,
+.xi-world-card-list,
+.xi-world-card-tags {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xi-world-card-panel__list li {
+  margin-bottom: var(--xi-spacing-xs, 4px);
+}
+
+.xi-world-card-panel__list button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: var(--xi-spacing-sm, 8px);
+  text-align: left;
+}
+
+.xi-world-card-list-item--selected {
+  border-color: var(--xi-accent, #2f6f63);
+  background: var(--xi-accent-soft, #e7f2ef);
+}
+
+.xi-world-card-hint {
+  margin: var(--xi-spacing-xs, 4px) 0;
+  font-size: var(--xi-font-size-compact);
+  color: var(--xi-text-muted, #5f6773);
+}
+
+.xi-world-card-warning {
+  margin: var(--xi-spacing-xs, 4px) 0;
+  padding: var(--xi-spacing-xs, 4px) var(--xi-spacing-sm, 8px);
+  border: 1px solid var(--xi-danger, #b42318);
+  border-radius: var(--xi-radius-small, 4px);
+  color: var(--xi-danger, #b42318);
+  font-size: var(--xi-font-size-compact);
+}
+
+.xi-world-card-section {
+  padding: var(--xi-spacing-sm, 8px) 0;
+  border-top: 1px solid var(--xi-border, #e0dcd2);
+}
+
+.xi-world-card-section h4 {
+  margin: 0 0 var(--xi-spacing-sm, 8px);
+}
+
+.xi-world-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xi-spacing-xs, 4px);
+}
+
+.xi-world-card-tags li,
+.xi-world-card-entry {
+  padding: var(--xi-spacing-xs, 4px) var(--xi-spacing-sm, 8px);
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: var(--xi-radius-small, 4px);
+  background: var(--xi-surface-muted, #faf9f6);
+  font-size: var(--xi-font-size-compact);
+}
+
+.xi-world-card-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--xi-spacing-sm, 8px);
+}
+
+.xi-world-card-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xi-spacing-sm, 8px);
+}
+
+.xi-world-card-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--xi-spacing-sm, 8px);
+}
+
+.xi-world-card-form textarea {
+  min-height: 64px;
+  resize: vertical;
+}

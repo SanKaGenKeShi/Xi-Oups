@@ -1,0 +1,47 @@
+[package]
+name = "xiopus"
+version = "0.1.0"
+description = "XiOpus — local-first novel and screenplay writing workspace"
+authors = ["SanKa"]
+edition = "2024"
+
+[lib]
+name = "xiopus_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled", "pointer", "functions"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+zstd = "0.14.6"
+keyring = "4.2"
+sha2 = "0.11"
+serial_test = "3"
+uuid = { version = "1", features = ["v7"] }
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.13", features = ["json", "stream"] }
+eventsource-stream2 = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+bytes = "1"
+regex = "1"
+chardetng = "0.1"
+encoding_rs = "0.8"
+tauri-plugin-wdio = "2"
+tauri-plugin-wdio-webdriver = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

@@ -1,0 +1,650 @@
+mod cards;
+mod ai;
+mod base64_codec;
+mod commands;
+mod db;
+mod events;
+mod external_watch;
+mod files;
+mod fts;
+mod logging;
+mod provider_runtime;
+mod recovery;
+mod secrets;
+mod snapshot;
+mod structure;
+mod trash;
+mod usage;
+pub use logging::redact_sensitive_text as redact_panic_text;
+use commands::{
+    archive_project_backup, cancel_ai_operation, check_index_integrity, delete_provider_secret,
+    export_manuscript_file, fetch_word_count, get_provider_secret_status,
+    import_external_manuscript, list_project_snapshots, list_projects, list_unclean_drafts,
+    load_project_structure, replace_manuscript, search_manuscript, set_provider_secret,
+    start_ai_operation,
+};
+use rusqlite::{Connection, OptionalExtension};
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackendConnectionStatus {
+    connected: bool,
+    backend_version: &'static str,
+}
+
+#[tauri::command]
+fn fetch_sqlite_compile_options() -> Result<Vec<String>, String> {
+    let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("PRAGMA compile_options")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_backend_connection() -> BackendConnectionStatus {
+    BackendConnectionStatus {
+        connected: true,
+        backend_version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+#[derive(serde::Serialize)]
+struct ProjectSummaryPayload {
+    project_id: String,
+    title: String,
+    creation_mode: String,
+    project_directory: String,
+}
+
+#[tauri::command]
+fn create_project(title: String, creation_mode: String, parent_directory: String, default_format_preset_id: Option<String>) -> Result<ProjectSummaryPayload, String> {
+    let directory_name = format!("xiopus-{}", db::new_stable_id());
+    let project_id = db::new_stable_id();
+    let metadata = files::ProjectMetadataFile {
+        project_id: project_id.clone(),
+        title: title.clone(),
+        creation_mode: creation_mode.clone(),
+        default_format_preset_id: default_format_preset_id.unwrap_or_else(|| "film-screenplay".to_string()),
+        ..Default::default()
+    };
+    let project_directory = files::initialize_project_layout(
+        std::path::Path::new(&parent_directory),
+        &directory_name,
+        &metadata,
+    )
+    .map_err(|cause| cause.to_string())?;
+    let connection = db::open_project_db(&project_directory).map_err(|cause| cause.to_string())?;
+    db::upsert_project(
+        &connection,
+        &metadata.project_id,
+        &metadata.title,
+        &metadata.creation_mode,
+        &metadata.default_format_preset_id,
+        &project_directory,
+    )
+    .map_err(|cause| cause.to_string())?;
+    Ok(ProjectSummaryPayload {
+        project_id,
+        title,
+        creation_mode,
+        project_directory: project_directory.to_string_lossy().into_owned(),
+    })
+}
+
+#[tauri::command]
+fn load_scene_text(project_directory: String, scene_relative_path: String) -> Result<String, String> {
+    files::read_scene_text(std::path::Path::new(&project_directory), &scene_relative_path)
+        .map_err(|cause| cause.to_string())
+}
+
+fn app_data_directory() -> std::path::PathBuf {
+    std::env::var("XIOPUS_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("xiopus-logs"))
+}
+
+fn write_dirty_marker_safely(project_id: &str, scene_relative_path: &str, content_hash: &str) {
+    if let Err(cause) = recovery::mark_scene_dirty(
+        &app_data_directory(),
+        project_id,
+        scene_relative_path,
+        content_hash,
+        &db::now_rfc3339(),
+    ) {
+        // 标记失败不影响正文落盘；日志只含脱敏后的错误类别，不含正文或凭据。
+        tracing::warn!(
+            "dirty marker unavailable: {}",
+            logging::redact_sensitive_text(&cause.to_string())
+        );
+    }
+}
+
+fn clear_dirty_marker_safely(scene_relative_path: &str) {
+    if let Err(cause) = recovery::clear_scene_dirty(&app_data_directory(), scene_relative_path) {
+        tracing::warn!(
+            "dirty marker clear unavailable: {}",
+            logging::redact_sensitive_text(&cause.to_string())
+        );
+    }
+}
+
+#[tauri::command]
+fn save_scene_text(
+    project_directory: String,
+    project_id: String,
+    scene_id: String,
+    scene_relative_path: String,
+    text: String,
+) -> Result<String, String> {
+    let directory = std::path::Path::new(&project_directory);
+    let content_hash = db::sha256_hex(text.as_bytes());
+    let scene_path = files::resolve_scene_path(directory, &scene_relative_path)
+        .map_err(|cause| cause.to_string())?;
+    if text.is_empty() {
+        let mut connection = db::open_project_db(directory).map_err(|cause| cause.to_string())?;
+        let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
+        transaction.execute(
+            "DELETE FROM scene_fts WHERE project_id = ?1 AND scene_id = ?2",
+            rusqlite::params![project_id, scene_id],
+        ).map_err(|cause| cause.to_string())?;
+        transaction.execute(
+            "DELETE FROM scene_bigram_fallback WHERE scene_id = ?1",
+            [&scene_id],
+        ).map_err(|cause| cause.to_string())?;
+        transaction.execute(
+            "DELETE FROM structure_nodes WHERE node_id = ?1 AND project_id = ?2",
+            rusqlite::params![project_id, scene_id],
+        ).map_err(|cause| cause.to_string())?;
+        transaction.commit().map_err(|cause| cause.to_string())?;
+        if scene_path.exists() {
+            std::fs::remove_file(&scene_path).map_err(|cause| cause.to_string())?;
+        }
+        clear_dirty_marker_safely(&scene_relative_path);
+        return Ok(content_hash);
+    }
+    // Source text is committed atomically first; the short DB transaction never wraps AI calls.
+    files::write_scene_text(directory, &scene_relative_path, &text)
+        .map_err(|cause| cause.to_string())?;
+    let mut connection = db::open_project_db(directory).map_err(|cause| cause.to_string())?;
+    let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
+    db::upsert_scene_projection(&transaction, &project_id, &scene_id, &scene_relative_path, &text, &content_hash)
+        .map_err(|cause| cause.to_string())?;
+    db::append_event_log(
+        &transaction,
+        &project_id,
+        &scene_id,
+        "scene",
+        1,
+        "human",
+        "L1",
+        "accepted",
+        None,
+        "保存场景正文",
+    )
+    .map_err(|cause| cause.to_string())?;
+    transaction.commit().map_err(|cause| cause.to_string())?;
+    write_dirty_marker_safely(&project_id, &scene_relative_path, &content_hash);
+    Ok(content_hash)
+}
+
+#[tauri::command]
+fn create_snapshot(
+    project_directory: String,
+    project_id: String,
+    scene_id: String,
+    label: Option<String>,
+    reason: Option<String>,
+) -> Result<snapshot::SnapshotCreationResult, String> {
+    let parsed_reason = match reason.as_deref() {
+        Some("before_autosave") => snapshot::SnapshotReason::BeforeAutosave,
+        Some("before_ai_acceptance") => snapshot::SnapshotReason::BeforeAiAcceptance,
+        Some("before_restore") => snapshot::SnapshotReason::BeforeRestore,
+        _ => snapshot::SnapshotReason::Manual,
+    };
+    let directory = std::path::Path::new(&project_directory);
+    let connection = db::open_project_db(directory).map_err(|cause| cause.to_string())?;
+    let relative_path = snapshot::resolve_scene_relative_path(&connection, &project_id, &scene_id)
+        .map_err(|cause| cause.to_string())?;
+    let current_body = files::read_scene_text(directory, &relative_path)
+        .map_err(|cause| cause.to_string())?;
+    snapshot::create_snapshot_for_project(
+        directory,
+        &project_id,
+        &scene_id,
+        &current_body,
+        label.as_deref(),
+        parsed_reason,
+    )
+    .map_err(|cause| cause.to_string())
+}
+
+#[tauri::command]
+fn restore_snapshot(
+    project_directory: String,
+    project_id: String,
+    snapshot_id: String,
+) -> Result<usize, String> {
+    let directory = std::path::Path::new(&project_directory);
+    let connection = db::open_project_db(directory).map_err(|cause| cause.to_string())?;
+    let record = snapshot::load_snapshot_record(&connection, &project_id, &snapshot_id)
+        .map_err(|cause| cause.to_string())?
+        .ok_or_else(|| "snapshot not found".to_string())?;
+    let body = snapshot::read_snapshot_body(directory, &record).map_err(|cause| cause.to_string())?;
+    let relative_path = snapshot::resolve_scene_relative_path(&connection, &project_id, &record.scene_id)
+        .map_err(|cause| cause.to_string())?;
+    let current_disk_body = files::read_scene_text(directory, &relative_path).unwrap_or_default();
+    snapshot::archive_before_restore(&connection, directory, &project_id, &record.scene_id, &current_disk_body)
+        .map_err(|cause| cause.to_string())?;
+    files::write_scene_text(directory, &relative_path, &body).map_err(|cause| cause.to_string())?;
+    let mut mutable_connection = connection;
+    let transaction = mutable_connection.transaction().map_err(|cause| cause.to_string())?;
+    let content_hash = db::sha256_hex(body.as_bytes());
+    db::upsert_scene_projection(&transaction, &project_id, &record.scene_id, &relative_path, &body, &content_hash)
+        .map_err(|cause| cause.to_string())?;
+    transaction.commit().map_err(|cause| cause.to_string())?;
+    Ok(1)
+}
+
+#[tauri::command]
+fn save_project_structure(
+    project_id: String,
+    nodes: Vec<crate::structure::StructureNodeInput>,
+) -> Result<u32, String> {
+    crate::structure::save_project_structure(project_id, nodes)
+}
+
+#[tauri::command]
+fn list_trash_entries(project_id: String) -> Result<Vec<trash::TrashEntry>, String> {
+    trash::list_trash_entries(&project_id)
+}
+
+#[tauri::command]
+fn soft_delete_scene(
+    project_id: String,
+    original_relative_path: String,
+) -> Result<trash::TrashEntry, String> {
+    trash::soft_delete_scene(&project_id, &original_relative_path)
+}
+
+#[tauri::command]
+fn restore_from_trash(project_id: String, trash_id: String) -> Result<trash::TrashEntry, String> {
+    trash::restore_from_trash(&project_id, &trash_id)
+}
+
+#[tauri::command]
+fn purge_expired_trash(
+    project_id: String,
+    retention_days: Option<u64>,
+) -> Result<trash::TrashRetentionReport, String> {
+    let days = retention_days.unwrap_or(trash::DEFAULT_TRASH_RETENTION_DAYS);
+    trash::purge_expired_trash(&project_id, days, std::time::SystemTime::now())
+}
+
+#[tauri::command]
+fn check_external_scene_changes(
+    project_directory: String,
+    expected_hashes: std::collections::BTreeMap<String, String>,
+) -> Result<Vec<external_watch::ExternalSceneChangeEvent>, String> {
+    external_watch::poll_external_scene_changes(
+        std::path::Path::new(&project_directory),
+        &expected_hashes,
+    )
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderConnectionResult {
+    connected: bool,
+    provider_id: String,
+    status_message: String,
+    latency_ms: Option<u64>,
+}
+
+/// Validates the target path and writes decoded export bytes atomically without logging content.
+#[tauri::command]
+fn export_manuscript_file_bytes(
+    target_path: String,
+    content_base64: String,
+) -> Result<String, String> {
+    let target = std::path::Path::new(&target_path);
+    if target_path.is_empty()
+        || target_path.contains('\0')
+        || target_path.contains("..")
+        || target.is_dir()
+        || target.file_name().is_none()
+    {
+        return Err("invalid export target path".to_string());
+    }
+    let bytes = base64_codec::decode_strict_base64(&content_base64)?;
+    if bytes.is_empty() {
+        return Err("empty export content".to_string());
+    }
+    files::write_atomic_bytes(target, &bytes).map_err(|cause| cause.to_string())?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn test_provider_connection(
+    provider_id: String,
+    custom_base_url: Option<String>,
+) -> Result<ProviderConnectionResult, String> {
+    let endpoint = provider_runtime::resolve_provider_endpoint(
+        &provider_id,
+        None,
+        provider_runtime::TaskKind::ContinueWriting,
+        custom_base_url.as_deref(),
+        provider_runtime::CustomBaseUrlPolicy::default(),
+    )?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|cause| provider_runtime::sanitize_connectivity_error(&cause.to_string(), ""))?;
+    let started_at = std::time::Instant::now();
+    let outcome = provider_runtime::test_provider_connectivity(&client, &endpoint).await;
+    let latency_ms = Some(started_at.elapsed().as_millis() as u64);
+    Ok(ProviderConnectionResult {
+        connected: outcome.connected,
+        provider_id,
+        status_message: provider_runtime::sanitize_connectivity_error(&outcome.message, ""),
+        latency_ms,
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let log_directory = std::env::var("XIOPUS_DATA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir().join("xiopus-logs"));
+    if let Err(error) = logging::initialize_logging(&log_directory) {
+        eprintln!("XiOpus logging unavailable: {error}");
+    }
+    let mut app_builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(debug_assertions)]
+    {
+        app_builder = app_builder
+            .plugin(tauri_plugin_wdio::init())
+            .plugin(tauri_plugin_wdio_webdriver::init());
+    }
+    app_builder
+        .manage(commands::CommandState::default())
+        .invoke_handler(tauri::generate_handler![
+            check_backend_connection,
+            fetch_sqlite_compile_options,
+            create_project,
+            load_scene_text,
+            save_scene_text,
+            create_snapshot,
+            restore_snapshot,
+            list_projects,
+            search_manuscript,
+            replace_manuscript,
+            import_external_manuscript,
+            fetch_word_count,
+            start_ai_operation,
+            cancel_ai_operation,
+            cards::load_project_cards,
+            cards::save_character_card,
+            cards::save_scene_card,
+            cards::save_world_card,
+            cards::delete_card,
+            load_project_structure,
+            export_manuscript_file,
+            archive_project_backup,
+            check_index_integrity,
+            set_provider_secret,
+            delete_provider_secret,
+            get_provider_secret_status,
+            list_unclean_drafts,
+            save_project_structure,
+            list_project_snapshots,
+            list_trash_entries,
+            soft_delete_scene,
+            restore_from_trash,
+            purge_expired_trash,
+            check_external_scene_changes,
+            test_provider_connection,
+            export_manuscript_file_bytes
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn bundled_sqlite_has_fts5() {
+        let opts = fetch_sqlite_compile_options().expect("PRAGMA compile_options failed");
+        assert!(opts.iter().any(|o| o == "ENABLE_FTS5"), "FTS5 missing");
+    }
+
+    #[test]
+    fn trigram_two_char_chinese_returns_zero() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE t USING fts5(body, tokenize='trigram');
+             INSERT INTO t(body) VALUES ('沈砚把茶杯放在桌上');",
+        )
+        .unwrap();
+        let hit: Option<String> = conn
+            .query_row("SELECT body FROM t WHERE t MATCH '沈砚'", [], |r| r.get(0))
+            .optional()
+            .unwrap();
+        assert!(hit.is_none(), "trigram should not match 2-char Chinese");
+    }
+
+    fn setup_trash_command_project(label: &str) -> (String, std::path::PathBuf, String) {
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-lib-trash-cmd-{}-{label}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        let project_id = db::new_stable_id();
+        let directory_name = "长夜·回收站";
+        let metadata = files::ProjectMetadataFile {
+            project_id: project_id.clone(),
+            title: "回收站命令测试·沈砚".to_string(),
+            ..Default::default()
+        };
+        let project_directory =
+            files::initialize_project_layout(&parent, directory_name, &metadata).unwrap();
+        let mut connection = db::open_project_db(&project_directory).unwrap();
+        db::upsert_project(
+            &connection,
+            &project_id,
+            &metadata.title,
+            "novel",
+            "novel-default",
+            &project_directory,
+        )
+        .unwrap();
+        let relative_path = "scenes/0001-沈砚与林清·初遇.md";
+        let body = "沈砚推开门，林清抬起头。";
+        files::write_scene_text(&project_directory, relative_path, body).unwrap();
+        let scene_id = db::new_stable_id();
+        let transaction = connection.transaction().unwrap();
+        db::upsert_scene_projection(
+            &transaction,
+            &project_id,
+            &scene_id,
+            relative_path,
+            body,
+            &db::sha256_hex(body.as_bytes()),
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+        drop(connection);
+        commands::register_test_project_directory(&project_id, project_directory.clone());
+        (project_id, parent, relative_path.to_string())
+    }
+
+    #[test]
+    fn export_manuscript_file_bytes_writes_chinese_path_and_validates_input() {
+        let directory = std::env::temp_dir().join(format!(
+            "xiopus-lib-binary-export-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        let target = directory.join("导出·沈砚与林清.docx");
+        let payload = b"PK\x03\x04\x00\xe4\xb8\xad\xe6\x96\x87\x00\xff\x00\x01";
+        let encoded = base64_codec::encode_strict_base64(payload);
+        let returned = export_manuscript_file_bytes(
+            target.to_string_lossy().into_owned(),
+            encoded.clone(),
+        )
+        .unwrap();
+        assert_eq!(returned, target.to_string_lossy().into_owned());
+        let written = fs::read(&target).unwrap();
+        assert_eq!(written, payload);
+        assert_eq!(db::sha256_hex(&written), db::sha256_hex(payload));
+
+        assert!(export_manuscript_file_bytes(
+            directory.join("../escape.docx").to_string_lossy().into_owned(),
+            encoded.clone()
+        )
+        .is_err());
+        assert!(export_manuscript_file_bytes(
+            target.to_string_lossy().into_owned(),
+            String::new()
+        )
+        .is_err());
+        assert!(export_manuscript_file_bytes(
+            target.to_string_lossy().into_owned(),
+            "not!base64".to_string()
+        )
+        .is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn save_scene_text_writes_and_clears_chinese_dirty_marker() {
+        static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let data_directory = std::env::temp_dir().join(format!(
+            "xiopus-lib-dirty-cmd-{}-{}-{}",
+            std::process::id(),
+            db::new_stable_id(),
+            "中文数据目录"
+        ));
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+
+        let (project_id, parent, relative_path) = setup_trash_command_project("dirty-marker");
+        let body = "沈砚推开门，林清抬起头。";
+        let expected_hash = db::sha256_hex(body.as_bytes());
+        let project_directory = parent.join("长夜·回收站");
+        let scene_id: String = db::open_project_db(&project_directory)
+            .unwrap()
+            .query_row(
+                "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
+                [&project_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let returned_hash = save_scene_text(
+            project_directory.to_string_lossy().into_owned(),
+            project_id.clone(),
+            scene_id.clone(),
+            relative_path.clone(),
+            body.to_string(),
+        )
+        .unwrap();
+        assert_eq!(returned_hash, expected_hash);
+
+        let drafts = recovery::list_unclean_drafts(&data_directory).unwrap();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].project_id, project_id);
+        assert_eq!(drafts[0].scene_relative_path, relative_path);
+        assert_eq!(drafts[0].content_hash, expected_hash);
+        let marker_files: Vec<_> = fs::read_dir(recovery::dirty_markers_directory(&data_directory))
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(marker_files.len(), 1);
+        assert!(!marker_files[0].contains(body), "dirty marker must never store manuscript body");
+
+        save_scene_text(
+            project_directory.to_string_lossy().into_owned(),
+            project_id,
+            scene_id,
+            relative_path.clone(),
+            String::new(),
+        )
+        .unwrap();
+        assert!(recovery::list_unclean_drafts(&data_directory).unwrap().is_empty());
+
+        unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
+        fs::remove_dir_all(parent).unwrap();
+        fs::remove_dir_all(data_directory).unwrap();
+    }
+
+    #[test]
+    fn trash_commands_handle_chinese_paths_and_serialize_without_secrets() {
+        let (project_id, parent, relative_path) = setup_trash_command_project("roundtrip");
+        assert!(list_trash_entries(project_id.clone()).unwrap().is_empty());
+
+        let deleted = soft_delete_scene(project_id.clone(), relative_path.clone()).unwrap();
+        assert_eq!(deleted.original_relative_path, relative_path);
+        let listed = list_trash_entries(project_id.clone()).unwrap();
+        assert_eq!(listed.len(), 1);
+        let listed_json = serde_json::to_string(&listed).unwrap();
+        assert!(listed_json.contains("trash_id"));
+        assert!(listed_json.contains("original_relative_path"));
+        assert!(!listed_json.contains("sk-"));
+        assert!(!listed_json.contains("Authorization"));
+
+        let restored = restore_from_trash(project_id.clone(), deleted.trash_id.clone()).unwrap();
+        assert_eq!(restored.original_relative_path, relative_path);
+        let report = purge_expired_trash(project_id.clone(), Some(trash::DEFAULT_TRASH_RETENTION_DAYS))
+            .unwrap();
+        assert_eq!(report.removed_count, 0);
+        assert_eq!(report.remaining_count, 0);
+        let report_json = serde_json::to_string(&report).unwrap();
+        assert!(report_json.contains("\"removed_count\""));
+        assert!(report_json.contains("\"remaining_count\""));
+        assert!(report_json.contains("\"removed_trash_ids\""));
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn check_external_scene_changes_detects_chinese_path_modification_read_only() {
+        let (_, parent, relative_path) = setup_trash_command_project("external");
+        let project_directory = parent.join("长夜·回收站");
+        let expected_hashes = std::collections::BTreeMap::from([(
+            relative_path.clone(),
+            db::sha256_hex("沈砚推开门，林清抬起头。".as_bytes()),
+        )]);
+        let unchanged = check_external_scene_changes(
+            project_directory.to_string_lossy().into_owned(),
+            expected_hashes.clone(),
+        )
+        .unwrap();
+        assert_eq!(unchanged.len(), 1);
+        assert!(matches!(
+            unchanged[0].status,
+            external_watch::ExternalSceneChangeKind::Unchanged
+        ));
+        let unchanged_json = serde_json::to_string(&unchanged).unwrap();
+        assert!(unchanged_json.contains("\"relativePath\""));
+        assert!(!unchanged_json.contains("Authorization"));
+
+        files::write_scene_text(&project_directory, &relative_path, "沈砚合上门，外部编辑器改写。")
+            .unwrap();
+        let modified = check_external_scene_changes(
+            project_directory.to_string_lossy().into_owned(),
+            expected_hashes,
+        )
+        .unwrap();
+        assert!(matches!(
+            modified[0].status,
+            external_watch::ExternalSceneChangeKind::Modified
+        ));
+        fs::remove_dir_all(parent).unwrap();
+    }
+}

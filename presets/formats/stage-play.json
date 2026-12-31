@@ -1,0 +1,241 @@
+{
+  "presetId": "stage-play",
+  "displayName": "舞台剧剧本",
+  "mode": "stage",
+  "lineElements": [
+    {
+      "elementId": "sceneHeading",
+      "displayName": "场次标题",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 14,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.3,
+        "spaceBeforePt": 14,
+        "spaceAfterPt": 8
+      },
+      "recognitionRule": {
+        "regex": "^(?:第[零一二三四五六七八九十百千0-9]+[幕场折]|场景|场次|幕)",
+        "matchesScenePathHint": true,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-stage-scene-heading"
+    },
+    {
+      "elementId": "stageDirection",
+      "displayName": "舞台提示",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.4,
+        "spaceBeforePt": 4,
+        "spaceAfterPt": 4
+      },
+      "recognitionRule": {
+        "regex": "^\\[|^(?:灯光|音效|布景|道具|上下场|幕启|幕落|静默|停顿)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-stage-direction"
+    },
+    {
+      "elementId": "character",
+      "displayName": "角色",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.3,
+        "spaceBeforePt": 8,
+        "spaceAfterPt": 0
+      },
+      "recognitionRule": {
+        "regex": "^[^，。！？；：、（）【】《》]{1,20}(?:\\([^)]*\\))?$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": true,
+        "allowedPreviousElementIds": ["sceneHeading", "stageDirection", "dialogue"],
+        "requiresFollowingElementIds": ["dialogue"],
+        "requiresFollowingNonBlankLine": true,
+        "rejectsAllUppercaseLatin": true,
+        "maxLineLength": 36,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": true
+      },
+      "cssClass": "xiopuspreset-stage-character"
+    },
+    {
+      "elementId": "dialogue",
+      "displayName": "台词",
+      "indentLeft": 0,
+      "indentRight": 80,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 12,
+        "bold": false,
+        "italic": false,
+        "underline": false,
+        "lineSpacing": 1.5,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 6
+      },
+      "recognitionRule": {
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "stageDirection", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-stage-dialogue"
+    },
+    {
+      "elementId": "parenthetical",
+      "displayName": "表演提示",
+      "indentLeft": 24,
+      "indentRight": 48,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 11,
+        "bold": false,
+        "italic": true,
+        "underline": false,
+        "lineSpacing": 1.3,
+        "spaceBeforePt": 0,
+        "spaceAfterPt": 2
+      },
+      "recognitionRule": {
+        "regex": "^\\(.+\\)$",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "allowedPreviousElementIds": ["character", "dialogue"],
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-stage-parenthetical"
+    },
+    {
+      "elementId": "curtain",
+      "displayName": "幕起幕落",
+      "indentLeft": 0,
+      "indentRight": 0,
+      "uppercaseRule": "none",
+      "fontStyle": {
+        "fontFamily": "Noto Serif CJK SC, SimSun",
+        "fontSizePt": 12,
+        "bold": true,
+        "italic": false,
+        "underline": true,
+        "lineSpacing": 1.3,
+        "spaceBeforePt": 8,
+        "spaceAfterPt": 8
+      },
+      "recognitionRule": {
+        "regex": "^(?:幕启|幕落|落幕|谢幕|CURTAIN)",
+        "matchesScenePathHint": false,
+        "requiresPreviousBlankLine": false,
+        "requiresFollowingNonBlankLine": false,
+        "rejectsAllUppercaseLatin": false,
+        "excludesTrailingColon": false,
+        "excludesCjkPunctuation": false
+      },
+      "cssClass": "xiopuspreset-stage-curtain"
+    }
+  ],
+  "transitions": {
+    "Enter": [
+      { "fromElementId": "sceneHeading", "toElementId": "stageDirection" },
+      { "fromElementId": "stageDirection", "toElementId": "stageDirection" },
+      { "fromElementId": "character", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "stageDirection" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "curtain", "toElementId": "sceneHeading" }
+    ],
+    "Tab": [
+      { "fromElementId": "sceneHeading", "toElementId": "stageDirection" },
+      { "fromElementId": "stageDirection", "toElementId": "character" },
+      { "fromElementId": "character", "toElementId": "parenthetical" },
+      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
+      { "fromElementId": "dialogue", "toElementId": "curtain" }
+    ],
+    "Shift+Enter": [
+      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
+      { "fromElementId": "stageDirection", "toElementId": "stageDirection" },
+      { "fromElementId": "character", "toElementId": "character" },
+      { "fromElementId": "dialogue", "toElementId": "dialogue" },
+      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
+      { "fromElementId": "curtain", "toElementId": "curtain" }
+    ]
+  },
+  "numbering": {
+    "autoNumber": true,
+    "formatTemplate": "第{sequence}场",
+    "targetElementId": "sceneHeading",
+    "startAt": 1
+  },
+  "duration": {
+    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
+    "stageDirection": { "unit": "secondsPerLine", "seconds": 2 },
+    "character": { "unit": "secondsPerLine", "seconds": 0 },
+    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.25 },
+    "parenthetical": { "unit": "secondsPerLine", "seconds": 1 },
+    "curtain": { "unit": "secondsPerLine", "seconds": 3 }
+  },
+  "levelLabels": {
+    "act": "幕",
+    "sequence": "场次",
+    "scene": "场景"
+  },
+  "exportMapping": {
+    "fountainElementName": {
+      "sceneHeading": "Scene Heading",
+      "stageDirection": "Action",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "curtain": "Transition"
+    },
+    "fdxParagraphType": {
+      "sceneHeading": "Scene Heading",
+      "stageDirection": "General",
+      "character": "Character",
+      "dialogue": "Dialogue",
+      "parenthetical": "Parenthetical",
+      "curtain": "Transition"
+    },
+    "csvColumns": [
+      { "columnName": "场次", "sourceElementId": "sceneHeading" },
+      { "columnName": "角色", "sourceElementId": "character" },
+      { "columnName": "台词", "sourceElementId": "dialogue" }
+    ],
+    "cssClassPrefix": "xiopuspreset-stage-"
+  }
+}

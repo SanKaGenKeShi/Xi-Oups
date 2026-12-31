@@ -1,0 +1,113 @@
+.interaction-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-color, #d0d7de);
+  border-radius: 6px;
+  color: var(--text-color, #24292f);
+  background: var(--surface-color, #ffffff);
+}
+
+.interaction-pane__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.interaction-pane__header h3,
+.interaction-pane__section h4 {
+  margin: 0;
+}
+
+.interaction-pane__hint {
+  color: var(--text-muted-color, #57606a);
+  font-size: var(--xi-font-size-compact);
+}
+
+.interaction-pane__badge {
+  padding: 1px 6px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: var(--xi-radius-small, 4px);
+  color: var(--xi-text, #1f2329);
+  background: var(--xi-surface-muted, #faf9f6);
+  font-size: var(--xi-font-size-compact);
+}
+
+/* 风险等级用文字加边框与底色双编码，高对比度下仍保留完整文字与轮廓。 */
+.interaction-pane__badge--high {
+  border-color: var(--xi-danger, #b42318);
+  color: var(--xi-danger, #b42318);
+  background: var(--xi-surface, #ffffff);
+}
+
+.interaction-pane__badge--low {
+  border-color: var(--xi-accent, #2f6f63);
+  color: var(--xi-accent, #2f6f63);
+  background: var(--xi-accent-soft, #e7f2ef);
+}
+
+.interaction-pane__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.interaction-pane__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interaction-pane__actions button,
+.interaction-pane__section > button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-color, #d0d7de);
+  border-radius: 4px;
+  color: inherit;
+  background: var(--surface-muted-color, #f6f8fa);
+  cursor: pointer;
+}
+
+.interaction-pane__actions button:disabled,
+.interaction-pane__section > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.suggestion-review-pane__diff {
+  margin: 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--surface-muted-color, #f6f8fa);
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
+.suggestion-review-pane__diff-part--added {
+  background: var(--diff-added-color, #dafbe1);
+  text-decoration: underline;
+}
+
+.suggestion-review-pane__diff-part--removed {
+  background: var(--diff-removed-color, #ffebe9);
+  text-decoration: line-through;
+}
+
+.suggestion-review-pane__segments,
+.review-queue-pane__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-review-pane__segments label,
+.review-queue-pane__list label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
