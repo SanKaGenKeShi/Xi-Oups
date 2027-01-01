@@ -52,6 +52,7 @@ pub struct ProjectSummaryPayload {
     #[serde(rename = "projectId")] pub project_id: String,
     #[serde(rename = "title")] pub title: String,
     #[serde(rename = "creationMode")] pub creation_mode: CreationMode,
+    #[serde(rename = "defaultFormatPresetId")] pub default_format_preset_id: String,
     #[serde(rename = "projectDirectory")] pub project_directory: String,
     #[serde(rename = "updatedAt")] pub updated_at: String,
 }
@@ -341,6 +342,8 @@ pub struct StartAiOperationArgs {
     slot_id: Option<String>,
     #[serde(default)]
     base_url: Option<String>,
+    #[serde(default)]
+    autonomy_level: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -473,6 +476,14 @@ fn discover_project_roots() -> Vec<PathBuf> {
 
 pub(crate) fn candidate_project_directories() -> BTreeMap<String, PathBuf> {
     let mut discovered = BTreeMap::new();
+    #[cfg(test)]
+    for directory in TEST_PROJECT_DIRECTORIES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .values()
+    {
+        discovered.insert(directory.to_string_lossy().into_owned(), directory.clone());
+    }
     for root in discover_project_roots() {
         let mut stack = vec![root];
         let mut visited = 0usize;
@@ -572,6 +583,15 @@ pub fn list_project_snapshots(
 static TEST_PROJECT_DIRECTORIES: std::sync::Mutex<std::collections::BTreeMap<String, PathBuf>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+#[cfg(test)]
+pub(crate) fn registered_test_project_directory(project_id: &str) -> Option<PathBuf> {
+    TEST_PROJECT_DIRECTORIES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(project_id)
+        .cloned()
+}
+
 // 避免测试改写进程级环境变量。
 #[cfg(test)]
 pub(crate) fn register_test_project_directory(project_id: &str, directory: PathBuf) {
@@ -583,7 +603,7 @@ pub(crate) fn register_test_project_directory(project_id: &str, directory: PathB
 
 pub(crate) fn open_project_by_id(project_id: &str) -> Result<(Connection, PathBuf), String> {
     validate_stable_id(project_id, "projectId")?;
-    let mut candidates: Vec<PathBuf> = candidate_project_directories().into_values().collect();
+    let mut candidates: Vec<PathBuf> = Vec::new();
     #[cfg(test)]
     if let Some(registered_test_directory) = TEST_PROJECT_DIRECTORIES
         .lock()
@@ -591,11 +611,14 @@ pub(crate) fn open_project_by_id(project_id: &str) -> Result<(Connection, PathBu
         .get(project_id)
         .cloned()
     {
-        candidates.insert(0, registered_test_directory);
+        candidates.push(registered_test_directory);
     }
     if let Some(registered) = db::resolve_project_directory(project_id).map_err(|cause| cause.to_string())? {
-        candidates.insert(0, registered);
+        if !candidates.contains(&registered) {
+            candidates.push(registered);
+        }
     }
+    candidates.extend(candidate_project_directories().into_values());
     for directory in candidates {
         let connection = db::open_project_db(&directory).map_err(|cause| cause.to_string())?;
         let found: Option<String> = connection
@@ -931,7 +954,7 @@ pub fn list_projects() -> Result<Vec<ProjectSummaryPayload>, String> {
         let connection = db::open_project_db(&directory).map_err(|cause| cause.to_string())?;
         let mut statement = connection
             .prepare(
-                "SELECT project_id, title, creation_mode, project_directory, updated_at
+                "SELECT project_id, title, creation_mode, default_format_preset_id, project_directory, updated_at
                    FROM projects ORDER BY updated_at DESC, project_id",
             )
             .map_err(|cause| cause.to_string())?;
@@ -943,11 +966,12 @@ pub fn list_projects() -> Result<Vec<ProjectSummaryPayload>, String> {
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
                 ))
             })
             .map_err(|cause| cause.to_string())?;
         for row_result in rows {
-            let (project_id, title, creation_mode, registered_directory, updated_at) =
+            let (project_id, title, creation_mode, default_format_preset_id, registered_directory, updated_at) =
                 row_result.map_err(|cause| cause.to_string())?;
             let resolved_directory = if Path::new(&registered_directory).is_dir() {
                 registered_directory
@@ -958,6 +982,7 @@ pub fn list_projects() -> Result<Vec<ProjectSummaryPayload>, String> {
                 project_id,
                 title,
                 creation_mode: CreationMode::from_text(&creation_mode)?,
+                default_format_preset_id,
                 project_directory: resolved_directory,
                 updated_at,
             });
@@ -965,6 +990,33 @@ pub fn list_projects() -> Result<Vec<ProjectSummaryPayload>, String> {
     }
     summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at).then(left.project_id.cmp(&right.project_id)));
     Ok(summaries)
+}
+
+const DEFAULT_AI_AUTONOMY_LEVEL: &str = "L1";
+
+fn resolve_ai_autonomy_level(connection: &Connection, requested: Option<&str>) -> String {
+    if let Some(level) = requested {
+        if matches!(level, "L0" | "L1" | "L2" | "L3" | "L4") {
+            return level.to_string();
+        }
+    }
+    if let Ok(Some(value_json)) = connection
+        .query_row(
+            "SELECT value_json FROM settings WHERE scope = 'workspace' AND key = 'autonomyLevel'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+    {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value_json) {
+            if let Some(level) = value.as_str() {
+                if matches!(level, "L0" | "L1" | "L2" | "L3" | "L4") {
+                    return level.to_string();
+                }
+            }
+        }
+    }
+    DEFAULT_AI_AUTONOMY_LEVEL.to_string()
 }
 
 fn range_allows(range: Option<&SearchRangeArgs>, scene_id: &str, narrative_order: i64) -> bool {
@@ -2065,13 +2117,14 @@ async fn run_ai_operation<R: Runtime>(
         emit_failure(app_handle, channel, operation_id, cause);
     }
     if let Ok((mut connection, _)) = open_project_by_id(project_id) {
+        let autonomy_level = resolve_ai_autonomy_level(&connection, None);
         if let Ok(transaction) = connection.transaction() {
             let event_input = EventLogInput {
                 project_id: project_id.to_string(),
                 entity_id: operation_id.to_string(),
                 entity_type: "ai_operation".to_string(),
                 source: EventSource::Ai,
-                autonomy_level: "L1".to_string(),
+                autonomy_level,
                 adoption_status: AdoptionStatus::Pending,
                 source_operation_id: Some(operation_id.to_string()),
                 summary: format!("AI 操作 {}：{}", slot.slot_id, provider_id),
@@ -2107,6 +2160,7 @@ pub async fn start_ai_operation<R: Runtime>(
     let operation_id = args.operation_id.clone();
     let project_id = args.project_id.clone();
     let provider_id = args.provider_id.clone();
+    let autonomy_level = args.autonomy_level.clone();
     let wrapped_prompt = wrap_prompt_for_transport(&args.prompt);
     let task_kind = args.task_kind;
     let operation_state: CommandState = CommandState {
@@ -2115,13 +2169,14 @@ pub async fn start_ai_operation<R: Runtime>(
         hit_store: Mutex::new(HitStore::default()),
     };
     if let Ok((mut connection, _)) = open_project_by_id(&project_id) {
+        let event_autonomy_level = resolve_ai_autonomy_level(&connection, autonomy_level.as_deref());
         if let Ok(transaction) = connection.transaction() {
             let event_input = EventLogInput {
                 project_id: project_id.clone(),
                 entity_id: operation_id.clone(),
                 entity_type: "ai_operation".to_string(),
                 source: EventSource::Ai,
-                autonomy_level: "L1".to_string(),
+                autonomy_level: event_autonomy_level,
                 adoption_status: AdoptionStatus::Pending,
                 source_operation_id: Some(operation_id.clone()),
                 summary: format!("AI 操作请求：{} / {}", provider_id, slot.slot_id),
@@ -2555,6 +2610,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn check_index_integrity_is_read_only_and_detects_tampering() {
         let (project_id, _, parent, connection) = setup_command_project("integrity");
         let clean = check_index_integrity(&project_id).unwrap();
@@ -2654,6 +2710,44 @@ mod tests {
         assert!(list_project_snapshots(project_id.clone(), Some(db::new_stable_id()), None).unwrap().is_empty());
         assert_eq!(list_project_snapshots(project_id, Some(scene_id), Some(0)).unwrap().len(), 0);
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn list_projects_returns_project_level_default_format_preset() {
+        let (project_id, _, parent, connection) = setup_command_project("preset-summary");
+        connection
+            .execute(
+                "UPDATE projects SET default_format_preset_id = 'stage-play' WHERE project_id = ?1",
+                [&project_id],
+            )
+            .unwrap();
+        let summaries = list_projects().unwrap();
+        let summary = summaries.iter().find(|item| item.project_id == project_id).unwrap();
+        assert_eq!(summary.default_format_preset_id, "stage-play");
+        let serialized = serde_json::to_value(summary).unwrap();
+        assert_eq!(serialized["defaultFormatPresetId"], "stage-play");
+        drop(connection);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn ai_autonomy_level_resolution_prefers_valid_input_then_settings_then_default() {
+        let (_, _, parent, connection) = setup_command_project("autonomy");
+        assert_eq!(resolve_ai_autonomy_level(&connection, None), "L1");
+        assert_eq!(resolve_ai_autonomy_level(&connection, Some("L4")), "L4");
+        assert_eq!(resolve_ai_autonomy_level(&connection, Some("L9")), "L1");
+
+        connection
+            .execute(
+                "INSERT INTO settings(scope, key, value_json, updated_at, version)
+                 VALUES ('workspace', 'autonomyLevel', '\"L3\"', '2027-01-01T00:00:00Z', 1)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(resolve_ai_autonomy_level(&connection, None), "L3");
+        assert_eq!(resolve_ai_autonomy_level(&connection, Some("L0")), "L0");
+        drop(connection);
+        fs::remove_dir_all(&parent).unwrap();
     }
 
     #[test]

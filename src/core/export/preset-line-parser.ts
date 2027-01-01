@@ -83,7 +83,7 @@ function matchesFollowing(
     ) {
       return false;
     }
-    return matchesShape(nextNonBlankLine, requiredRule, requiredElement, undefined);
+    return matchesShape(nextNonBlankLine, requiredRule, requiredElement, undefined) || (requiredElement.elementId === "dialogue" && !SCENE_HEADING_PREFIX_PATTERN.test(nextNonBlankLine.trim()));
   });
 }
 
@@ -100,6 +100,13 @@ function scoreCandidate(line: string, lineElement: LineElement, previousElementI
   }
   if (rule.requiresFollowingElementIds !== undefined) {
     score += 3;
+  }
+  if (
+    lineElement.elementId === "character" &&
+    /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(trimmed) &&
+    !/[A-Za-z]/.test(trimmed)
+  ) {
+    score += 4;
   }
   if (lineElement.elementId === "shotNumber" && /^镜号\s*\d|^SHOT\s+/i.test(trimmed)) {
     score += 5;

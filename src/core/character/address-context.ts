@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ContextSegmentSchema, estimateChineseTokens } from "../context/context-snapshot";
+import { AddressDictionarySchema } from "./character-card";
 import {
   EffectiveAddressDictionarySchema,
   RelationStageEvaluationContextSchema,
@@ -27,26 +28,26 @@ export const EffectiveAddresseeAddressSchema = EffectiveAddressDictionarySchema.
 });
 export type EffectiveAddresseeAddress = z.infer<typeof EffectiveAddresseeAddressSchema>;
 
+export const EffectiveAddresseeConstraintSchema = EffectiveAddresseeAddressSchema.extend({
+  addresseePart: z.string(),
+});
+export type EffectiveAddresseeConstraint = z.infer<typeof EffectiveAddresseeConstraintSchema>;
+
 export const AddressConstraintResultSchema = z.object({
   segment: ContextSegmentSchema,
   speakerSelfAddress: z.string().nullable(),
-  addresseeAddresses: z.array(EffectiveAddresseeAddressSchema),
+  addresseeAddresses: z.array(EffectiveAddresseeConstraintSchema),
   unresolvedAddresseeIds: z.array(StableIdSchema),
 });
 export type AddressConstraintResult = z.infer<typeof AddressConstraintResultSchema>;
 
 function formatAddressLine(
   speakerName: string,
-  result: ReturnType<typeof evaluateAddressDictionaryByStage>,
-  addresseeName: string,
+  selfPart: string,
+  addresseePart: string,
+  currentStage: string,
 ): string {
-  const selfPart = result.selfAddress
-    ? `${speakerName}自称「${result.selfAddress}」`
-    : `${speakerName}未设定自称`;
-  const addresseePart = result.addresseeAddress
-    ? `称呼${addresseeName}「${result.addresseeAddress}」`
-    : `未设定对${addresseeName}的称呼`;
-  return `${selfPart}，${addresseePart}（关系阶段：${result.currentStage}）`;
+  return `${speakerName}${selfPart}，${addresseePart}（关系阶段：${currentStage}）`;
 }
 
 /**
@@ -61,38 +62,45 @@ export function compileAddressContext(
   const speakerEvaluation = evaluateAddressDictionaryByStage(
     validated.speaker.evaluationContext,
   );
-  const addresseeAddresses: z.infer<typeof EffectiveAddresseeAddressSchema>[] = [];
+  const addresseeAddresses: z.infer<typeof EffectiveAddresseeConstraintSchema>[] = [];
   const unresolvedAddresseeIds: string[] = [];
   const lines: string[] = [];
+  const speakerSelfPart = speakerEvaluation.selfAddress
+    ? `自称「${speakerEvaluation.selfAddress}」`
+    : "未设定自称";
 
   for (const addressee of validated.addressees) {
     const evaluation = evaluateAddressDictionaryByStage(addressee.evaluationContext);
-    const addresseeCharacterId = evaluation.addresseeCharacterId;
-    if (evaluation.addresseeAddress === null || addresseeCharacterId === null) {
+    const resolvedAddresseeId = addressee.evaluationContext.addresseeCharacterId;
+    const addresseePart =
+      evaluation.addresseeAddress === null || resolvedAddresseeId === null
+        ? `未设定对${addressee.canonicalName}的称呼`
+        : `称呼${addressee.canonicalName}「${evaluation.addresseeAddress}」`;
+    if (evaluation.addresseeAddress === null || resolvedAddresseeId === null) {
       unresolvedAddresseeIds.push(addressee.characterId);
-      continue;
+    } else {
+      addresseeAddresses.push(
+        EffectiveAddresseeConstraintSchema.parse({
+          ...evaluation,
+          addresseeCharacterId: resolvedAddresseeId,
+          addresseeName: addressee.canonicalName,
+          addresseePart,
+        }),
+      );
     }
-    addresseeAddresses.push(
-      EffectiveAddresseeAddressSchema.parse({
-        ...evaluation,
-        addresseeName: addressee.canonicalName,
-      }),
-    );
     lines.push(
       formatAddressLine(
         validated.speaker.canonicalName,
-        speakerEvaluation,
-        addressee.canonicalName,
+        speakerSelfPart,
+        addresseePart,
+        speakerEvaluation.currentStage,
       ),
     );
   }
 
-  const selfSummary = speakerEvaluation.selfAddress
-    ? `${validated.speaker.canonicalName}自称「${speakerEvaluation.selfAddress}」`
-    : `${validated.speaker.canonicalName}未设定自称`;
   const text =
     lines.length === 0
-      ? `${selfSummary}（关系阶段：${speakerEvaluation.currentStage}，无可用对白称呼）`
+      ? `${validated.speaker.canonicalName}${speakerSelfPart}（关系阶段：${speakerEvaluation.currentStage}，无可用对白称呼）`
       : `${validated.speaker.canonicalName}称呼约束：\n${lines.join("\n")}`;
 
   return AddressConstraintResultSchema.parse({
@@ -107,5 +115,86 @@ export function compileAddressContext(
     speakerSelfAddress: speakerEvaluation.selfAddress,
     addresseeAddresses,
     unresolvedAddresseeIds,
+  });
+}
+
+export const AddressContextCardSchema = z.object({
+  characterId: StableIdSchema,
+  canonicalName: NonEmptyTextSchema,
+  addressDictionary: AddressDictionarySchema,
+});
+export type AddressContextCard = z.infer<typeof AddressContextCardSchema>;
+
+export const AddressContextPromptInputSchema = z.object({
+  viewpointCharacterId: StableIdSchema,
+  stageOrder: z.array(NonEmptyTextSchema).min(1),
+  currentStage: NonEmptyTextSchema,
+  addresseeCharacterIds: z.array(StableIdSchema).prefault([]),
+  cards: z.array(AddressContextCardSchema).min(1),
+});
+export type AddressContextPromptInput = z.infer<typeof AddressContextPromptInputSchema>;
+
+/**
+ * 视角与受话人由调用方按场景传入，卡片按稳定 ID 索引；
+ * 对白约束只收实际在场的受话人，视角文本约束只说明视点人物如何称呼他人。
+ */
+export function buildAddressContextForPrompt(
+  input: AddressContextPromptInput,
+  segmentId = "character-address-constraints",
+): AddressConstraintResult {
+  const validated = AddressContextPromptInputSchema.parse(input);
+  const cardsById = new Map<string, z.infer<typeof AddressContextCardSchema>>();
+  for (const card of validated.cards) {
+    cardsById.set(card.characterId, card);
+  }
+  const viewpointCard = cardsById.get(validated.viewpointCharacterId);
+  if (!viewpointCard) {
+    throw new Error("视点人物不在传入的角色卡列表中");
+  }
+
+  const viewpointEvaluation = evaluateAddressDictionaryByStage({
+    addressDictionary: viewpointCard.addressDictionary,
+    stageOrder: validated.stageOrder,
+    currentStage: validated.currentStage,
+    addresseeCharacterId: null,
+  });
+
+  if (viewpointEvaluation.selfAddress === null) {
+    throw new Error("视点人物在当前关系阶段没有可用自称");
+  }
+
+  const addresseeCards = validated.addresseeCharacterIds
+    .map((addresseeCharacterId) => cardsById.get(addresseeCharacterId))
+    .filter((card): card is z.infer<typeof AddressContextCardSchema> => card !== undefined);
+
+  const compiled = compileAddressContext(
+    {
+      speaker: {
+        characterId: viewpointCard.characterId,
+        canonicalName: viewpointCard.canonicalName,
+        evaluationContext: {
+          addressDictionary: viewpointCard.addressDictionary,
+          stageOrder: validated.stageOrder,
+          currentStage: validated.currentStage,
+          addresseeCharacterId: null,
+        },
+      },
+      addressees: addresseeCards.map((card) => ({
+        characterId: card.characterId,
+        canonicalName: card.canonicalName,
+        evaluationContext: {
+          addressDictionary: viewpointCard.addressDictionary,
+          stageOrder: validated.stageOrder,
+          currentStage: validated.currentStage,
+          addresseeCharacterId: card.characterId,
+        },
+      })),
+    },
+    segmentId,
+  );
+
+  return AddressConstraintResultSchema.parse({
+    ...compiled,
+    speakerSelfAddress: viewpointEvaluation.selfAddress,
   });
 }

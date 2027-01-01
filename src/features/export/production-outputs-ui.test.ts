@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { assertValidFormatPreset } from '../../core/manuscript/format-preset';
+import filmScreenplayPreset from '../../../presets/formats/film-screenplay.json';
+import {
+  buildCallSheet,
+  buildDialogueStats,
+  buildSceneList,
+} from '../../core/export/production-outputs';
+import type { ExportManuscript } from '../../core/export/export-options';
+import { CHINESE_SCENE_RELATIVE_PATH } from '../../../tests/fixtures/chinese-manuscript';
+
+const preset = assertValidFormatPreset(filmScreenplayPreset);
+
+const manuscript: ExportManuscript = {
+  volumes: [
+    {
+      volumeId: '019a0000-0000-7000-8000-000000000001',
+      title: '第一卷·夜雨',
+      chapters: [
+        {
+          chapterId: '019a0000-0000-7000-8000-000000000002',
+          title: '第三章',
+          scenes: [
+            {
+              sceneId: '019a0000-0000-7000-8000-000000000003',
+              title: '夜谈',
+              relativePath: CHINESE_SCENE_RELATIVE_PATH,
+              text: ['INT. 茶寮 - 夜', '', '@沈砚', '今夜雨大，林清别走。', '', '@林清', '茶放这边。'].join('\n'),
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+describe('制片输出面板只读预览依赖的 core 载荷', () => {
+  it('场景清单包含中文路径场景与预设时长估算', () => {
+    const result = buildSceneList(manuscript, preset, {
+      title: '雨夜渡口',
+      sceneMeta: {
+        [CHINESE_SCENE_RELATIVE_PATH]: {
+          sceneId: CHINESE_SCENE_RELATIVE_PATH,
+          viewpoint: '沈砚',
+          shootDay: '第 1 拍摄日',
+        },
+      },
+    });
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].viewpoint).toBe('沈砚');
+    expect(result.rows[0].estimatedSeconds).toBeGreaterThan(0);
+  });
+
+  it('台词统计按 2 字中文人名汇总', () => {
+    const stats = buildDialogueStats(manuscript, preset);
+    expect(stats.rows.map((row) => row.characterName).sort((left, right) =>
+      left.localeCompare(right, 'zh-CN'),
+    )).toEqual(['林清', '沈砚']);
+    expect(stats.totalDialogueLines).toBe(2);
+  });
+
+  it('拍摄通告单同时产出纯文本与可打印 HTML 载荷，不生成 PDF', () => {
+    const callSheet = buildCallSheet(manuscript, preset, {
+      title: '雨夜渡口',
+      sceneMeta: {
+        [CHINESE_SCENE_RELATIVE_PATH]: {
+          sceneId: CHINESE_SCENE_RELATIVE_PATH,
+          shootDay: '第 1 拍摄日',
+        },
+      },
+    });
+    expect(callSheet.plainText).toContain('拍摄日：第 1 拍摄日');
+    expect(callSheet.printableHtml).toContain('拍摄日：第 1 拍摄日');
+    expect(callSheet.printableHtml).not.toContain('<script');
+  });
+});

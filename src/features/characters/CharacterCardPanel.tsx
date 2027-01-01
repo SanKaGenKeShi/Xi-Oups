@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CharacterCard } from "../../core/character/character-card";
+import type { RelationshipChangeEvent } from "../../core/character/relation-events";
 import type { StateEvent, StateEventStream } from "../../core/character/state-event-stream";
 import { CharacterCardEditor, type CharacterCardChange } from "./CharacterCardEditor";
 import {
@@ -40,6 +41,9 @@ export interface CharacterCardPanelProps {
   readonly onUpdateCard: (characterId: string, change: CharacterCardChange) => void;
   readonly onAddStateEvent: (event: StateEvent) => void;
   readonly onDeleteStateEvent: (eventId: string) => void;
+  readonly relationEvents?: readonly RelationshipChangeEvent[];
+  readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
+  readonly onDeleteRelationEvent?: (eventId: string) => void;
 }
 
 export function CharacterCardPanel({
@@ -57,6 +61,9 @@ export function CharacterCardPanel({
   onUpdateCard,
   onAddStateEvent,
   onDeleteStateEvent,
+  relationEvents,
+  onAddRelationEvent,
+  onDeleteRelationEvent,
 }: CharacterCardPanelProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [importanceFilter, setImportanceFilter] = useState<CharacterCard["identityLayer"]["importance"] | "all">("all");
@@ -336,6 +343,9 @@ export function CharacterCardPanel({
                   onChange={(change) => onUpdateCard(selectedCard.id, change)}
                   onAddStateEvent={onAddStateEvent}
                   onDeleteStateEvent={onDeleteStateEvent}
+                  relationEvents={relationEvents}
+                  onAddRelationEvent={onAddRelationEvent}
+                  onDeleteRelationEvent={onDeleteRelationEvent}
                 />
               )}
               {activeTab === "voice" && (

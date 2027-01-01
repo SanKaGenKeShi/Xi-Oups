@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { BookScanMode } from '../../core/consistency/book-scan';
 import type { ConsistencyIssue, RuleSeverity, SceneTimelineEntry } from '../../core/consistency/rule-engine';
 import { ConsistencyIssueList } from './ConsistencyIssueList';
 import './review-ui.css';
@@ -18,10 +19,15 @@ export interface ReviewPanelProps {
   readonly onLocateIssue?: (location: IssueLocationPayload) => void;
   readonly onSuppressIssues: (suppressionKeys: readonly string[]) => void;
   readonly onRestoreSuppressedKey?: (suppressionKey: string) => void;
+  readonly onScanBook?: (mode: BookScanMode) => void;
   readonly disabled?: boolean;
 }
 
 const SEVERITIES: readonly RuleSeverity[] = ['error', 'warning', 'info'];
+
+export function describeBookScanMode(mode: BookScanMode): string {
+  return mode === 'light' ? '实时轻量扫描' : '全书批量扫描';
+}
 
 export function ReviewPanel({
   issues,
@@ -31,9 +37,11 @@ export function ReviewPanel({
   onLocateIssue,
   onSuppressIssues,
   onRestoreSuppressedKey,
+  onScanBook,
   disabled = false,
 }: ReviewPanelProps) {
   const [activeView, setActiveView] = useState<'issues' | 'summary'>('issues');
+  const [bookScanMode, setBookScanMode] = useState<BookScanMode>('full');
   const counts = SEVERITIES.map((severity) => ({
     severity,
     count: issues.filter((issue) => issue.severity === severity).length,
@@ -73,6 +81,32 @@ export function ReviewPanel({
           规则概览
         </button>
       </div>
+
+      {onScanBook !== undefined && (
+        <div className="review-ui__actions" aria-label="全书扫描">
+          <label>
+            扫描模式
+            <select
+              aria-label="全书扫描模式"
+              value={bookScanMode}
+              onChange={(event) => setBookScanMode(event.target.value as BookScanMode)}
+            >
+              <option value="light">{describeBookScanMode('light')}</option>
+              <option value="full">{describeBookScanMode('full')}</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onScanBook(bookScanMode)}
+          >
+            {describeBookScanMode(bookScanMode)}
+          </button>
+          <span className="review-ui__meta">
+            问题列表由扫描结果传入，正文真源不会被扫描改动。
+          </span>
+        </div>
+      )}
 
       {activeView === 'issues' ? (
         <ConsistencyIssueList

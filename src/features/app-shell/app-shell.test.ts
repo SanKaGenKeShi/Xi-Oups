@@ -172,4 +172,16 @@ describe('AppShell 主导航与派生数据', () => {
     expect(DEFAULT_SHELL_EDITOR_PAPER.paperColor).toMatch(/^#[0-9a-fA-F]{6}$/);
     expect(DEFAULT_SHELL_EXPORT_LAYOUT.includeToc).toBe(true);
   });
+
+  it('关系变化事件回调从 AppShell 经角色卡面板透传到角色卡编辑器', () => {
+    const appShellSource = readFileSync(resolve(process.cwd(), 'src/features/app-shell/AppShell.tsx'), 'utf8');
+    const characterCardPanelSource = readFileSync(
+      resolve(process.cwd(), 'src/features/characters/CharacterCardPanel.tsx'),
+      'utf8',
+    );
+    for (const propName of ['relationEvents', 'onAddRelationEvent', 'onDeleteRelationEvent']) {
+      expect(appShellSource, propName).toContain(propName);
+      expect(characterCardPanelSource, propName).toContain(propName);
+    }
+  });
 });

@@ -1,5 +1,6 @@
 import type { SaveStatus } from '../app-state/store-types';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
+import type { SceneHeadingIssue } from '../../core/manuscript/screenplay-numbering';
 
 export type EditorWritingMode = 'prose' | 'screenplay';
 
@@ -24,6 +25,51 @@ export function applyFormatPresetToText(sceneText: string, nextPreset: FormatPre
 
 export function saveStatusLabel(status: SaveStatus): string {
   return SAVE_STATUS_LABELS[status];
+}
+
+const MISSING_PART_LABELS: Readonly<Record<SceneHeadingIssue['missingParts'][number], string>> = {
+  interiorExterior: '内外景',
+  location: '地点',
+  time: '时间',
+};
+
+export function formatHeadingIssueMessages(issues: readonly SceneHeadingIssue[]): readonly string[] {
+  return issues.map((issue) => {
+    const missingParts = issue.missingParts.map((part) => MISSING_PART_LABELS[part]).join('、');
+    return missingParts.length > 0
+      ? `场景标题缺少 ${missingParts}：${issue.headingLine}`
+      : issue.message;
+  });
+}
+
+export function formatDurationSummary(pages: number, minutes: number, presetName: string): string {
+  return `估算 ${pages.toFixed(2)} 页 / ${minutes.toFixed(2)} 分钟 · ${presetName}`;
+}
+
+export interface SearchNarrativeRange {
+  readonly fromNarrativeOrder?: number;
+  readonly toNarrativeOrder?: number;
+}
+
+/** 叙事顺序范围只在上下界为有效非负整数时提交；倒错上下界由后端 refine 校验拦截。 */
+export function resolveSearchNarrativeRange(
+  fromText: string,
+  toText: string,
+): SearchNarrativeRange | undefined {
+  const fromValue = fromText.trim().length > 0 ? Number(fromText) : undefined;
+  const toValue = toText.trim().length > 0 ? Number(toText) : undefined;
+  const fromNarrativeOrder =
+    fromValue !== undefined && Number.isInteger(fromValue) && fromValue >= 0 ? fromValue : undefined;
+  const toNarrativeOrder =
+    toValue !== undefined && Number.isInteger(toValue) && toValue >= 0 ? toValue : undefined;
+  if (fromNarrativeOrder === undefined && toNarrativeOrder === undefined) {
+    return undefined;
+  }
+  return { fromNarrativeOrder, toNarrativeOrder };
+}
+
+export function formatReplaceUndoStatus(snapshotId: string, replacedCount: number): string {
+  return `已替换 ${replacedCount} 处，撤销快照 ${snapshotId}`;
 }
 
 export interface KeymapBindingView {

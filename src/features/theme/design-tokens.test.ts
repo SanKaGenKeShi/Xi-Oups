@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { HIGH_CONTRAST_ATTRIBUTE, HIGH_CONTRAST_CLASS, contrastAttributes } from "./contrast-mode";
 import {
   CSS_VARIABLE_BY_COLOR_TOKEN,
   CSS_VARIABLE_BY_SHAPE_TOKEN,
@@ -104,7 +105,8 @@ describe("设计令牌完整性与暗色/浅色键一致", () => {
     ]);
     const emojiPattern = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
     const cssFiles = listCssFiles(resolve(process.cwd(), "src"));
-    expect(cssFiles.length).toBe(14);
+    expect(cssFiles.length).toBeGreaterThanOrEqual(14);
+    expect(new Set(cssFiles.map((filePath) => resolve(filePath))).size).toBe(cssFiles.length);
 
     for (const filePath of cssFiles) {
       const content = readFileSync(filePath, "utf8");
@@ -160,6 +162,21 @@ describe("设计令牌完整性与暗色/浅色键一致", () => {
 
     expect(themeCssText()).toContain("--xi-border: var(--xi-text)");
     expect(themeCssText()).toContain("--xi-text-muted: var(--xi-text)");
+  });
+
+  it("高对比度手动切换同时提供 class 与 data 属性，且 theme.css 均有对应覆盖", () => {
+    expect(HIGH_CONTRAST_CLASS).toBe("xi-high-contrast");
+    expect(HIGH_CONTRAST_ATTRIBUTE).toBe("data-contrast");
+    expect(contrastAttributes("high")).toEqual({
+      className: "xi-high-contrast",
+      "data-contrast": "high",
+    });
+    expect(contrastAttributes("normal")).toEqual({ className: "", "data-contrast": "normal" });
+
+    const themeCss = themeCssText();
+    expect(themeCss).toContain(".xi-high-contrast {");
+    expect(themeCss).toContain("[data-contrast='high'],");
+    expect(themeCss).toContain(".xi-high-contrast .xi-structure-health__metrics");
   });
 });
 

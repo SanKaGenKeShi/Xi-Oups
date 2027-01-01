@@ -30,6 +30,7 @@ const projectDirectory = 'D:/文稿/长夜录';
 const sceneRelativePath = 'scenes/003-夜雨.md';
 const trashId = uuidv7();
 const contentHash = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6';
+const manifestHash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 const mockWindow = {
   __TAURI_INTERNALS__: undefined as Record<string, unknown> | undefined,
@@ -61,14 +62,16 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
       title: '长夜录',
       creationMode: 'novel',
       projectDirectory: projectDirectory,
+      defaultFormatPresetId: 'novel-default',
       updatedAt: timestamp,
     },
   ],
   create_project: {
-    project_id: projectId,
+    projectId,
     title: '长夜录',
-    creation_mode: 'novel',
-    project_directory: projectDirectory,
+    creationMode: 'novel',
+    projectDirectory: projectDirectory,
+    defaultFormatPresetId: 'novel-default',
   },
   search_manuscript: {
     hits: [
@@ -168,6 +171,16 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
     removedSnapshotIds: [snapshotId],
   },
   set_snapshot_lock: true,
+  clear_dirty_marker: true,
+  create_card_snapshot: {
+    manifestHash,
+    fileCount: 3,
+  },
+  restore_card_snapshot: {
+    manifestHash,
+    fileCount: 2,
+    beforeRestoreManifestHash: manifestHash,
+  },
   archive_project_backup: 'D:/备份/长夜录.zip',
   check_index_integrity: { consistent: true, discrepancyCount: 0, detail: '索引与正文一致' },
   set_provider_secret: { providerId: 'deepseek', status: 'configured' },
@@ -264,7 +277,7 @@ afterEach(() => {
 
 describe('IPC 命令契约与入参校验', () => {
   it('全部声明命令均有入参与返回 schema', () => {
-    expect(PLATFORM_COMMAND_NAMES).toHaveLength(39);
+    expect(PLATFORM_COMMAND_NAMES).toHaveLength(42);
   });
 
   it('按命令名发送参数并返回经校验的结果', async () => {
@@ -357,7 +370,7 @@ describe('IPC 命令契约与入参校验', () => {
     });
   });
 
-  it('create_project 返回 snake_case 摘要且不接受 camelCase 键', async () => {
+  it('create_project 返回 camelCase 摘要且不接受 snake_case 键', async () => {
     const { recordedCalls } = installCommandRecorder();
 
     const created = await platformClient.createProject({
@@ -366,10 +379,11 @@ describe('IPC 命令契约与入参校验', () => {
       parentDirectory: 'D:/文稿',
     });
     expect(created).toEqual({
-      project_id: projectId,
+      projectId,
       title: '长夜录',
-      creation_mode: 'novel',
-      project_directory: projectDirectory,
+      creationMode: 'novel',
+      projectDirectory,
+      defaultFormatPresetId: 'novel-default',
     });
     expect(recordedCalls[0].args).toEqual({
       title: '长夜录',
@@ -378,10 +392,10 @@ describe('IPC 命令契约与入参校验', () => {
     });
 
     mockIPC(() => ({
-      projectId,
+      project_id: projectId,
       title: '长夜录',
-      creationMode: 'novel',
-      projectDirectory,
+      creation_mode: 'novel',
+      project_directory: projectDirectory,
     }));
     await expect(platformClient.createProject({
       title: '长夜录',
@@ -446,8 +460,11 @@ describe('IPC 命令契约与入参校验', () => {
       contentBase64: 'UEsDBAoAAAA=',
     });
     await platformClient.listDraftRecoveryCandidates({ dataDirectory: 'D:/应用数据/XiOpus' });
+    await platformClient.clearDirtyMarker({ sceneRelativePath });
     await platformClient.applySnapshotRetentionPolicy({ projectId });
     await platformClient.setSnapshotLock({ projectId, snapshotId, locked: true });
+    await platformClient.createCardSnapshot({ projectId });
+    await platformClient.restoreCardSnapshot({ projectId, manifestHash });
     await platformClient.archiveProjectBackup({
       projectId,
       targetPath: 'D:/备份/长夜录.zip',
@@ -486,8 +503,11 @@ describe('IPC 命令契约与入参校验', () => {
       'export_manuscript_file',
       'export_manuscript_file_bytes',
       'list_draft_recovery_candidates',
+      'clear_dirty_marker',
       'apply_snapshot_retention_policy',
       'set_snapshot_lock',
+      'create_card_snapshot',
+      'restore_card_snapshot',
       'archive_project_backup',
       'check_index_integrity',
       'set_provider_secret',
@@ -890,6 +910,19 @@ describe('结构树、导出备份、索引自检、密钥状态与未清理草�
       args: { dataDirectory: 'D:/应用数据/XiOpus' },
     });
   });
+
+  it('清除草稿脏标记透传安全相对路径并返回布尔值', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    expect(await platformClient.clearDirtyMarker({ sceneRelativePath })).toBe(true);
+    expect(recordedCalls[0]).toEqual({
+      command: 'clear_dirty_marker',
+      args: { sceneRelativePath },
+    });
+    await expect(platformClient.clearDirtyMarker({ sceneRelativePath: '../escape.md' }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(1);
+  });
 });
 
 describe('F1.6 全文检索、替换预览与整次撤销', () => {
@@ -1131,6 +1164,34 @@ describe('草稿恢复候选、快照保留策略与锁定', () => {
     await expect(platformClient.applySnapshotRetentionPolicy({ projectId, maxCountPerScene: 0 }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     await expect(platformClient.setSnapshotLock({ projectId, snapshotId: 'bad-id', locked: true }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(2);
+  });
+
+  it('卡片快照命令校验项目 ID 与 64 位哈希并返回回退前清单哈希', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    expect(await platformClient.createCardSnapshot({ projectId })).toEqual({
+      manifestHash,
+      fileCount: 3,
+    });
+    expect(await platformClient.restoreCardSnapshot({ projectId, manifestHash })).toEqual({
+      manifestHash,
+      fileCount: 2,
+      beforeRestoreManifestHash: manifestHash,
+    });
+    expect(recordedCalls[0]).toEqual({
+      command: 'create_card_snapshot',
+      args: { projectId },
+    });
+    expect(recordedCalls[1]).toEqual({
+      command: 'restore_card_snapshot',
+      args: { projectId, manifestHash },
+    });
+
+    await expect(platformClient.createCardSnapshot({ projectId: '不是UUID' }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.restoreCardSnapshot({ projectId, manifestHash: 'deadbeef' }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     expect(recordedCalls).toHaveLength(2);
   });

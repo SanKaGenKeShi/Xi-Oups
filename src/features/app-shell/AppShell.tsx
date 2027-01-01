@@ -4,11 +4,16 @@ import type { DecorationSet } from '@codemirror/view';
 import type { AutomationRule } from '../../core/ai/automation-rule';
 import type { PromptTemplate } from '../../core/ai/prompt-template';
 import type { CharacterCard } from '../../core/character/character-card';
+import type { RelationshipChangeEvent } from '../../core/character/relation-events';
 import type { StateEvent, StateEventStream } from '../../core/character/state-event-stream';
 import type { ContextSegment, ContextSnapshot } from '../../core/context/context-snapshot';
 import type { PartialAcceptance, SuggestionBlock } from '../../core/diff/suggestion-block';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
 import type { AutonomyLevel } from '../../core/automation/autonomy-policy';
+import type { ContextPresetSettings } from '../ai/context-preset-ui';
+import type { DraftRecoveryCandidatePayload } from './draft-recovery-types';
+import type { StoryTimeKey } from '../../core/storytime/story-time-key';
+import type { StoryTimeResolutionContext } from '../../core/workspace/dual-view';
 import type { NodeStatus, StructureNode } from '../../core/workspace/project-model';
 import { useWorkspaceStore, type WorkspaceStore } from '../app-state/workspace-store';
 import type { PanelVisibility, SaveStatus as StoreSaveStatus, ThemeName } from '../app-state/store-types';
@@ -28,7 +33,7 @@ import { OutlineGenerationPanel } from '../outline/OutlineGenerationPanel';
 import { OutlinePanel } from '../outline';
 import { PlotLinePanel } from '../outline/PlotLinePanel';
 import { ReviewPanel, ReviewReportPane, type IssueLocationPayload } from '../review';
-import { SettingsPanel } from '../settings';
+import { CustomFormatEditor, SettingsPanel } from '../settings';
 import { StatsPanel } from '../stats';
 import {
   AppearanceMatrixHeatmap,
@@ -41,6 +46,8 @@ import {
   type TimelineEventInput,
 } from '../visualization';
 import { SettingNetworkGraph } from '../visualization/setting-network-graph';
+import { StructureHealthPanel } from '../visualization/statistics-charts';
+import { StructureBatchActions } from '../workspace/structure-batch-actions';
 import { WorkspacePanel, type WorkspaceProjectOption } from '../workspace';
 import type { StructureTreeActions } from '../workspace/StructureTree';
 import type { SmartViewDefinition } from '../workspace/structure-helpers';
@@ -140,6 +147,9 @@ export interface AppShellProps {
   readonly onUpdateCard?: (characterId: string, change: CharacterCardChange) => void;
   readonly onAddStateEvent?: (event: StateEvent) => void;
   readonly onDeleteStateEvent?: (eventId: string) => void;
+  readonly relationEvents?: readonly RelationshipChangeEvent[];
+  readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
+  readonly onDeleteRelationEvent?: (eventId: string) => void;
   readonly onAutonomyLevelChange?: (level: AutonomyLevel) => void;
   readonly onShutdownAi?: (next: { readonly level: AutonomyLevel; readonly panels: PanelVisibility }) => void;
   readonly onModelChange?: (slotId: string, modelId: string) => void;
@@ -147,6 +157,9 @@ export interface AppShellProps {
   readonly onToggleContextSegment?: (segmentId: string, included: boolean) => void;
   readonly onAddManualContextSegment?: (segment: ContextSegment) => void;
   readonly onSaveContextPreset?: (presetName: string) => void;
+  readonly savedContextPresets?: readonly string[];
+  readonly contextPresetSettings?: ContextPresetSettings;
+  readonly onSelectContextPreset?: (presetName: string | null) => void;
   readonly contextSnapshot?: ContextSnapshot;
   readonly availableModels?: readonly string[];
   readonly activeSuggestion?: SuggestionBlock;
@@ -173,6 +186,7 @@ export interface AppShellProps {
   readonly searchRangeDecorations?: DecorationSet;
   readonly editorAppearance?: EditorAppearanceSettings;
   readonly onSaveStructure?: (nodes: readonly StructureNode[]) => void | Promise<void>;
+  readonly onReorderDuplicateLocations?: () => void;
   readonly onListSnapshots?: (sceneId: string) => readonly SnapshotListItem[] | Promise<readonly SnapshotListItem[]>;
   readonly onRestoreSnapshot?: (snapshotId: string) => void | Promise<void>;
   readonly onDeleteScene?: (nodeId: string) => void | Promise<void>;
@@ -217,6 +231,11 @@ export interface AppShellProps {
   readonly settingNetworkMaxNodes?: number;
   readonly settingNetworkShowMiniMap?: boolean;
   readonly onSelectSettingEntity?: (entityId: string) => void;
+  readonly draftRecoveryNotice?: string | null;
+  readonly draftRecoveryCandidates?: readonly DraftRecoveryCandidatePayload[];
+  readonly onInspectDraftRecovery?: (candidate: DraftRecoveryCandidatePayload) => void;
+  readonly onClearDraftMarker?: (candidate: DraftRecoveryCandidatePayload) => void;
+  readonly onRestoreDraftSnapshot?: (candidate: DraftRecoveryCandidatePayload) => void;
 }
 
 const saveStatusLabels: Record<SaveStatus, string> = {
@@ -224,6 +243,13 @@ const saveStatusLabels: Record<SaveStatus, string> = {
   saving: '保存中',
   unsaved: '未保存',
   error: '保存失败',
+};
+
+const draftRecoveryStatusLabels: Record<DraftRecoveryCandidatePayload['status'], string> = {
+  unchanged: '正文与标记一致',
+  modified: '正文已改动',
+  missing: '正文文件缺失',
+  conflict: '标记或哈希冲突',
 };
 
 const sidebarTabs: ReadonlyArray<{ id: SidebarTab; label: string }> = [
@@ -264,6 +290,7 @@ const settingsTabs: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: 'settings', label: '偏好与凭据' },
   { id: 'prompts', label: '提示词模板' },
   { id: 'automation', label: '自动化规则' },
+  { id: 'custom-format', label: '自定义格式' },
 ];
 
 const visualizationTabs: ReadonlyArray<{ id: VisualizationTab; label: string }> = [
@@ -316,6 +343,9 @@ export function AppShell({
   onUpdateCard,
   onAddStateEvent,
   onDeleteStateEvent,
+  relationEvents,
+  onAddRelationEvent,
+  onDeleteRelationEvent,
   onAutonomyLevelChange,
   onShutdownAi,
   onModelChange,
@@ -323,6 +353,9 @@ export function AppShell({
   onToggleContextSegment,
   onAddManualContextSegment,
   onSaveContextPreset,
+  savedContextPresets,
+  contextPresetSettings,
+  onSelectContextPreset,
   contextSnapshot,
   availableModels = DEFAULT_AVAILABLE_MODELS,
   activeSuggestion,
@@ -346,6 +379,7 @@ export function AppShell({
   searchRangeDecorations,
   editorAppearance,
   onSaveStructure,
+  onReorderDuplicateLocations,
   onListSnapshots,
   onRestoreSnapshot,
   onDeleteScene,
@@ -362,11 +396,26 @@ export function AppShell({
   cardImportExportItems,
   onImportCards,
   onExportCards,
+  draftRecoveryNotice,
+  draftRecoveryCandidates = [],
+  onInspectDraftRecovery,
+  onClearDraftMarker,
+  onRestoreDraftSnapshot,
 }: AppShellProps) {
   // 结构持久化与快照读取由调用方持有真源；AppShell 只透传回调，不缓存第二份结构或快照列表。
-  void onSaveStructure;
   void onListSnapshots;
   void onDeleteScene;
+  const storyTimeContext: StoryTimeResolutionContext = {
+    keyById: new Map<string, StoryTimeKey>(
+      nodes
+        .filter((node) => node.storyTimeKey !== null && typeof node.storyTimeKey !== 'string')
+        .map((node) => [node.nodeId, node.storyTimeKey as StoryTimeKey]),
+    ),
+    anchorTicksById: new Map(),
+  };
+  const handleBatchSaveStructure = (updatedNodes: readonly StructureNode[]) => {
+    void onSaveStructure?.(updatedNodes);
+  };
   const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
   const [isRightCollapsed, setIsRightCollapsed] = useState(false);
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(themeMode ?? workspaceStore.themeName);
@@ -389,6 +438,7 @@ export function AppShell({
     workspaceStore.autonomyLevel,
   );
   const [activePanels, setActivePanels] = useState<PanelVisibility>(workspaceStore.panels);
+  const [isDraftRecoveryOpen, setIsDraftRecoveryOpen] = useState(false);
 
   useEffect(() => {
     if (themeMode !== undefined) {
@@ -449,6 +499,9 @@ export function AppShell({
           onToggleSegment={(segmentId, included) => onToggleContextSegment?.(segmentId, included)}
           onAddManualSegment={(segment) => onAddManualContextSegment?.(segment)}
           onSavePreset={onSaveContextPreset}
+          savedPresets={savedContextPresets}
+          presetSettings={contextPresetSettings}
+          onSelectPreset={onSelectContextPreset}
         />
       )}
       {activeSidebarTab === 'characters' && (
@@ -470,6 +523,9 @@ export function AppShell({
           onUpdateCard={(characterId, change) => onUpdateCard?.(characterId, change)}
           onAddStateEvent={(event) => onAddStateEvent?.(event)}
           onDeleteStateEvent={(eventId) => onDeleteStateEvent?.(eventId)}
+          relationEvents={relationEvents}
+          onAddRelationEvent={onAddRelationEvent}
+          onDeleteRelationEvent={onDeleteRelationEvent}
         />
       )}
       {activeSidebarTab === 'ai' && (
@@ -512,6 +568,9 @@ export function AppShell({
             }
             onAddManualContextSegment={(segment) => onAddManualContextSegment?.(segment)}
             onSaveContextPreset={onSaveContextPreset}
+            savedContextPresets={savedContextPresets}
+            contextPresetSettings={contextPresetSettings}
+            onSelectContextPreset={onSelectContextPreset}
             onAcceptSuggestion={onAcceptSuggestion}
             onRejectSuggestion={onRejectSuggestion}
             onPartialAcceptSuggestion={onPartialAcceptSuggestion}
@@ -607,6 +666,8 @@ export function AppShell({
             {activeOutlineSubTab === 'generation' && (
               <OutlineGenerationPanel
                 onRequestStepDraft={outline?.onRequestStepDraft}
+                streamedDraft={outline?.streamedDraft}
+                streamingStepId={outline?.streamingStepId}
                 onConfirmStepDraft={outline?.onConfirmStepDraft}
                 onRejectStepDraft={outline?.onRejectStepDraft}
               />
@@ -650,6 +711,9 @@ export function AppShell({
               onUpdateCard={(characterId, change) => onUpdateCard?.(characterId, change)}
               onAddStateEvent={(event) => onAddStateEvent?.(event)}
               onDeleteStateEvent={(eventId) => onDeleteStateEvent?.(eventId)}
+              relationEvents={relationEvents}
+              onAddRelationEvent={onAddRelationEvent}
+              onDeleteRelationEvent={onDeleteRelationEvent}
             />
             )}
             {activeCharacterCardTab === 'import-export' && (
@@ -783,6 +847,7 @@ export function AppShell({
                 onLocateIssue={onLocateIssue === undefined ? undefined : handleLocateIssue}
                 onSuppressIssues={review?.onSuppressIssues ?? (() => {})}
                 onRestoreSuppressedKey={review?.onRestoreSuppressedKey}
+                onScanBook={review?.onScanBook}
                 disabled={review?.onSuppressIssues === undefined}
               />
             )}
@@ -920,6 +985,21 @@ export function AppShell({
                 onPersistEditorPaper={settings?.onPersistEditorPaper}
               />
             )}
+            {activeSettingsTab === 'settings' && settings?.onContrastModeChange !== undefined && (
+              <div className="xi-feature-toolbar" role="group" aria-label="高对比度显示">
+                <span>高对比度显示</span>
+                <button
+                  className="xi-feature-button"
+                  type="button"
+                  aria-pressed={(settings.contrastMode ?? 'normal') === 'high'}
+                  onClick={() => settings.onContrastModeChange?.(
+                    (settings.contrastMode ?? 'normal') === 'high' ? 'normal' : 'high',
+                  )}
+                >
+                  {(settings.contrastMode ?? 'normal') === 'high' ? '关闭高对比度' : '开启高对比度'}
+                </button>
+              </div>
+            )}
             {activeSettingsTab === 'prompts' && (
               <PromptTemplatePanel
                 templates={settings?.promptTemplates ?? []}
@@ -938,6 +1018,9 @@ export function AppShell({
                 onToggleRule={settings?.onToggleAutomationRule}
                 onSaveRule={settings?.onSaveAutomationRule}
               />
+            )}
+            {activeSettingsTab === 'custom-format' && (
+              <CustomFormatEditor />
             )}
           </div>
         );
@@ -983,6 +1066,75 @@ export function AppShell({
           </button>
         </div>
       </header>
+      {(draftRecoveryNotice !== null && draftRecoveryNotice !== undefined) ||
+      draftRecoveryCandidates.length > 0 ? (
+        <section className="app-shell__recovery" aria-label="草稿恢复">
+          <div className="app-shell__recovery-bar">
+            <span>
+              {draftRecoveryNotice ?? `检测到 ${draftRecoveryCandidates.length} 条未正常关闭的场景草稿标记`}
+            </span>
+            <button
+              className="app-shell__button"
+              type="button"
+              aria-expanded={isDraftRecoveryOpen}
+              onClick={() => setIsDraftRecoveryOpen((open) => !open)}
+            >
+              {isDraftRecoveryOpen ? '收起草稿恢复' : '查看草稿恢复'}
+            </button>
+          </div>
+          {isDraftRecoveryOpen && (
+            <div className="app-shell__recovery-body">
+              {draftRecoveryCandidates.length === 0 ? (
+                <p className="app-shell__recovery-hint">
+                  候选列表尚未传入；请由主进程提供 list_draft_recovery_candidates 的结果后再核对正文。
+                </p>
+              ) : (
+                <ul className="app-shell__recovery-list">
+                  {draftRecoveryCandidates.map((candidate) => {
+                    const candidateKey = `${candidate.projectId}\u0000${candidate.sceneRelativePath}\u0000${candidate.markedAt}`;
+                    return (
+                      <li className="app-shell__recovery-item" key={candidateKey}>
+                        <div className="app-shell__recovery-meta">
+                          <span>项目：{candidate.projectId}</span>
+                          <span>场景：{candidate.sceneRelativePath}</span>
+                          <span>状态：{draftRecoveryStatusLabels[candidate.status]}</span>
+                          <span>标记时间：{candidate.markedAt}</span>
+                        </div>
+                        <div className="app-shell__recovery-actions">
+                          <button
+                            className="app-shell__button"
+                            type="button"
+                            disabled={onInspectDraftRecovery === undefined}
+                            onClick={() => onInspectDraftRecovery?.(candidate)}
+                          >
+                            核对正文
+                          </button>
+                          <button
+                            className="app-shell__button"
+                            type="button"
+                            disabled={onClearDraftMarker === undefined}
+                            onClick={() => onClearDraftMarker?.(candidate)}
+                          >
+                            清除标记
+                          </button>
+                          <button
+                            className="app-shell__button"
+                            type="button"
+                            disabled={onRestoreDraftSnapshot === undefined}
+                            onClick={() => onRestoreDraftSnapshot?.(candidate)}
+                          >
+                            回退到快照
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      ) : null}
       <nav className="app-shell__nav" role="tablist" aria-label="主导航视图">
         {SHELL_VIEWS.map((view) => (
           <button
@@ -1006,17 +1158,26 @@ export function AppShell({
           {!isLeftCollapsed && (
             <aside className="app-shell__pane app-shell__pane--left" aria-label="结构树">
               {structure ?? (
-                <WorkspacePanel
-                  projects={projects}
-                  currentProjectId={currentProjectId}
-                  formatPresets={formatPresets}
-                  nodes={nodes}
-                  selectedNodeId={selectedNodeId}
-                  smartViews={smartViews}
-                  actions={structureActions}
-                  onSelectProject={(projectId) => onSelectProject?.(projectId)}
-                  onStatusFilterChange={onStatusFilterChange}
-                />
+                <>
+                  <WorkspacePanel
+                    projects={projects}
+                    currentProjectId={currentProjectId}
+                    formatPresets={formatPresets}
+                    nodes={nodes}
+                    selectedNodeId={selectedNodeId}
+                    smartViews={smartViews}
+                    actions={structureActions}
+                    onSelectProject={(projectId) => onSelectProject?.(projectId)}
+                    onStatusFilterChange={onStatusFilterChange}
+                  />
+                  <StructureBatchActions
+                    mode="standalone"
+                    nodes={nodes}
+                    storyTimeContext={storyTimeContext}
+                    onBatchUpdateNodes={handleBatchSaveStructure}
+                    onDuplicateNodes={handleBatchSaveStructure}
+                  />
+                </>
               )}
             </aside>
           )}
@@ -1037,6 +1198,7 @@ export function AppShell({
                 typewriterScrollEnabled={typewriterScrollEnabled}
                 paragraphFadeEnabled={paragraphFadeEnabled}
                 comparisonSourceText={comparisonSourceText}
+                onReorderDuplicateLocations={onReorderDuplicateLocations}
                 onWritingModeChange={(mode) => {
                   setActiveWritingMode(mode);
                   onWritingModeChange?.(mode);
@@ -1089,17 +1251,26 @@ export function AppShell({
           {!isLeftCollapsed && (
             <aside className="app-shell__pane app-shell__pane--left" aria-label="结构树">
               {structure ?? (
-                <WorkspacePanel
-                  projects={projects}
-                  currentProjectId={currentProjectId}
-                  formatPresets={formatPresets}
-                  nodes={nodes}
-                  selectedNodeId={selectedNodeId}
-                  smartViews={smartViews}
-                  actions={structureActions}
-                  onSelectProject={(projectId) => onSelectProject?.(projectId)}
-                  onStatusFilterChange={onStatusFilterChange}
-                />
+                <>
+                  <WorkspacePanel
+                    projects={projects}
+                    currentProjectId={currentProjectId}
+                    formatPresets={formatPresets}
+                    nodes={nodes}
+                    selectedNodeId={selectedNodeId}
+                    smartViews={smartViews}
+                    actions={structureActions}
+                    onSelectProject={(projectId) => onSelectProject?.(projectId)}
+                    onStatusFilterChange={onStatusFilterChange}
+                  />
+                  <StructureBatchActions
+                    mode="standalone"
+                    nodes={nodes}
+                    storyTimeContext={storyTimeContext}
+                    onBatchUpdateNodes={handleBatchSaveStructure}
+                    onDuplicateNodes={handleBatchSaveStructure}
+                  />
+                </>
               )}
             </aside>
           )}
@@ -1183,11 +1354,15 @@ function VisualizationStrip({
         />
       )}
       {activeTab === 'timeline' && (
-        <DualAxisTimeline
-          events={visualizationData?.timelineEvents ?? defaultTimelineEvents}
-          onPageChange={visualizationData?.onPageChange}
-          onEventSelect={visualizationData?.onEventSelect}
-        />
+        visualizationData?.timeline === undefined
+          ? (
+            <DualAxisTimeline
+              events={visualizationData?.timelineEvents ?? defaultTimelineEvents}
+              onPageChange={visualizationData?.onPageChange}
+              onEventSelect={visualizationData?.onEventSelect}
+            />
+          )
+          : <DualAxisTimeline {...visualizationData.timeline} />
       )}
       {activeTab === 'appearance' && (
         <AppearanceMatrixHeatmap
@@ -1203,6 +1378,9 @@ function VisualizationStrip({
           showMiniMap={visualizationData?.settingNetworkShowMiniMap}
           onSelectEntity={visualizationData?.onSelectSettingEntity}
         />
+      )}
+      {visualizationData?.structureHealth !== undefined && (
+        <StructureHealthPanel {...visualizationData.structureHealth} />
       )}
     </section>
   );

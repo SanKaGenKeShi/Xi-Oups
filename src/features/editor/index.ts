@@ -5,6 +5,8 @@ export {
   WRITING_MODE_LABELS,
   applyFormatPresetToText,
   describeKeymapConflicts,
+  formatDurationSummary,
+  formatHeadingIssueMessages,
   saveStatusLabel,
 } from './editor-ui';
 export type {

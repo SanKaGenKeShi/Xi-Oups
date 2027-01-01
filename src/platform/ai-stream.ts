@@ -21,6 +21,7 @@ export interface AiStreamOptions {
   prompt: string;
   slotId?: string;
   baseUrl?: string;
+  autonomyLevel?: 'L0' | 'L1' | 'L2' | 'L3' | 'L4';
   onChunk: (chunk: AiStreamChunk) => void;
   onCompletion?: (completion: AiStreamCompletion) => void;
   onStatus?: (status: AiStatusEvent) => void;
@@ -133,6 +134,7 @@ export async function startAiStream(options: AiStreamOptions): Promise<AiStreamH
     const slotFields = {
       ...(options.slotId === undefined ? {} : { slotId: options.slotId }),
       ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
+      ...(options.autonomyLevel === undefined ? {} : { autonomyLevel: options.autonomyLevel }),
     };
     await invokePlatformCommand('start_ai_operation', {
       operationId,

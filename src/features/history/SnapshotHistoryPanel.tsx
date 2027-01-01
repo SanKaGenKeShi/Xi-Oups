@@ -24,6 +24,8 @@ export interface SnapshotHistoryPanelProps {
   readonly onBeforeRestoreBackup?: (snapshotId: string) => void;
   readonly retentionPolicy?: SnapshotRetentionPolicy;
   readonly onApplyRetentionPolicy?: (snapshotIds: readonly string[]) => void;
+  readonly onArchiveCardSnapshot?: () => void;
+  readonly onRestoreCardSnapshot?: (manifestHash: string) => void;
   readonly onToggleSnapshotLock?: (snapshotId: string, locked: boolean) => void;
   readonly scheduledCheckpointEnabled?: boolean;
   readonly disabled?: boolean;
@@ -39,11 +41,14 @@ export function SnapshotHistoryPanel({
   onBeforeRestoreBackup,
   retentionPolicy = DEFAULT_SNAPSHOT_RETENTION_POLICY,
   onApplyRetentionPolicy,
+  onArchiveCardSnapshot,
+  onRestoreCardSnapshot,
   onToggleSnapshotLock,
   scheduledCheckpointEnabled,
   disabled = false,
 }: SnapshotHistoryPanelProps) {
   const [newLabel, setNewLabel] = useState('');
+  const [cardManifestHash, setCardManifestHash] = useState('');
   const [sceneFilter, setSceneFilter] = useState<string>('all');
   const [baselineId, setBaselineId] = useState<string | null>(null);
   const [targetId, setTargetId] = useState<string | null>(null);
@@ -139,6 +144,38 @@ export function SnapshotHistoryPanel({
             </button>
           </div>
         )}
+      </div>
+
+      <div className="history-ui__section">
+        <h3>设定与大纲卡片快照</h3>
+        <p className="history-ui__meta">
+          卡片快照归档 characters / settings / outline / annotations / relation_events 目录；回退前强制留档，须人工确认。
+        </p>
+        <div className="history-ui__row">
+          <button
+            type="button"
+            disabled={disabled || onArchiveCardSnapshot === undefined}
+            onClick={() => onArchiveCardSnapshot?.()}
+          >
+            归档当前卡片状态
+          </button>
+          <label>
+            回退清单哈希
+            <input
+              type="text"
+              value={cardManifestHash}
+              onChange={(event) => setCardManifestHash(event.target.value.trim())}
+              placeholder="64 位十六进制清单哈希"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={disabled || onRestoreCardSnapshot === undefined || cardManifestHash.length !== 64}
+            onClick={() => onRestoreCardSnapshot?.(cardManifestHash)}
+          >
+            回退卡片快照
+          </button>
+        </div>
       </div>
 
       <div className="history-ui__section">

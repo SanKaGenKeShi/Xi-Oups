@@ -54,11 +54,13 @@ fn check_backend_connection() -> BackendConnectionStatus {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ProjectSummaryPayload {
     project_id: String,
     title: String,
     creation_mode: String,
     project_directory: String,
+    default_format_preset_id: String,
 }
 
 #[tauri::command]
@@ -93,6 +95,7 @@ fn create_project(title: String, creation_mode: String, parent_directory: String
         title,
         creation_mode,
         project_directory: project_directory.to_string_lossy().into_owned(),
+        default_format_preset_id: metadata.default_format_preset_id,
     })
 }
 
@@ -131,6 +134,12 @@ fn clear_dirty_marker_safely(scene_relative_path: &str) {
             logging::redact_sensitive_text(&cause.to_string())
         );
     }
+}
+
+#[tauri::command]
+fn clear_dirty_marker(scene_relative_path: String) -> Result<bool, String> {
+    recovery::clear_scene_dirty(&app_data_directory(), &scene_relative_path)
+        .map_err(|cause| cause.to_string())
 }
 
 #[tauri::command]
@@ -446,6 +455,56 @@ fn set_snapshot_lock(project_id: String, snapshot_id: String, locked: bool) -> R
     Ok(changed > 0)
 }
 
+fn is_valid_manifest_hash(manifest_hash: &str) -> bool {
+    manifest_hash.len() == 64 && manifest_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CardSnapshotPayload {
+    manifest_hash: String,
+    file_count: usize,
+}
+
+#[tauri::command]
+fn create_card_snapshot(project_id: String) -> Result<CardSnapshotPayload, String> {
+    let (_, project_directory) = commands::open_project_by_id(&project_id)?;
+    let created = snapshot::create_card_snapshot(&project_directory)
+        .map_err(|cause| cause.to_string())?;
+    Ok(CardSnapshotPayload {
+        manifest_hash: created.manifest_hash,
+        file_count: created.file_count,
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreCardSnapshotPayload {
+    manifest_hash: String,
+    file_count: usize,
+    before_restore_manifest_hash: String,
+}
+
+#[tauri::command]
+fn restore_card_snapshot(
+    project_id: String,
+    manifest_hash: String,
+) -> Result<RestoreCardSnapshotPayload, String> {
+    if !is_valid_manifest_hash(&manifest_hash) {
+        return Err("invalid card snapshot manifest hash: expected 64-char hex".to_string());
+    }
+    let (_, project_directory) = commands::open_project_by_id(&project_id)?;
+    let before_restore_manifest_hash = snapshot::archive_card_files_before_restore(&project_directory)
+        .map_err(|cause| cause.to_string())?;
+    let restored = snapshot::restore_card_snapshot(&project_directory, &manifest_hash)
+        .map_err(|cause| cause.to_string())?;
+    Ok(RestoreCardSnapshotPayload {
+        manifest_hash: manifest_hash.to_ascii_lowercase(),
+        file_count: restored.files.len(),
+        before_restore_manifest_hash,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let log_directory = std::env::var("XIOPUS_DATA_DIR")
@@ -503,7 +562,10 @@ pub fn run() {
             export_manuscript_file_bytes,
             list_draft_recovery_candidates,
             apply_snapshot_retention_policy,
-            set_snapshot_lock
+            set_snapshot_lock,
+            clear_dirty_marker,
+            create_card_snapshot,
+            restore_card_snapshot
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -513,6 +575,8 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::fs;
+
+    static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn bundled_sqlite_has_fts5() {
@@ -581,6 +645,40 @@ mod tests {
     }
 
     #[test]
+    fn create_project_returns_camel_case_summary_with_format_preset_id() {
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-lib-create-cmd-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let created = create_project(
+            "长夜·作品预设".to_string(),
+            "screenplay".to_string(),
+            parent.to_string_lossy().into_owned(),
+            Some("stage-play".to_string()),
+        )
+        .unwrap();
+        assert_eq!(created.default_format_preset_id, "stage-play");
+        let serialized = serde_json::to_value(&created).unwrap();
+        assert_eq!(serialized["defaultFormatPresetId"], "stage-play");
+        assert_eq!(serialized["creationMode"], "screenplay");
+        assert!(serialized.get("default_format_preset_id").is_none());
+        let metadata = fs::read_to_string(std::path::Path::new(&created.project_directory).join("project.json")).unwrap();
+        assert!(metadata.contains("\"default_format_preset_id\": \"stage-play\""));
+
+        let fallback = create_project(
+            "默认预设作品".to_string(),
+            "novel".to_string(),
+            parent.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(fallback.default_format_preset_id, "film-screenplay");
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
     fn export_manuscript_file_bytes_writes_chinese_path_and_validates_input() {
         let directory = std::env::temp_dir().join(format!(
             "xiopus-lib-binary-export-{}-{}",
@@ -620,7 +718,6 @@ mod tests {
 
     #[test]
     fn save_scene_text_writes_and_clears_chinese_dirty_marker() {
-        static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let data_directory = std::env::temp_dir().join(format!(
             "xiopus-lib-dirty-cmd-{}-{}-{}",
@@ -676,6 +773,42 @@ mod tests {
 
         unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
         fs::remove_dir_all(parent).unwrap();
+        fs::remove_dir_all(data_directory).unwrap();
+    }
+
+    #[test]
+    fn clear_dirty_marker_command_clears_marker_and_rejects_path_escape() {
+        let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let data_directory = std::env::temp_dir().join(format!(
+            "xiopus-lib-clear-dirty-cmd-{}-{}-{}",
+            std::process::id(),
+            db::new_stable_id(),
+            "中文数据目录"
+        ));
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+
+        let relative_path = "scenes/0001-沈砚与林清·初遇.md";
+        let content_hash = db::sha256_hex("沈砚推开门".as_bytes());
+        assert!(!clear_dirty_marker(relative_path.to_string()).unwrap());
+        recovery::mark_scene_dirty(
+            &data_directory,
+            &db::new_stable_id(),
+            relative_path,
+            &content_hash,
+            &db::now_rfc3339(),
+        )
+        .unwrap();
+        assert_eq!(recovery::list_unclean_drafts(&data_directory).unwrap().len(), 1);
+
+        assert!(clear_dirty_marker("../escape.md".to_string()).is_err());
+        assert!(clear_dirty_marker("C:/outside/scene.md".to_string()).is_err());
+        assert_eq!(recovery::list_unclean_drafts(&data_directory).unwrap().len(), 1);
+
+        assert!(clear_dirty_marker(relative_path.to_string()).unwrap());
+        assert!(!clear_dirty_marker(relative_path.to_string()).unwrap());
+        assert!(recovery::list_unclean_drafts(&data_directory).unwrap().is_empty());
+
+        unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
         fs::remove_dir_all(data_directory).unwrap();
     }
 
@@ -740,6 +873,49 @@ mod tests {
             modified[0].status,
             external_watch::ExternalSceneChangeKind::Modified
         ));
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn card_snapshot_commands_archive_restore_and_validate_manifest_hash() {
+        let (project_id, parent, _) = setup_trash_command_project("card-snapshot-cmd");
+        let project_directory = parent.join("长夜·回收站");
+        let card_path = project_directory.join("characters/沈砚.json");
+        files::write_atomic_text(&card_path, r#"{"cardId":"沈砚","name":"沈砚"}"#).unwrap();
+
+        let created = create_card_snapshot(project_id.clone()).unwrap();
+        assert_eq!(created.file_count, 1);
+        assert_eq!(created.manifest_hash.len(), 64);
+        let created_json = serde_json::to_value(&created).unwrap();
+        assert!(created_json.get("manifestHash").is_some());
+        assert!(created_json.get("fileCount").is_some());
+
+        files::write_atomic_text(&card_path, r#"{"cardId":"沈砚","name":"改后"}"#).unwrap();
+        assert!(restore_card_snapshot(project_id.clone(), "not-a-hash".to_string()).is_err());
+        assert!(restore_card_snapshot(
+            project_id.clone(),
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string()
+        )
+        .is_err());
+
+        let restored = restore_card_snapshot(project_id.clone(), created.manifest_hash.clone()).unwrap();
+        assert_eq!(restored.manifest_hash, created.manifest_hash);
+        assert_eq!(restored.file_count, 1);
+        assert_eq!(
+            fs::read_to_string(&card_path).unwrap(),
+            r#"{"cardId":"沈砚","name":"沈砚"}"#
+        );
+        let reverse = restore_card_snapshot(
+            project_id.clone(),
+            restored.before_restore_manifest_hash.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&card_path).unwrap(),
+            r#"{"cardId":"沈砚","name":"改后"}"#
+        );
+        let reverse_json = serde_json::to_value(&reverse).unwrap();
+        assert!(reverse_json.get("beforeRestoreManifestHash").is_some());
         fs::remove_dir_all(parent).unwrap();
     }
 }

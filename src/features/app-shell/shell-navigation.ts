@@ -6,6 +6,7 @@ import type {
 import type { AutomationRule } from '../../core/ai/automation-rule';
 import type { PromptTemplate } from '../../core/ai/prompt-template';
 import type { ReviewIssue, ReviewReport } from '../../core/ai/review-report';
+import type { BookScanMode } from '../../core/consistency/book-scan';
 import type { ConsistencyIssue, SceneTimelineEntry } from '../../core/consistency/rule-engine';
 import type { SuggestionBlock } from '../../core/diff/suggestion-block';
 import type { ExportManuscript } from '../../core/export/export-options';
@@ -48,6 +49,7 @@ import type {
 import type { SettingNetworkEntity, SettingNetworkReference } from '../visualization/setting-network-graph';
 import type { WorldEntrySummary } from '../world/WorldPanel';
 import type { ThemeName } from '../app-state/store-types';
+import type { ContrastMode } from '../theme/contrast-mode';
 import type { ReviewQueueItem } from '../interaction';
 
 export type ShellViewId =
@@ -76,7 +78,7 @@ export const SHELL_VIEWS: readonly { readonly id: ShellViewId; readonly label: s
 export type WorldCardTab = 'overview' | 'items' | 'locations' | 'factions' | 'terms' | 'network';
 export type ReviewTab = 'consistency' | 'queue' | 'report' | 'dialogue' | 'annotations';
 export type VisualizationTab = 'none' | 'graph' | 'timeline' | 'appearance' | 'pacing' | 'setting-network';
-export type SettingsTab = 'settings' | 'prompts' | 'automation';
+export type SettingsTab = 'settings' | 'prompts' | 'automation' | 'custom-format';
 export type CharacterCardTab = 'card' | 'import-export';
 export type OutlineSubTab = 'outline' | 'plot-lines' | 'generation';
 
@@ -106,6 +108,8 @@ export interface ShellOutlineData {
   readonly onAttachScene?: (plotLineId: string, nodeId: string) => void;
   readonly onDetachScene?: (plotLineId: string, nodeId: string) => void;
   readonly onRequestStepDraft?: (request: OutlineGenerationRequestPayload) => void;
+  readonly streamedDraft?: string;
+  readonly streamingStepId?: OutlineGenerationConfirmation['stepId'];
   readonly onConfirmStepDraft?: (confirmation: OutlineGenerationConfirmation) => void;
   readonly onRejectStepDraft?: (stepId: OutlineGenerationConfirmation['stepId']) => void;
 }
@@ -176,6 +180,7 @@ export interface ShellReviewData {
   readonly onUpdateAnnotation?: (annotation: InlineAnnotation) => void;
   readonly onDeleteAnnotation?: (annotationId: string) => void;
   readonly onJumpToAnnotation?: (target: import('../interaction/annotation-ui').AnnotationJumpTarget) => void;
+  readonly onScanBook?: (mode: BookScanMode) => void;
 }
 
 export interface ShellHistoryData {
@@ -239,6 +244,8 @@ export interface ShellSettingsData {
   readonly automationRules?: readonly AutomationRule[];
   readonly onToggleAutomationRule?: (ruleId: string, enabled: boolean) => void;
   readonly onSaveAutomationRule?: (rule: AutomationRule) => void;
+  readonly contrastMode?: ContrastMode;
+  readonly onContrastModeChange?: (mode: ContrastMode) => void;
 }
 
 export interface ShellVisualizationData {
@@ -255,6 +262,8 @@ export interface ShellVisualizationData {
   readonly settingNetworkMaxNodes?: number;
   readonly settingNetworkShowMiniMap?: boolean;
   readonly onSelectSettingEntity?: (entityId: string) => void;
+  readonly timeline?: import('../visualization/story-time-adapter').DualAxisTimelinePreparedProps;
+  readonly structureHealth?: import('../visualization/statistics-charts').StructureHealthPanelProps;
 }
 
 export function characterOptionsFromCards(

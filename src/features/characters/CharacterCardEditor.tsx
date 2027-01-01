@@ -10,6 +10,7 @@ import type {
   FreeNotes,
   KnowledgeBoundary,
 } from "../../core/character/character-card";
+import type { RelationshipBaseline, RelationshipChangeEvent } from "../../core/character/relation-events";
 import {
   ALIAS_TYPE_LABELS,
   findAliasConflicts,
@@ -25,6 +26,7 @@ import {
   validateGlobalRenameRequest,
   type GlobalRenameDraftState,
 } from "./character-card-hub";
+import { RelationEventEditor } from "./RelationEventEditor";
 import { StateEventTimeline } from "./StateEventTimeline";
 import { VoiceSampleEditor } from "./VoiceSampleEditor";
 
@@ -41,6 +43,10 @@ export interface CharacterCardEditorProps {
   /** 改名影响预览所需的正文/大纲/标签文本，由父层提供；界面不读真源。 */
   readonly globalRenameTexts?: readonly { readonly label: string; readonly text: string }[];
   readonly onRequestGlobalRename?: (characterId: string, nextCanonicalName: string) => void;
+  /** 关系变化事件编辑区；未提供事件与回调时不显示，保持向后兼容。 */
+  readonly relationEvents?: readonly RelationshipChangeEvent[];
+  readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
+  readonly onDeleteRelationEvent?: (eventId: string) => void;
   readonly disabled?: boolean;
   readonly onChange: (change: CharacterCardChange) => void;
   readonly onAddStateEvent: (event: StateEventStream[number]) => void;
@@ -48,6 +54,22 @@ export interface CharacterCardEditorProps {
 }
 
 const ALIAS_TYPE_OPTIONS = Object.entries(ALIAS_TYPE_LABELS) as [AliasType, string][];
+
+/** 关系层条目的初始基线直接来自卡面，变化事件在其上按叙事位置求值。 */
+function buildRelationshipBaselines(
+  ownerCharacterId: string,
+  relations: readonly CharacterRelationEntry[],
+): RelationshipBaseline[] {
+  return relations.map((relation) => ({
+    relationEntryId: relation.id,
+    ownerCharacterId,
+    targetCharacterId: relation.targetCharacterId,
+    publicAttitude: relation.publicAttitude,
+    trueAttitude: relation.trueAttitude,
+    trustLevel: relation.trustLevel,
+    powerDifference: relation.powerDifference,
+  }));
+}
 
 const INJURY_LABELS: Readonly<Record<string, string>> = {
   unharmed: "无伤",
@@ -144,6 +166,9 @@ export function CharacterCardEditor({
   currentNarrativeOrder,
   globalRenameTexts = [],
   onRequestGlobalRename,
+  relationEvents,
+  onAddRelationEvent,
+  onDeleteRelationEvent,
   disabled = false,
   onChange,
   onAddStateEvent,
@@ -1008,6 +1033,21 @@ export function CharacterCardEditor({
             </button>
           </div>
         </div>
+
+        {relationEvents !== undefined &&
+          buildRelationshipBaselines(card.id, card.relationLayer).map((baseline) => (
+            <RelationEventEditor
+              key={baseline.relationEntryId}
+              baseline={baseline}
+              events={relationEvents.filter(
+                (event) => event.relationEntryId === baseline.relationEntryId,
+              )}
+              currentNarrativeOrder={evaluatedOrder}
+              disabled={disabled}
+              onAddRelationEvent={onAddRelationEvent}
+              onDeleteRelationEvent={onDeleteRelationEvent}
+            />
+          ))}
       </section>
 
       <section className="xi-character-section" aria-label="角色内称呼词典">

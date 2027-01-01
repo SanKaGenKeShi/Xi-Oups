@@ -7,6 +7,7 @@ import type { DecorationSet } from '@codemirror/view';
 import {
   applyAutomaticNumbering,
   checkSceneHeadingNormalization,
+  computeScreenplayFormatState,
   createEditorView,
   createFormatKeymap,
   createMentionExtension,
@@ -18,8 +19,18 @@ import {
   type SceneEditorHandle,
 } from '../editor-infra';
 import type { SaveStatus } from '../app-state/store-types';
+import { classifyScreenplayLine } from '../../core/manuscript/line-classifier';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
-import { saveStatusLabel, WRITING_MODE_LABELS, type EditorWritingMode } from './editor-ui';
+import { calculateSceneDuration } from '../../core/manuscript/screenplay-duration';
+import {
+  formatDurationSummary,
+  formatHeadingIssueMessages,
+  resolveSearchNarrativeRange,
+  saveStatusLabel,
+  WRITING_MODE_LABELS,
+  type EditorWritingMode,
+  type SearchNarrativeRange,
+} from './editor-ui';
 import './feature-ui.css';
 
 export interface EditorPanelProps {
@@ -47,6 +58,13 @@ export interface EditorPanelProps {
   readonly onComparisonToggle: (enabled: boolean) => void;
   readonly onSceneTextChange: (sceneText: string) => void;
   readonly onSaveRequested?: () => void;
+  readonly onReorderDuplicateLocations?: () => void;
+  readonly searchEnabled?: boolean;
+  readonly searchNarrativeRange?: SearchNarrativeRange;
+  readonly replaceUndoSnapshotId?: string;
+  readonly replaceUndoStatusText?: string;
+  readonly onSearchNarrativeRangeChange?: (range: SearchNarrativeRange | undefined) => void;
+  readonly onUndoReplace?: (snapshotId: string) => void;
 }
 
 const setSearchRangeDecorations = StateEffect.define<DecorationSet>();
@@ -141,6 +159,13 @@ export function EditorPanel({
   onComparisonToggle,
   onSceneTextChange,
   onSaveRequested,
+  onReorderDuplicateLocations,
+  searchEnabled = false,
+  searchNarrativeRange,
+  replaceUndoSnapshotId,
+  replaceUndoStatusText,
+  onSearchNarrativeRangeChange,
+  onUndoReplace,
 }: EditorPanelProps) {
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const editorHandleRef = useRef<SceneEditorHandle | null>(null);
@@ -153,6 +178,8 @@ export function EditorPanel({
   const [pomodoroPhase, setPomodoroPhase] = useState<'focus' | 'break'>('focus');
   const [pomodoroRemainingSeconds, setPomodoroRemainingSeconds] = useState(25 * 60);
   const [isPomodoroRunning, setIsPomodoroRunning] = useState(false);
+  const [searchFromText, setSearchFromText] = useState('');
+  const [searchToText, setSearchToText] = useState('');
   const [formatSuggestion, setFormatSuggestion] = useState<{
     readonly title: string;
     readonly lines: readonly string[];
@@ -348,6 +375,24 @@ export function EditorPanel({
 
   const presetOptions = availablePresets.length > 0 ? availablePresets : [formatPreset];
 
+  const formatState = computeScreenplayFormatState(sceneText, { preset: formatPreset, sceneIds: [sceneId ?? 'current'] });
+  const duration = calculateSceneDuration(
+    { sceneId: sceneId ?? 'current', lines: sceneText.split(/\r\n|\r|\n/) },
+    formatPreset,
+    {
+      classifyLine: (line, previousElementId) => {
+        if (line.trim().length === 0) {
+          return 'blank';
+        }
+        return classifyScreenplayLine(line, previousElementId, formatPreset);
+      },
+    },
+  );
+  const headingMessages = formatHeadingIssueMessages(formatState.headingIssues);
+  const headingDuplicateMessages = formatState.numberingReport.duplicateLocations.map((notice) => notice.message);
+  const hasHeadingReminders = writingMode === 'screenplay' && (headingMessages.length > 0 || headingDuplicateMessages.length > 0);
+  const durationSummary = formatDurationSummary(duration.pages, duration.minutes, formatPreset.displayName);
+
   return (
     <section
       className={`xi-feature-panel xi-feature-editor${focusMode ? ' xi-feature-editor--focus' : ''}`}
@@ -400,6 +445,11 @@ export function EditorPanel({
         >
           {saveStatusLabel(saveStatus)}
         </span>
+        {writingMode === 'screenplay' && (
+          <span className="xi-feature-badge xi-numeric" role="status" aria-label="单场时长与页数估算">
+            {durationSummary}
+          </span>
+        )}
 
         <span className="xi-feature-toolbar__spacer" />
 
@@ -454,6 +504,71 @@ export function EditorPanel({
           <button className="xi-feature-button" type="button" onClick={() => setFormatSuggestion(null)}>
             放弃建议
           </button>
+        </div>
+      )}
+
+      {hasHeadingReminders && (
+        <div className="xi-feature-toolbar xi-feature-editor__auxiliary" role="status" aria-label="场景标题与同名地点提醒">
+          <strong>场景标题与同名地点提醒</strong>
+          <pre>{[...headingMessages, ...headingDuplicateMessages].join('\n')}</pre>
+          {headingDuplicateMessages.length > 0 && (
+            <button
+              className="xi-feature-button"
+              type="button"
+              disabled={onReorderDuplicateLocations === undefined}
+              onClick={onReorderDuplicateLocations}
+            >
+              一键重排地点
+            </button>
+          )}
+        </div>
+      )}
+
+      {searchEnabled && (
+        <div className="xi-feature-toolbar xi-feature-editor__auxiliary" role="group" aria-label="检索叙事顺序范围与替换撤销">
+          <label htmlFor="xi-editor-search-from">起始叙事顺序</label>
+          <input
+            id="xi-editor-search-from"
+            className="xi-feature-input xi-numeric"
+            type="number"
+            min={0}
+            value={searchFromText}
+            onChange={(event) => {
+              const nextFromText = event.target.value;
+              setSearchFromText(nextFromText);
+              onSearchNarrativeRangeChange?.(resolveSearchNarrativeRange(nextFromText, searchToText));
+            }}
+          />
+          <label htmlFor="xi-editor-search-to">结束叙事顺序</label>
+          <input
+            id="xi-editor-search-to"
+            className="xi-feature-input xi-numeric"
+            type="number"
+            min={0}
+            value={searchToText}
+            onChange={(event) => {
+              const nextToText = event.target.value;
+              setSearchToText(nextToText);
+              onSearchNarrativeRangeChange?.(resolveSearchNarrativeRange(searchFromText, nextToText));
+            }}
+          />
+          {searchNarrativeRange !== undefined && (
+            <span className="xi-feature-badge xi-numeric">
+              范围 {searchNarrativeRange.fromNarrativeOrder ?? '不限'}–{searchNarrativeRange.toNarrativeOrder ?? '不限'}
+            </span>
+          )}
+          {replaceUndoSnapshotId !== undefined && onUndoReplace !== undefined && (
+            <button
+              className="xi-feature-button"
+              type="button"
+              onClick={() => onUndoReplace(replaceUndoSnapshotId)}
+            >
+              撤销批量替换
+            </button>
+          )}
+          {replaceUndoStatusText !== undefined && (
+            <span className="xi-feature-badge xi-numeric">{replaceUndoStatusText}</span>
+          )}
         </div>
       )}
 

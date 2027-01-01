@@ -130,8 +130,18 @@
         "regex": "^[^，。！？；：、（）【】《》]{1,24}(?:\\([^)]*\\))?$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": true,
-        "allowedPreviousElementIds": ["action", "dialogue", "parenthetical", "sceneHeading", "actHeading", "episodeHeading"],
-        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "allowedPreviousElementIds": [
+          "action",
+          "dialogue",
+          "parenthetical",
+          "sceneHeading",
+          "actHeading",
+          "episodeHeading"
+        ],
+        "requiresFollowingElementIds": [
+          "dialogue",
+          "parenthetical"
+        ],
         "requiresFollowingNonBlankLine": true,
         "rejectsAllUppercaseLatin": false,
         "maxLineLength": 40,
@@ -159,7 +169,11 @@
       "recognitionRule": {
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "parenthetical",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -187,7 +201,10 @@
         "regex": "^\\(.+\\)$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -279,39 +296,130 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "episodeHeading", "toElementId": "coldOpen" },
-      { "fromElementId": "actHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "character", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "action" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "transition", "toElementId": "sceneHeading" },
-      { "fromElementId": "coldOpen", "toElementId": "sceneHeading" },
-      { "fromElementId": "note", "toElementId": "action" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "coldOpen"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "coldOpen",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "action"
+      }
     ],
     "Tab": [
-      { "fromElementId": "episodeHeading", "toElementId": "actHeading" },
-      { "fromElementId": "actHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "parenthetical" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "transition" },
-      { "fromElementId": "transition", "toElementId": "coldOpen" },
-      { "fromElementId": "coldOpen", "toElementId": "note" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "actHeading"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "transition"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "coldOpen"
+      },
+      {
+        "fromElementId": "coldOpen",
+        "toElementId": "note"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "episodeHeading", "toElementId": "episodeHeading" },
-      { "fromElementId": "actHeading", "toElementId": "actHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "character", "toElementId": "character" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
-      { "fromElementId": "transition", "toElementId": "transition" },
-      { "fromElementId": "coldOpen", "toElementId": "coldOpen" },
-      { "fromElementId": "note", "toElementId": "note" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "episodeHeading"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "actHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "transition"
+      },
+      {
+        "fromElementId": "coldOpen",
+        "toElementId": "coldOpen"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ]
   },
   "numbering": {
@@ -321,16 +429,46 @@
     "startAt": 1
   },
   "duration": {
-    "episodeHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "actHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "action": { "unit": "secondsPerLine", "seconds": 3 },
-    "character": { "unit": "secondsPerLine", "seconds": 0 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
-    "transition": { "unit": "secondsPerLine", "seconds": 0 },
-    "coldOpen": { "unit": "secondsPerLine", "seconds": 0 },
-    "note": { "unit": "secondsPerLine", "seconds": 0 }
+    "episodeHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "actHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "action": {
+      "unit": "secondsPerLine",
+      "seconds": 3
+    },
+    "character": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "parenthetical": {
+      "unit": "secondsPerLine",
+      "seconds": 0.5
+    },
+    "transition": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "coldOpen": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "note": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    }
   },
   "levelLabels": {
     "act": "幕",
@@ -363,12 +501,30 @@
       "note": "General"
     },
     "csvColumns": [
-      { "columnName": "集标题", "sourceElementId": "episodeHeading" },
-      { "columnName": "幕标题", "sourceElementId": "actHeading" },
-      { "columnName": "场景标题", "sourceElementId": "sceneHeading" },
-      { "columnName": "角色", "sourceElementId": "character" },
-      { "columnName": "对白", "sourceElementId": "dialogue" }
+      {
+        "columnName": "集标题",
+        "sourceElementId": "episodeHeading"
+      },
+      {
+        "columnName": "幕标题",
+        "sourceElementId": "actHeading"
+      },
+      {
+        "columnName": "场景标题",
+        "sourceElementId": "sceneHeading"
+      },
+      {
+        "columnName": "角色",
+        "sourceElementId": "character"
+      },
+      {
+        "columnName": "对白",
+        "sourceElementId": "dialogue"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-tv-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

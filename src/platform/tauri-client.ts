@@ -93,10 +93,16 @@ export const platformClient = {
     invokePlatformCommand('export_manuscript_file_bytes', args),
   listDraftRecoveryCandidates: (args: PlatformCommandCall['list_draft_recovery_candidates']['args']) =>
     invokePlatformCommand('list_draft_recovery_candidates', args),
+  clearDirtyMarker: (args: PlatformCommandCall['clear_dirty_marker']['args']) =>
+    invokePlatformCommand('clear_dirty_marker', args),
   applySnapshotRetentionPolicy: (args: PlatformCommandCall['apply_snapshot_retention_policy']['args']) =>
     invokePlatformCommand('apply_snapshot_retention_policy', args),
   setSnapshotLock: (args: PlatformCommandCall['set_snapshot_lock']['args']) =>
     invokePlatformCommand('set_snapshot_lock', args),
+  createCardSnapshot: (args: PlatformCommandCall['create_card_snapshot']['args']) =>
+    invokePlatformCommand('create_card_snapshot', args),
+  restoreCardSnapshot: (args: PlatformCommandCall['restore_card_snapshot']['args']) =>
+    invokePlatformCommand('restore_card_snapshot', args),
   archiveProjectBackup: (args: PlatformCommandCall['archive_project_backup']['args']) =>
     invokePlatformCommand('archive_project_backup', args),
   checkIndexIntegrity: (args: PlatformCommandCall['check_index_integrity']['args']) =>

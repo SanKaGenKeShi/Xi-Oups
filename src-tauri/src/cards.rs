@@ -1,8 +1,11 @@
 //! 设定与规划卡片以项目目录内的单文件 JSON 为真源，绝不改 scenes/ 下的正文文件。
 //! 文件名固定为 <稳定ID>.json；每次写入与删除都在短事务内追加事件日志。
 
+#[cfg(test)]
 use rusqlite::OptionalExtension;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::db::{self, INDEX_FILE_NAME};
+use crate::db;
 use crate::files::{self, write_atomic_text};
 
 const CARD_FILE_EXTENSION: &str = "json";
@@ -28,6 +31,8 @@ const CARD_DIRECTORIES: &[(&str, &str)] = &[
     ("plot_line", "outline/cards"),
     ("timeline_event", "outline/cards"),
     ("act_blueprint", "outline/cards"),
+    ("annotation", "annotations"),
+    ("relation_event", "relation_events"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,13 +107,15 @@ fn validate_card_id(card_id: &str) -> Result<(), String> {
 }
 
 fn extract_card_id(content: &Value) -> Result<String, String> {
-    for field in ["cardId", "id", "locationId", "factionId", "ruleId", "entityId"] {
+    for field in [
+        "cardId", "id", "locationId", "factionId", "ruleId", "entityId", "annotationId", "eventId",
+    ] {
         if let Some(candidate) = content.get(field).and_then(Value::as_str) {
             validate_card_id(candidate)?;
             return Ok(candidate.to_string());
         }
     }
-    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId or ruleId)".to_string())
+    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId, ruleId, entityId, annotationId or eventId)".to_string())
 }
 
 fn card_relative_path(card_type: &str, card_id: &str) -> Result<String, String> {
@@ -493,6 +500,217 @@ mod tests {
         let delete_again = delete_card(project_id, "character".to_string(), character_id).unwrap();
         assert!(!delete_again.deleted);
         assert_eq!(delete_again.version, 4);
+
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn annotation_card_roundtrip_event_log_and_rejection() {
+        let (parent, project_id) = create_test_project("批注落盘作品", "批注测试");
+        let annotation_id = db::new_stable_id();
+        let annotation_card = serde_json::json!({
+            "annotationId": annotation_id,
+            "sceneId": db::new_stable_id(),
+            "startOffset": 2,
+            "endOffset": 5,
+            "body": "沈砚在此停顿",
+            "status": "pending",
+            "anchorHash": "a1b2c3d4"
+        });
+
+        let saved = save_world_card(
+            project_id.clone(),
+            "annotation".to_string(),
+            annotation_card.clone(),
+        )
+        .unwrap();
+        assert_eq!(saved.card_type, "annotation");
+        assert_eq!(saved.card_id, annotation_id);
+        assert_eq!(saved.relative_path, format!("annotations/{annotation_id}.json"));
+        assert_eq!(saved.version, 1);
+
+        let loaded = load_project_cards(project_id.clone()).unwrap();
+        assert_eq!(loaded.cards.len(), 1);
+        assert_eq!(loaded.cards[0].card_type, "annotation");
+        assert_eq!(loaded.cards[0].card_id, annotation_id);
+        assert_eq!(loaded.cards[0].relative_path, saved.relative_path);
+        assert_eq!(loaded.cards[0].content, annotation_card);
+
+        let (connection, _) = open_project_by_id(&project_id).unwrap();
+        let events: Vec<(String, i64)> = {
+            let mut statement = connection
+                .prepare(
+                    "SELECT entity_type, version FROM event_log
+                      WHERE project_id = ?1 AND entity_id = ?2 ORDER BY version",
+                )
+                .unwrap();
+            statement
+                .query_map(rusqlite::params![project_id, annotation_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+                .unwrap()
+        };
+        assert_eq!(events, vec![("annotation".to_string(), 1)]);
+        drop(connection);
+
+        for illegal_id in ["../outside", "..\\outside", "a/b", ".", "..", "CON", ""] {
+            let payload = serde_json::json!({ "annotationId": illegal_id, "body": "非法批注" });
+            assert!(
+                save_world_card(project_id.clone(), "annotation".to_string(), payload).is_err(),
+                "annotation id must be rejected: {illegal_id}"
+            );
+            assert!(
+                delete_card(project_id.clone(), "annotation".to_string(), illegal_id.to_string()).is_err(),
+                "annotation delete id must be rejected: {illegal_id}"
+            );
+        }
+        assert!(
+            save_world_card(
+                project_id.clone(),
+                "../annotations".to_string(),
+                serde_json::json!({ "annotationId": db::new_stable_id() }),
+            )
+            .is_err()
+        );
+        assert_eq!(load_project_cards(project_id.clone()).unwrap().cards.len(), 1);
+
+        let deleted = delete_card(project_id.clone(), "annotation".to_string(), annotation_id.clone()).unwrap();
+        assert!(deleted.deleted);
+        assert_eq!(deleted.version, 2);
+        assert!(load_project_cards(project_id).unwrap().cards.is_empty());
+
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn relation_event_card_roundtrip_and_illegal_event_id_rejection() {
+        let (parent, project_id) = create_test_project("关系事件作品", "关系测试");
+        let event_id = db::new_stable_id();
+        let relation_event = serde_json::json!({
+            "eventId": event_id,
+            "relationEntryId": db::new_stable_id(),
+            "ownerCharacterId": db::new_stable_id(),
+            "targetCharacterId": db::new_stable_id(),
+            "startSceneId": db::new_stable_id(),
+            "narrativeOrder": 3,
+            "publicAttitude": "敬而远之",
+            "trueAttitude": "戒备",
+            "trustDelta": -2,
+            "powerDifferenceDelta": 1
+        });
+
+        let saved = save_world_card(
+            project_id.clone(),
+            "relation_event".to_string(),
+            relation_event.clone(),
+        )
+        .unwrap();
+        assert_eq!(saved.card_type, "relation_event");
+        assert_eq!(saved.card_id, event_id);
+        assert_eq!(saved.relative_path, format!("relation_events/{event_id}.json"));
+        assert_eq!(saved.version, 1);
+
+        let loaded = load_project_cards(project_id.clone()).unwrap();
+        assert_eq!(loaded.cards.len(), 1);
+        assert_eq!(loaded.cards[0].card_type, "relation_event");
+        assert_eq!(loaded.cards[0].card_id, event_id);
+        assert_eq!(loaded.cards[0].relative_path, saved.relative_path);
+        assert_eq!(loaded.cards[0].content, relation_event);
+
+        let (connection, _) = open_project_by_id(&project_id).unwrap();
+        let event_types: Vec<String> = {
+            let mut statement = connection
+                .prepare(
+                    "SELECT entity_type FROM event_log
+                      WHERE project_id = ?1 AND entity_id = ?2 ORDER BY version",
+                )
+                .unwrap();
+            statement
+                .query_map(rusqlite::params![project_id, event_id], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<String>>>()
+                .unwrap()
+        };
+        assert_eq!(event_types, vec!["relation_event".to_string()]);
+        drop(connection);
+
+        for illegal_id in ["../outside", "..\\outside", "a/b", ".", "..", "CON", ""] {
+            let payload = serde_json::json!({ "eventId": illegal_id, "trustDelta": 1 });
+            assert!(
+                save_world_card(project_id.clone(), "relation_event".to_string(), payload).is_err(),
+                "relation event id must be rejected: {illegal_id}"
+            );
+            assert!(
+                delete_card(project_id.clone(), "relation_event".to_string(), illegal_id.to_string()).is_err(),
+                "relation event delete id must be rejected: {illegal_id}"
+            );
+        }
+        assert_eq!(load_project_cards(project_id.clone()).unwrap().cards.len(), 1);
+
+        let deleted = delete_card(project_id.clone(), "relation_event".to_string(), event_id.clone()).unwrap();
+        assert!(deleted.deleted);
+        assert_eq!(deleted.version, 2);
+        assert!(load_project_cards(project_id).unwrap().cards.is_empty());
+
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn delete_relation_event_removes_only_its_own_file_and_appends_version() {
+        let (parent, project_id) = create_test_project("关系删除作品", "删除测试");
+        let first_id = db::new_stable_id();
+        let second_id = db::new_stable_id();
+        let first_relative_path = format!("relation_events/{first_id}.json");
+        save_world_card(
+            project_id.clone(),
+            "relation_event".to_string(),
+            serde_json::json!({ "eventId": first_id, "trustDelta": 1 }),
+        )
+        .unwrap();
+        save_world_card(
+            project_id.clone(),
+            "relation_event".to_string(),
+            serde_json::json!({ "eventId": second_id, "trustDelta": -1 }),
+        )
+        .unwrap();
+
+        let deleted = delete_card(
+            project_id.clone(),
+            "relation_event".to_string(),
+            first_id.clone(),
+        )
+        .unwrap();
+        assert!(deleted.deleted);
+        assert_eq!(deleted.card_type, "relation_event");
+        assert_eq!(deleted.card_id, first_id);
+        assert_eq!(deleted.relative_path, first_relative_path);
+        assert_eq!(deleted.version, 2);
+
+        let project_directory = parent.join("关系删除作品");
+        assert!(!project_directory.join(&first_relative_path).exists());
+        assert!(project_directory.join(format!("relation_events/{second_id}.json")).exists());
+        let loaded = load_project_cards(project_id.clone()).unwrap();
+        assert_eq!(loaded.cards.len(), 1);
+        assert_eq!(loaded.cards[0].card_id, second_id);
+
+        let (connection, _) = open_project_by_id(&project_id).unwrap();
+        let versions: Vec<i64> = {
+            let mut statement = connection
+                .prepare(
+                    "SELECT version FROM event_log
+                      WHERE project_id = ?1 AND entity_id = ?2 ORDER BY version",
+                )
+                .unwrap();
+            statement
+                .query_map(rusqlite::params![project_id, first_id], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<i64>>>()
+                .unwrap()
+        };
+        assert_eq!(versions, vec![1, 2]);
+        drop(connection);
 
         fs::remove_dir_all(parent).unwrap();
     }

@@ -27,3 +27,75 @@
 .ime-editor .cm-scroller {
   overflow: auto;
 }
+
+.xi-custom-format {
+  gap: 10px;
+}
+
+.xi-custom-format__file {
+  display: none;
+}
+
+.xi-custom-format__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.xi-custom-format__fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--xi-font-size-compact);
+}
+
+.xi-custom-format__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 10px;
+}
+
+.xi-custom-format__column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+  background: var(--xi-surface-muted, #faf9f6);
+}
+
+.xi-custom-format__column .xi-feature-table {
+  display: block;
+  overflow-x: auto;
+}
+
+.xi-custom-format__column .xi-feature-input {
+  width: 100%;
+  min-width: 72px;
+  box-sizing: border-box;
+}
+
+.xi-custom-format__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px dashed var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+}
+
+.xi-custom-format__json {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xi-custom-format__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: "Noto Sans Mono CJK SC", Consolas, monospace;
+  font-size: var(--xi-font-size-compact);
+  resize: vertical;
+}

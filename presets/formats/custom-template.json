@@ -1,28 +1,4 @@
 {
-  "_templateGuide": {
-    "用途": "用户自定义格式起始模板；复制本文件后改名 presetId 即可作为新格式使用，字段齐全，按形态删减 lineElements 即可。",
-    "可改字段": {
-      "presetId": "改成唯一英文标识，如 my-webtoon；项目默认预设按此 ID 引用。",
-      "displayName": "界面显示名，可写中文。",
-      "mode": "从 screenplay / stage / storyboard / commercial / audio / interactive 中选一个。",
-      "lineElements": "可增删元素；每个 elementId 必须唯一，displayName 与 cssClass 可自由改，indentLeft/indentRight/fontStyle 控制排版与 decoration。",
-      "recognitionRule": "可改 prefix / regex / matchesScenePathHint / 上下文约束；中文角色名与场景标题不要依赖全大写判定，regex 须为合法 JS Unicode 正则。",
-      "transitions": "Enter / Tab / Shift+Enter 分别是从某元素到下一元素的流转表；每个键的有向图不得成环，Shift+Enter 通常保留当前元素自环。",
-      "numbering": "autoNumber、formatTemplate（可用 {act}/{sequence}/{scene}）、targetElementId、startAt 均可改；targetElementId 须存在于 lineElements。",
-      "duration": "按元素配置秒数，unit 可选 secondsPerLine 或 secondsPerCharacter；键须与 lineElements 的 elementId 一致。",
-      "levelLabels": "三层结构显示名（act / sequence / scene），如 集 / 场次 / 场景 或 章 / 节点 / 场景。",
-      "exportMapping": "fountainElementName 与 fdxParagraphType 给出元素到导出格式的映射，csvColumns 定义表格导出列，cssClassPrefix 须与各元素 cssClass 前缀一致。"
-    },
-    "注意事项": [
-      "删除元素时同步清理 transitions、duration、exportMapping.fountainElementName、exportMapping.fdxParagraphType 与 csvColumns 中对它的引用。",
-      "文件保持 UTF-8 无 BOM；任何改动后用 assertValidFormatPreset 校验，确保流转表无环且 duration 不引用未知元素。",
-      "_templateGuide 与 _elementNotes 为模板注释，校验时会被 Zod 忽略，可按需删除。"
-    ]
-  },
-  "_elementNotes": {
-    "中文识别": "sceneHeading 与 character 的 regex 同时覆盖中文与英文写法，character 依赖空行、下文与长度约束，不以全大写判定中文名。",
-    "可选元素": "timecode / beat / visual / voiceover / subtitle / channel / sfx / music / interviewOutline / footage / choice / condition / goto / transition 按实际格式保留或删除。"
-  },
   "presetId": "custom-template",
   "displayName": "自定义格式模板",
   "mode": "screenplay",
@@ -505,8 +481,17 @@
         "regex": "^[^，。！？；：、（）【】《》]{1,24}(?:\\([^)]*\\))?$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": true,
-        "allowedPreviousElementIds": ["action", "dialogue", "parenthetical", "sceneHeading", "transition"],
-        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "allowedPreviousElementIds": [
+          "action",
+          "dialogue",
+          "parenthetical",
+          "sceneHeading",
+          "transition"
+        ],
+        "requiresFollowingElementIds": [
+          "dialogue",
+          "parenthetical"
+        ],
         "requiresFollowingNonBlankLine": true,
         "rejectsAllUppercaseLatin": false,
         "maxLineLength": 40,
@@ -534,7 +519,11 @@
       "recognitionRule": {
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "parenthetical",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -562,7 +551,10 @@
         "regex": "^\\(.+\\)$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -681,81 +673,298 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "episodeHeading", "toElementId": "actHeading" },
-      { "fromElementId": "actHeading", "toElementId": "timecode" },
-      { "fromElementId": "timecode", "toElementId": "nodeId" },
-      { "fromElementId": "nodeId", "toElementId": "condition" },
-      { "fromElementId": "condition", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "beat" },
-      { "fromElementId": "beat", "toElementId": "channel" },
-      { "fromElementId": "channel", "toElementId": "sfx" },
-      { "fromElementId": "sfx", "toElementId": "music" },
-      { "fromElementId": "music", "toElementId": "visual" },
-      { "fromElementId": "visual", "toElementId": "voiceover" },
-      { "fromElementId": "voiceover", "toElementId": "narration" },
-      { "fromElementId": "narration", "toElementId": "subtitle" },
-      { "fromElementId": "subtitle", "toElementId": "interviewOutline" },
-      { "fromElementId": "interviewOutline", "toElementId": "footage" },
-      { "fromElementId": "footage", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "character", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "action" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "choice", "toElementId": "goto" },
-      { "fromElementId": "goto", "toElementId": "transition" },
-      { "fromElementId": "transition", "toElementId": "sceneHeading" },
-      { "fromElementId": "note", "toElementId": "action" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "actHeading"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "timecode"
+      },
+      {
+        "fromElementId": "timecode",
+        "toElementId": "nodeId"
+      },
+      {
+        "fromElementId": "nodeId",
+        "toElementId": "condition"
+      },
+      {
+        "fromElementId": "condition",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "beat"
+      },
+      {
+        "fromElementId": "beat",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "visual"
+      },
+      {
+        "fromElementId": "visual",
+        "toElementId": "voiceover"
+      },
+      {
+        "fromElementId": "voiceover",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "subtitle"
+      },
+      {
+        "fromElementId": "subtitle",
+        "toElementId": "interviewOutline"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "footage"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "choice",
+        "toElementId": "goto"
+      },
+      {
+        "fromElementId": "goto",
+        "toElementId": "transition"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "action"
+      }
     ],
     "Tab": [
-      { "fromElementId": "episodeHeading", "toElementId": "actHeading" },
-      { "fromElementId": "actHeading", "toElementId": "timecode" },
-      { "fromElementId": "timecode", "toElementId": "nodeId" },
-      { "fromElementId": "nodeId", "toElementId": "condition" },
-      { "fromElementId": "condition", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "beat" },
-      { "fromElementId": "beat", "toElementId": "channel" },
-      { "fromElementId": "channel", "toElementId": "sfx" },
-      { "fromElementId": "sfx", "toElementId": "music" },
-      { "fromElementId": "music", "toElementId": "visual" },
-      { "fromElementId": "visual", "toElementId": "voiceover" },
-      { "fromElementId": "voiceover", "toElementId": "narration" },
-      { "fromElementId": "narration", "toElementId": "subtitle" },
-      { "fromElementId": "subtitle", "toElementId": "interviewOutline" },
-      { "fromElementId": "interviewOutline", "toElementId": "footage" },
-      { "fromElementId": "footage", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "parenthetical" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "choice" },
-      { "fromElementId": "choice", "toElementId": "goto" },
-      { "fromElementId": "goto", "toElementId": "transition" },
-      { "fromElementId": "transition", "toElementId": "note" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "actHeading"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "timecode"
+      },
+      {
+        "fromElementId": "timecode",
+        "toElementId": "nodeId"
+      },
+      {
+        "fromElementId": "nodeId",
+        "toElementId": "condition"
+      },
+      {
+        "fromElementId": "condition",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "beat"
+      },
+      {
+        "fromElementId": "beat",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "visual"
+      },
+      {
+        "fromElementId": "visual",
+        "toElementId": "voiceover"
+      },
+      {
+        "fromElementId": "voiceover",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "subtitle"
+      },
+      {
+        "fromElementId": "subtitle",
+        "toElementId": "interviewOutline"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "footage"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "choice"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "choice",
+        "toElementId": "goto"
+      },
+      {
+        "fromElementId": "goto",
+        "toElementId": "transition"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "note"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "episodeHeading", "toElementId": "episodeHeading" },
-      { "fromElementId": "actHeading", "toElementId": "actHeading" },
-      { "fromElementId": "timecode", "toElementId": "timecode" },
-      { "fromElementId": "nodeId", "toElementId": "nodeId" },
-      { "fromElementId": "condition", "toElementId": "condition" },
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "beat", "toElementId": "beat" },
-      { "fromElementId": "channel", "toElementId": "channel" },
-      { "fromElementId": "sfx", "toElementId": "sfx" },
-      { "fromElementId": "music", "toElementId": "music" },
-      { "fromElementId": "visual", "toElementId": "visual" },
-      { "fromElementId": "voiceover", "toElementId": "voiceover" },
-      { "fromElementId": "narration", "toElementId": "narration" },
-      { "fromElementId": "subtitle", "toElementId": "subtitle" },
-      { "fromElementId": "interviewOutline", "toElementId": "interviewOutline" },
-      { "fromElementId": "footage", "toElementId": "footage" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "character", "toElementId": "character" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
-      { "fromElementId": "choice", "toElementId": "choice" },
-      { "fromElementId": "goto", "toElementId": "goto" },
-      { "fromElementId": "transition", "toElementId": "transition" },
-      { "fromElementId": "note", "toElementId": "note" }
+      {
+        "fromElementId": "episodeHeading",
+        "toElementId": "episodeHeading"
+      },
+      {
+        "fromElementId": "actHeading",
+        "toElementId": "actHeading"
+      },
+      {
+        "fromElementId": "timecode",
+        "toElementId": "timecode"
+      },
+      {
+        "fromElementId": "nodeId",
+        "toElementId": "nodeId"
+      },
+      {
+        "fromElementId": "condition",
+        "toElementId": "condition"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "beat",
+        "toElementId": "beat"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "visual",
+        "toElementId": "visual"
+      },
+      {
+        "fromElementId": "voiceover",
+        "toElementId": "voiceover"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "subtitle",
+        "toElementId": "subtitle"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "interviewOutline"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "footage"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "choice",
+        "toElementId": "choice"
+      },
+      {
+        "fromElementId": "goto",
+        "toElementId": "goto"
+      },
+      {
+        "fromElementId": "transition",
+        "toElementId": "transition"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ]
   },
   "numbering": {
@@ -765,30 +974,102 @@
     "startAt": 1
   },
   "duration": {
-    "episodeHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "actHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "timecode": { "unit": "secondsPerLine", "seconds": 0 },
-    "nodeId": { "unit": "secondsPerLine", "seconds": 0 },
-    "condition": { "unit": "secondsPerLine", "seconds": 0 },
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "beat": { "unit": "secondsPerLine", "seconds": 1 },
-    "channel": { "unit": "secondsPerLine", "seconds": 0 },
-    "sfx": { "unit": "secondsPerLine", "seconds": 2 },
-    "music": { "unit": "secondsPerLine", "seconds": 3 },
-    "visual": { "unit": "secondsPerLine", "seconds": 2 },
-    "voiceover": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "narration": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "subtitle": { "unit": "secondsPerLine", "seconds": 1 },
-    "interviewOutline": { "unit": "secondsPerLine", "seconds": 0 },
-    "footage": { "unit": "secondsPerLine", "seconds": 2 },
-    "action": { "unit": "secondsPerLine", "seconds": 3 },
-    "character": { "unit": "secondsPerLine", "seconds": 0 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
-    "choice": { "unit": "secondsPerLine", "seconds": 1.5 },
-    "goto": { "unit": "secondsPerLine", "seconds": 0 },
-    "transition": { "unit": "secondsPerLine", "seconds": 0 },
-    "note": { "unit": "secondsPerLine", "seconds": 0 }
+    "episodeHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "actHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "timecode": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "nodeId": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "condition": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "beat": {
+      "unit": "secondsPerLine",
+      "seconds": 1
+    },
+    "channel": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sfx": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "music": {
+      "unit": "secondsPerLine",
+      "seconds": 3
+    },
+    "visual": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "voiceover": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "narration": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "subtitle": {
+      "unit": "secondsPerLine",
+      "seconds": 1
+    },
+    "interviewOutline": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "footage": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "action": {
+      "unit": "secondsPerLine",
+      "seconds": 3
+    },
+    "character": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "parenthetical": {
+      "unit": "secondsPerLine",
+      "seconds": 0.5
+    },
+    "choice": {
+      "unit": "secondsPerLine",
+      "seconds": 1.5
+    },
+    "goto": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "transition": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "note": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    }
   },
   "levelLabels": {
     "act": "幕",
@@ -849,19 +1130,58 @@
       "note": "General"
     },
     "csvColumns": [
-      { "columnName": "时间码", "sourceElementId": "timecode" },
-      { "columnName": "节点", "sourceElementId": "nodeId" },
-      { "columnName": "条件", "sourceElementId": "condition" },
-      { "columnName": "场景标题", "sourceElementId": "sceneHeading" },
-      { "columnName": "画面", "sourceElementId": "visual" },
-      { "columnName": "旁白与解说", "sourceElementId": "voiceover" },
-      { "columnName": "音效与配乐", "sourceElementId": "sfx" },
-      { "columnName": "角色", "sourceElementId": "character" },
-      { "columnName": "对白", "sourceElementId": "dialogue" },
-      { "columnName": "字幕", "sourceElementId": "subtitle" },
-      { "columnName": "选项", "sourceElementId": "choice" },
-      { "columnName": "跳转", "sourceElementId": "goto" }
+      {
+        "columnName": "时间码",
+        "sourceElementId": "timecode"
+      },
+      {
+        "columnName": "节点",
+        "sourceElementId": "nodeId"
+      },
+      {
+        "columnName": "条件",
+        "sourceElementId": "condition"
+      },
+      {
+        "columnName": "场景标题",
+        "sourceElementId": "sceneHeading"
+      },
+      {
+        "columnName": "画面",
+        "sourceElementId": "visual"
+      },
+      {
+        "columnName": "旁白与解说",
+        "sourceElementId": "voiceover"
+      },
+      {
+        "columnName": "音效与配乐",
+        "sourceElementId": "sfx"
+      },
+      {
+        "columnName": "角色",
+        "sourceElementId": "character"
+      },
+      {
+        "columnName": "对白",
+        "sourceElementId": "dialogue"
+      },
+      {
+        "columnName": "字幕",
+        "sourceElementId": "subtitle"
+      },
+      {
+        "columnName": "选项",
+        "sourceElementId": "choice"
+      },
+      {
+        "columnName": "跳转",
+        "sourceElementId": "goto"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-custom-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

@@ -917,6 +917,10 @@ mod tests {
 
 /// 解析项目标识对应的项目目录：优先读项目表登记路径，否则回退到候选目录发现。
 pub fn resolve_project_directory(project_id: &str) -> rusqlite::Result<Option<PathBuf>> {
+    #[cfg(test)]
+    if let Some(registered) = crate::commands::registered_test_project_directory(project_id) {
+        return Ok(Some(registered));
+    }
     for directory in crate::commands::candidate_project_directories().into_values() {
         let connection = open_project_db(&directory)?;
         let registered: Option<String> = connection

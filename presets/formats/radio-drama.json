@@ -158,8 +158,19 @@
         "regex": "^[^，。！？；：、（）【】《》]{1,20}(?:\\([^)]*\\))?$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": true,
-        "allowedPreviousElementIds": ["sceneHeading", "channel", "sfx", "music", "dialogue", "parenthetical", "narration"],
-        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "allowedPreviousElementIds": [
+          "sceneHeading",
+          "channel",
+          "sfx",
+          "music",
+          "dialogue",
+          "parenthetical",
+          "narration"
+        ],
+        "requiresFollowingElementIds": [
+          "dialogue",
+          "parenthetical"
+        ],
         "requiresFollowingNonBlankLine": true,
         "rejectsAllUppercaseLatin": false,
         "maxLineLength": 36,
@@ -187,7 +198,11 @@
       "recognitionRule": {
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "parenthetical",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -215,7 +230,10 @@
         "regex": "^\\(.+\\)$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -280,39 +298,130 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "timecode", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "channel" },
-      { "fromElementId": "channel", "toElementId": "sfx" },
-      { "fromElementId": "sfx", "toElementId": "music" },
-      { "fromElementId": "music", "toElementId": "note" },
-      { "fromElementId": "narration", "toElementId": "sfx" },
-      { "fromElementId": "character", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "narration" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "note", "toElementId": "note" }
+      {
+        "fromElementId": "timecode",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "note"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ],
     "Tab": [
-      { "fromElementId": "timecode", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "channel" },
-      { "fromElementId": "channel", "toElementId": "sfx" },
-      { "fromElementId": "sfx", "toElementId": "music" },
-      { "fromElementId": "music", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "parenthetical" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "narration" },
-      { "fromElementId": "narration", "toElementId": "note" }
+      {
+        "fromElementId": "timecode",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "note"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "timecode", "toElementId": "timecode" },
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "channel", "toElementId": "channel" },
-      { "fromElementId": "sfx", "toElementId": "sfx" },
-      { "fromElementId": "music", "toElementId": "music" },
-      { "fromElementId": "character", "toElementId": "character" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
-      { "fromElementId": "narration", "toElementId": "narration" },
-      { "fromElementId": "note", "toElementId": "note" }
+      {
+        "fromElementId": "timecode",
+        "toElementId": "timecode"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "channel",
+        "toElementId": "channel"
+      },
+      {
+        "fromElementId": "sfx",
+        "toElementId": "sfx"
+      },
+      {
+        "fromElementId": "music",
+        "toElementId": "music"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ]
   },
   "numbering": {
@@ -322,16 +431,46 @@
     "startAt": 1
   },
   "duration": {
-    "timecode": { "unit": "secondsPerLine", "seconds": 0 },
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "channel": { "unit": "secondsPerLine", "seconds": 0 },
-    "sfx": { "unit": "secondsPerLine", "seconds": 2 },
-    "music": { "unit": "secondsPerLine", "seconds": 3 },
-    "character": { "unit": "secondsPerLine", "seconds": 0 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.22 },
-    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
-    "narration": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "note": { "unit": "secondsPerLine", "seconds": 0 }
+    "timecode": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "channel": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sfx": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "music": {
+      "unit": "secondsPerLine",
+      "seconds": 3
+    },
+    "character": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.22
+    },
+    "parenthetical": {
+      "unit": "secondsPerLine",
+      "seconds": 0.5
+    },
+    "narration": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "note": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    }
   },
   "levelLabels": {
     "act": "集",
@@ -364,14 +503,38 @@
       "note": "General"
     },
     "csvColumns": [
-      { "columnName": "时间码与时长", "sourceElementId": "timecode" },
-      { "columnName": "声道与声场", "sourceElementId": "channel" },
-      { "columnName": "音效", "sourceElementId": "sfx" },
-      { "columnName": "配乐", "sourceElementId": "music" },
-      { "columnName": "角色", "sourceElementId": "character" },
-      { "columnName": "对白", "sourceElementId": "dialogue" },
-      { "columnName": "旁白", "sourceElementId": "narration" }
+      {
+        "columnName": "时间码与时长",
+        "sourceElementId": "timecode"
+      },
+      {
+        "columnName": "声道与声场",
+        "sourceElementId": "channel"
+      },
+      {
+        "columnName": "音效",
+        "sourceElementId": "sfx"
+      },
+      {
+        "columnName": "配乐",
+        "sourceElementId": "music"
+      },
+      {
+        "columnName": "角色",
+        "sourceElementId": "character"
+      },
+      {
+        "columnName": "对白",
+        "sourceElementId": "dialogue"
+      },
+      {
+        "columnName": "旁白",
+        "sourceElementId": "narration"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-radio-drama-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

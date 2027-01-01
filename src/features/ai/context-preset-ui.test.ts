@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { assembleSevenLayerContext, type LayerTextInput } from '../../core/context/context-assembler';
+import type { ContextSegment } from '../../core/context/context-snapshot';
+import type { StateEventStream } from '../../core/character/state-event-stream';
+import {
+  DEFAULT_CONTEXT_PRESET_SETTINGS,
+  applyContextPresetToLayerTexts,
+  filterManualSegmentsByPreset,
+  isSegmentExcludable,
+  normalizeContextPresetName,
+  resolveEffectiveLayerTexts,
+} from './context-preset-ui';
+import { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
+
+const emptyStateEvents: StateEventStream = [];
+
+const layerTexts: LayerTextInput[] = [
+  { layer: 'project-setting', text: '世界观硬规则', fixed: true },
+  { layer: 'blueprint', text: '卷幕蓝图', fixed: false },
+  { layer: 'surrounding-context', text: '沈砚推门而入', fixed: false },
+  { layer: 'task-instruction', text: '续写下一幕', fixed: false },
+];
+
+describe('上下文预设与排除段落入装配', () => {
+  it('固定段不可排除，弹性段可按 segmentId 排除', () => {
+    expect(isSegmentExcludable('project-setting', true)).toBe(false);
+    expect(isSegmentExcludable('viewpoint-full-card', true)).toBe(false);
+    expect(isSegmentExcludable('relation-state', true)).toBe(false);
+    expect(isSegmentExcludable('surrounding-context', false)).toBe(true);
+    expect(isSegmentExcludable('task-instruction', false)).toBe(true);
+  });
+
+  it('预设排除项过滤对应 layerTexts 并保留不可裁固定段', () => {
+    const filtered = applyContextPresetToLayerTexts(layerTexts, {
+      ...DEFAULT_CONTEXT_PRESET_SETTINGS,
+      excludedSegmentIds: ['layer-project-setting', 'layer-surrounding-context'],
+    });
+    expect(filtered.layerTexts.map((entry) => entry.layer)).toEqual([
+      'project-setting',
+      'blueprint',
+      'task-instruction',
+    ]);
+    expect(filtered.appliedExclusions).toEqual(['layer-surrounding-context']);
+  });
+
+  it('所选预设替换基础 layerTexts，再叠加排除段', () => {
+    const presetTexts: LayerTextInput[] = [
+      ...layerTexts,
+      { layer: 'scene-card', text: '场景卡：夜雨茶肆', fixed: false },
+    ];
+    const resolved = resolveEffectiveLayerTexts(layerTexts, presetTexts, {
+      selectedPresetName: '精简审稿',
+      excludedSegmentIds: ['layer-scene-card'],
+      excludedSourceLabels: [],
+    });
+    expect(resolved.layerTexts.some((entry) => entry.layer === 'scene-card')).toBe(false);
+    expect(resolved.layerTexts.some((entry) => entry.layer === 'project-setting')).toBe(true);
+  });
+
+  it('预览与生成同源：排除段不进入 includedSegments 且 token 估算同步扣减', () => {
+    const settings = {
+      selectedPresetName: '精简上下文',
+      excludedSegmentIds: ['layer-surrounding-context'],
+      excludedSourceLabels: [],
+    };
+    const effective = applyContextPresetToLayerTexts(layerTexts, settings);
+    const snapshot = assembleSevenLayerContext({
+      snapshotId: 'snapshot-preset',
+      modelId: 'test-model',
+      tokenBudget: 4096,
+      reservedOutputTokens: 512,
+      layerTexts: effective.layerTexts,
+      viewpointStateEvents: emptyStateEvents,
+      narrativeOrder: 0,
+    });
+    const preview = sortContextSegmentsForPreview(snapshot, undefined, settings);
+    const included = preview.filter((entry) => entry.isIncluded);
+    const excluded = preview.filter((entry) => !entry.isIncluded);
+
+    expect(included.some((entry) => entry.segment.segmentId === 'layer-surrounding-context')).toBe(false);
+    expect(excluded.some((entry) => entry.segment.segmentId === 'layer-surrounding-context')).toBe(true);
+    expect(totalSnapshotTokens(preview)).toBe(
+      included.reduce((total, entry) => total + entry.estimatedTokens, 0),
+    );
+  });
+
+  it('手动补充段按 ID 与来源标签过滤，预设名去空白后生效', () => {
+    const manualSegments: ContextSegment[] = [
+      { segmentId: 'manual-1', sourceLabel: '本场约定', priority: 90, text: '保持克制', indivisible: true },
+      { segmentId: 'manual-2', sourceLabel: '旧约定', priority: 90, text: '不采纳', indivisible: true },
+    ];
+    expect(normalizeContextPresetName('  精简上下文  ')).toBe('精简上下文');
+    expect(normalizeContextPresetName('   ')).toBeNull();
+    expect(
+      filterManualSegmentsByPreset(manualSegments, {
+        selectedPresetName: '精简上下文',
+        excludedSegmentIds: ['manual-1'],
+        excludedSourceLabels: ['旧约定'],
+      }).map((segment) => segment.segmentId),
+    ).toEqual([]);
+  });
+});

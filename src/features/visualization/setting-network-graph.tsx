@@ -19,7 +19,13 @@ import {
 import './visualization.css';
 import '@xyflow/react/dist/style.css';
 
-export type SettingEntityKind = 'location' | 'faction' | 'item' | 'character';
+export type SettingEntityKind =
+  | 'location'
+  | 'faction'
+  | 'item'
+  | 'character'
+  | 'term'
+  | 'worldRule';
 
 export interface SettingNetworkEntity {
   readonly entityId: string;
@@ -52,6 +58,8 @@ const ENTITY_KIND_LABELS: Readonly<Record<SettingEntityKind, string>> = {
   faction: '势力卡',
   item: '物品卡',
   character: '角色卡',
+  term: '术语卡',
+  worldRule: '世界观规则',
 };
 
 const NODE_WIDTH = 156;
@@ -166,6 +174,8 @@ const SettingNetworkCanvas = memo(function SettingNetworkCanvas({
       faction: 0,
       item: 0,
       character: 0,
+      term: 0,
+      worldRule: 0,
     };
     for (const node of layout.nodes) {
       counts[node.data.kind] += 1;
@@ -182,7 +192,9 @@ const SettingNetworkCanvas = memo(function SettingNetworkCanvas({
           <span className="xi-numeric">{countsByKind.location}</span> · 势力{' '}
           <span className="xi-numeric">{countsByKind.faction}</span> · 物品{' '}
           <span className="xi-numeric">{countsByKind.item}</span> · 角色卡{' '}
-          <span className="xi-numeric">{countsByKind.character}</span>
+          <span className="xi-numeric">{countsByKind.character}</span> · 术语{' '}
+          <span className="xi-numeric">{countsByKind.term}</span> · 规则{' '}
+          <span className="xi-numeric">{countsByKind.worldRule}</span>
         </span>
         <label className="xi-visualization-toolbar__field xi-visualization-toolbar__checkbox">
           <input

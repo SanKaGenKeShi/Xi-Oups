@@ -5,6 +5,11 @@ import {
   type ContextSnapshot,
 } from '../../core/context/context-snapshot';
 import { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
+import {
+  DEFAULT_CONTEXT_PRESET_SETTINGS,
+  normalizeContextPresetName,
+  type ContextPresetSettings,
+} from './context-preset-ui';
 import './ai-ui.css';
 
 export interface ContextPreviewPaneProps {
@@ -13,6 +18,9 @@ export interface ContextPreviewPaneProps {
   readonly onToggleSegment: (segmentId: string, included: boolean) => void;
   readonly onAddManualSegment: (segment: ContextSegment) => void;
   readonly onSavePreset?: (presetName: string) => void;
+  readonly savedPresets?: readonly string[];
+  readonly presetSettings?: ContextPresetSettings;
+  readonly onSelectPreset?: (presetName: string | null) => void;
 }
 
 const LONG_SEGMENT_TEXT_THRESHOLD = 80;
@@ -23,13 +31,20 @@ export function ContextPreviewPane({
   onToggleSegment,
   onAddManualSegment,
   onSavePreset,
+  savedPresets = [],
+  presetSettings = DEFAULT_CONTEXT_PRESET_SETTINGS,
+  onSelectPreset,
 }: ContextPreviewPaneProps) {
   const [manualLabel, setManualLabel] = useState('');
   const [manualText, setManualText] = useState('');
   const [presetName, setPresetName] = useState('');
   const [expandedSegmentIds, setExpandedSegmentIds] = useState<readonly string[]>([]);
 
-  const orderedSegments = sortContextSegmentsForPreview(snapshot);
+  const orderedSegments = sortContextSegmentsForPreview(
+    snapshot,
+    undefined,
+    presetSettings,
+  );
   const usedTokens = totalSnapshotTokens(orderedSegments);
   const usagePercent = Math.round((usedTokens / snapshot.tokenBudget) * 100);
   const canAddManual = manualLabel.trim().length > 0 && manualText.trim().length > 0;
@@ -166,7 +181,32 @@ export function ContextPreviewPane({
 
       {onSavePreset !== undefined && (
         <div className="ai-ui__section">
-          <h3>保存上下文配置预设</h3>
+          <h3>上下文配置预设</h3>
+          <p className="ai-ui__hint">
+            当前预设：{presetSettings.selectedPresetName ?? '未选择'} · 排除 <span className="xi-numeric">{presetSettings.excludedSegmentIds.length}</span> 段
+          </p>
+          {savedPresets.length > 0 && (
+            <div className="ai-ui__actions" role="group" aria-label="已保存预设">
+              {savedPresets.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={presetSettings.selectedPresetName === name}
+                  onClick={() => onSelectPreset?.(name)}
+                >
+                  {name}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={disabled || presetSettings.selectedPresetName === null}
+                onClick={() => onSelectPreset?.(null)}
+              >
+                取消应用预设
+              </button>
+            </div>
+          )}
           <div className="ai-ui__actions">
             <input
               type="text"
@@ -178,12 +218,19 @@ export function ContextPreviewPane({
             />
             <button
               type="button"
-              disabled={disabled || presetName.trim().length === 0}
-              onClick={() => onSavePreset(presetName.trim())}
+              disabled={disabled || normalizeContextPresetName(presetName) === null}
+              onClick={() => {
+                const name = normalizeContextPresetName(presetName);
+                if (name !== null) {
+                  onSavePreset(name);
+                  setPresetName('');
+                }
+              }}
             >
-              保存预设
+              保存当前排除项与补充段为预设
             </button>
           </div>
+          <p className="ai-ui__hint">保存的预设名称、排除段与手动补充段会作用于后续 buildSnapshot 与生成 prompt。</p>
         </div>
       )}
     </section>

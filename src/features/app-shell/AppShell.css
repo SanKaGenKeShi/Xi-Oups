@@ -22,6 +22,67 @@
   font-size: var(--xi-font-size-compact);
 }
 
+.app-shell__recovery {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--xi-border);
+  background: var(--xi-accent-soft);
+  color: var(--xi-text);
+  font-size: var(--xi-font-size-compact);
+}
+
+.app-shell__recovery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.app-shell__recovery-body {
+  max-height: 200px;
+  padding: 0 12px 8px;
+  overflow: auto;
+}
+
+.app-shell__recovery-hint {
+  margin: 0;
+  color: var(--xi-text-muted);
+}
+
+.app-shell__recovery-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-shell__recovery-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--xi-border);
+  border-radius: var(--xi-radius-small);
+  background: var(--xi-surface);
+}
+
+.app-shell__recovery-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  color: var(--xi-text-muted);
+}
+
+.app-shell__recovery-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
 .app-shell__toolbar {
   box-sizing: border-box;
   display: flex;

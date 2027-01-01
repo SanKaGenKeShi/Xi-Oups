@@ -6,6 +6,7 @@ import type { PartialAcceptance, SuggestionBlock } from '../../core/diff/suggest
 import type { PanelVisibility } from '../app-state/store-types';
 import { SuggestionReviewPane } from '../interaction';
 import { ContextPreviewPane } from './ContextPreviewPane';
+import type { ContextPresetSettings } from './context-preset-ui';
 import { TaskSlotPanel } from './TaskSlotPanel';
 import { isSidebarVisibleUnderLevel } from './task-slot-ui';
 
@@ -23,6 +24,9 @@ export interface AiAssistantPanelProps {
   readonly onToggleContextSegment: (segmentId: string, included: boolean) => void;
   readonly onAddManualContextSegment: (segment: ContextSegment) => void;
   readonly onSaveContextPreset?: (presetName: string) => void;
+  readonly savedContextPresets?: readonly string[];
+  readonly contextPresetSettings?: ContextPresetSettings;
+  readonly onSelectContextPreset?: (presetName: string | null) => void;
   readonly onAcceptSuggestion?: (suggestion: SuggestionBlock, acceptedText: string) => void;
   readonly onRejectSuggestion?: (suggestion: SuggestionBlock) => void;
   readonly onPartialAcceptSuggestion?: (
@@ -46,6 +50,9 @@ export function AiAssistantPanel({
   onToggleContextSegment,
   onAddManualContextSegment,
   onSaveContextPreset,
+  savedContextPresets,
+  contextPresetSettings,
+  onSelectContextPreset,
   onAcceptSuggestion,
   onRejectSuggestion,
   onPartialAcceptSuggestion,
@@ -111,6 +118,9 @@ export function AiAssistantPanel({
           onToggleSegment={onToggleContextSegment}
           onAddManualSegment={onAddManualContextSegment}
           onSavePreset={onSaveContextPreset}
+          savedPresets={savedContextPresets}
+          presetSettings={contextPresetSettings}
+          onSelectPreset={onSelectContextPreset}
         />
       )}
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NODE_STATUS_LABELS, NODE_STATUS_ORDER } from "./structure-helpers";
+import { NODE_STATUS_LABELS, NODE_STATUS_ORDER, getStatusColor, getStatusLabel } from "./structure-helpers";
 import type { NodeStatus, StructureNode } from "../../core/workspace/project-model";
 import type { DualViewSortMode, StoryTimeResolutionContext } from "../../core/workspace/dual-view";
 import {
@@ -19,16 +19,22 @@ export interface StructureBatchActionCallbacks {
   readonly onSelectNodes?: (selectedNodeIds: readonly string[]) => void;
 }
 
+export type StructureBatchActionMode = "tree-options" | "standalone";
+
 export interface StructureBatchActionsProps extends StructureBatchActionCallbacks {
   readonly nodes: readonly StructureNode[];
   readonly storyTimeContext: StoryTimeResolutionContext;
   readonly initialSelectedNodeIds?: readonly string[];
+  readonly mode?: StructureBatchActionMode;
+  readonly defaultExpanded?: boolean;
 }
 
 export function StructureBatchActions({
   nodes,
   storyTimeContext,
   initialSelectedNodeIds = [],
+  mode = "standalone",
+  defaultExpanded = false,
   onBatchUpdateNodes,
   onDuplicateNodes,
   onSelectNodes,
@@ -37,6 +43,7 @@ export function StructureBatchActions({
   const [targetStatus, setTargetStatus] = useState<NodeStatus>("revising");
   const [dualViewMode, setDualViewMode] = useState<DualViewSortMode>("narrative");
   const [showDualView, setShowDualView] = useState(false);
+  const [showOptions, setShowOptions] = useState(defaultExpanded);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const orderedNodes = [...nodes].sort((left, right) => left.narrativeOrder - right.narrativeOrder);
@@ -67,6 +74,115 @@ export function StructureBatchActions({
     onDuplicateNodes?.(result.nodes, result.copiedNodeIds);
     setFeedback(null);
   };
+
+  // 选项区模式只保留结构树入口与渐进披露开关，完整批操作待展开后再渲染。
+  if (mode === "tree-options") {
+    return (
+      <section className="structure-tree__batch" aria-label="结构树批操作选项">
+        <div className="structure-tree__actions">
+          <button
+            type="button"
+            aria-pressed={showOptions}
+            onClick={() => setShowOptions((previous) => !previous)}
+          >
+            {showOptions ? "收起批操作" : "批操作"}
+          </button>
+          <span className="structure-tree__tags">
+            已选 <span className="xi-numeric">{selectedNodeIds.length}</span> / <span className="xi-numeric">{orderedNodes.length}</span>
+          </span>
+        </div>
+        {showOptions && (
+          <div className="structure-tree__batch-content">
+            <div className="structure-tree__actions">
+              <button type="button" onClick={() => updateSelection(selectAllVisibleNodes(orderedNodes))}>
+                全选
+              </button>
+              <button
+                type="button"
+                disabled={selectedNodeIds.length === 0}
+                onClick={() => updateSelection(clearNodeSelection())}
+              >
+                清空选择
+              </button>
+              <button type="button" onClick={() => setShowDualView((previous) => !previous)}>
+                {showDualView ? "收起双轴对照" : "双轴对照"}
+              </button>
+            </div>
+            <div className="structure-tree__batch-list">
+              {orderedNodes.map((node) => (
+                <label className="structure-tree__batch-row" key={node.nodeId}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSet.has(node.nodeId)}
+                    onChange={() => updateSelection(toggleNodeSelection(selectedNodeIds, node.nodeId))}
+                  />
+                  <span className="structure-tree__level">{NODE_STATUS_LABELS[node.status]}</span>
+                  <span
+                    className="structure-tree__status"
+                    style={{ backgroundColor: getStatusColor(node.status) }}
+                    title={getStatusLabel(node.status)}
+                  >
+                    <span className="xi-numeric">{node.narrativeOrder}</span>
+                  </span>
+                  <span>{node.displayTitle}</span>
+                </label>
+              ))}
+            </div>
+            <div className="structure-tree__actions">
+              <label>
+                目标状态
+                <select
+                  value={targetStatus}
+                  onChange={(event) => setTargetStatus(event.target.value as NodeStatus)}
+                >
+                  {NODE_STATUS_ORDER.map((status) => (
+                    <option key={status} value={status}>
+                      {NODE_STATUS_LABELS[status]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={selectedNodeIds.length === 0 || onBatchUpdateNodes === undefined}
+                onClick={handleBatchStatus}
+              >
+                批量流转状态
+              </button>
+              <button
+                type="button"
+                disabled={selectedNodeIds.length === 0 || onDuplicateNodes === undefined}
+                onClick={handleBatchDuplicate}
+              >
+                批量复制（新 UUIDv7）
+              </button>
+            </div>
+            {feedback !== null && <p className="structure-tree__tags">{feedback}</p>}
+            {showDualView && (
+              <div className="structure-tree__batch-list">
+                <p className="structure-tree__tags">
+                  倒叙 <span className="xi-numeric">{comparison.flashbackCount}</span> 处
+                </p>
+                {comparison.rows.map((row) => {
+                  const displacement = comparison.displacements.find(
+                    (entry) => entry.nodeId === row.node.nodeId,
+                  );
+                  return (
+                    <p className="structure-tree__batch-row" key={`dual-${row.node.nodeId}`}>
+                      {row.node.displayTitle} · 文档序{" "}
+                      <span className="xi-numeric">{row.narrativeOrder}</span> · 故事时序{" "}
+                      <span className="xi-numeric">{row.storyTimeOrder ?? "未定"}</span> · 偏移{" "}
+                      <span className="xi-numeric">{displacement?.orderDelta ?? "未定"}</span>
+                    </p>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="interaction-pane" aria-label="结构树批操作与双轴对照">

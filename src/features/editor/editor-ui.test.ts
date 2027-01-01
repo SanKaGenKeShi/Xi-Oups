@@ -5,6 +5,10 @@ import {
   SAVE_STATUS_LABELS,
   applyFormatPresetToText,
   describeKeymapConflicts,
+  formatDurationSummary,
+  formatHeadingIssueMessages,
+  formatReplaceUndoStatus,
+  resolveSearchNarrativeRange,
   saveStatusLabel,
   type KeymapBindingView,
 } from './editor-ui';
@@ -77,6 +81,24 @@ describe('保存状态文案映射', () => {
   });
 });
 
+describe('场景标题提醒与时长摘要展示', () => {
+  it('把缺失要素翻译为中文提示且保留场景标题', () => {
+    const messages = formatHeadingIssueMessages([
+      {
+        sceneId: 'scene-1',
+        headingLine: '茶馆',
+        missingParts: ['interiorExterior', 'time'],
+        message: '场景标题缺少 interiorExterior、time：茶馆',
+      },
+    ]);
+    expect(messages).toEqual(['场景标题缺少 内外景、时间：茶馆']);
+  });
+
+  it('时长摘要包含页数、分钟数与预设依据', () => {
+    expect(formatDurationSummary(1.25, 1.25, '电影长片')).toBe('估算 1.25 页 / 1.25 分钟 · 电影长片');
+  });
+});
+
 describe('快捷键冲突展示', () => {
   const bindings: readonly KeymapBindingView[] = [
     { commandId: 'save-scene', label: '保存场景', hotkey: 'Mod-s', enabled: true },
@@ -106,5 +128,21 @@ describe('快捷键冲突展示', () => {
       singleBinding.map((binding) => ({ commandId: binding.commandId, hotkey: binding.hotkey })),
     );
     expect(describeKeymapConflicts(singleBinding, conflicts)).toEqual([]);
+  });
+});
+
+describe('检索叙事顺序范围与替换撤销文案', () => {
+  it('仅解析有效非负整数上下界，空范围返回 undefined', () => {
+    expect(resolveSearchNarrativeRange('', '')).toBeUndefined();
+    expect(resolveSearchNarrativeRange('3', '12')).toEqual({
+      fromNarrativeOrder: 3,
+      toNarrativeOrder: 12,
+    });
+    expect(resolveSearchNarrativeRange('3', '')).toEqual({ fromNarrativeOrder: 3 });
+    expect(resolveSearchNarrativeRange('abc', '-1')).toBeUndefined();
+  });
+
+  it('替换撤销文案包含快照 ID 与替换数量', () => {
+    expect(formatReplaceUndoStatus('snap-1', 4)).toBe('已替换 4 处，撤销快照 snap-1');
   });
 });

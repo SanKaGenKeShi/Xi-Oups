@@ -69,3 +69,11 @@ export {
   type ScreenplayFormatOptions,
   type ScreenplayFormatState,
 } from "./screenplay-format-extension";
+export {
+  diagnoseViewpointViolations,
+  type ViewpointDiagnosisOptions,
+  type ViewpointKnowledgeBoundary,
+  type ViewpointMode,
+  type ViewpointViolation,
+  type ViewpointViolationCode,
+} from "./viewpoint-diagnostics";

@@ -19,3 +19,15 @@ export {
 export type { AutonomyShutdownState } from './task-slot-ui';
 export { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
 export type { OrderedContextSegment } from './context-preview-ui';
+export {
+  DEFAULT_CONTEXT_PRESET_SETTINGS,
+  applyContextPresetToLayerTexts,
+  filterManualSegmentsByPreset,
+  isSegmentExcludable,
+  normalizeContextPresetName,
+  resolveEffectiveLayerTexts,
+} from './context-preset-ui';
+export type {
+  ContextPresetSettings,
+  FilteredLayerTexts,
+} from './context-preset-ui';

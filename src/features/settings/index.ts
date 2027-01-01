@@ -4,3 +4,5 @@ export type {
   EditorPaperSettings,
   SettingsPanelProps,
 } from './SettingsPanel';
+export { CustomFormatEditor } from './CustomFormatEditor';
+export type { CustomFormatEditorProps } from './CustomFormatEditor';

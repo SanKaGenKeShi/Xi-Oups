@@ -1,6 +1,9 @@
 import { memo, useMemo } from 'react';
 import {
+  Bar,
+  BarChart,
   CartesianGrid,
+  Cell,
   Legend,
   Line,
   LineChart,
@@ -13,6 +16,11 @@ import {
   ZAxis,
 } from 'recharts';
 import type { ScatterShapeProps } from 'recharts';
+import {
+  computeStructureHealth,
+  countStructureWords,
+  type StructureHealthInput,
+} from '../../core/workspace/structure-health';
 import './visualization.css';
 
 const APPEARANCE_LEVELS = [0, 1, 2, 3, 4, 5, 8, 12, 20] as const;
@@ -28,6 +36,21 @@ const HEATMAP_COLORS = [
   '#1e3a8a',
 ] as const;
 const PACING_COLORS = ['#2563eb', '#d97706', '#16a34a', '#7c3aed'] as const;
+/* 结构健康度图表使用语义主题变量，深浅色与高对比度下自动保持可读。 */
+const HEALTH_BAR_COLORS = [
+  'var(--xi-accent, #2f6f63)',
+  'var(--xi-danger, #b42318)',
+  'var(--xi-status-saved, #2f6f63)',
+  'var(--xi-suggestion, #1d5f9e)',
+] as const;
+const VIEWPOINT_SLICE_COLORS = [
+  'var(--xi-accent, #2f6f63)',
+  'var(--xi-status-saved, #2f6f63)',
+  'var(--xi-status-saving, #9a6b1f)',
+  'var(--xi-suggestion, #1d5f9e)',
+  'var(--xi-accent-soft, #e7f2ef)',
+  'var(--xi-danger, #b42318)',
+] as const;
 
 export interface AppearanceMatrixCell {
   characterName: string;
@@ -231,6 +254,278 @@ export const PacingCurveChart = memo(function PacingCurveChart({
             ))}
           </LineChart>
         </ResponsiveContainer>
+      )}
+    </div>
+  );
+});
+
+export interface StructureHealthPanelProps {
+  readonly nodes?: StructureHealthInput['nodes'];
+  readonly sceneTextByNode?: StructureHealthInput['sceneTextByNode'];
+  readonly sceneCards?: StructureHealthInput['sceneCards'];
+  readonly plotLines?: StructureHealthInput['plotLines'];
+  readonly characterNamesById?: Readonly<Record<string, string>>;
+  readonly height?: number;
+}
+
+interface LengthBarDatum {
+  label: string;
+  words: number;
+  isLongest: boolean;
+  isShortest: boolean;
+}
+
+interface ViewpointDatum {
+  label: string;
+  sceneCount: number;
+  ratio: number;
+  color: string;
+}
+
+interface ViewpointTooltipProps {
+  readonly active?: boolean;
+  readonly payload?: ReadonlyArray<{ payload?: ViewpointDatum }>;
+}
+
+function StructureHealthTooltip({ active, payload }: ViewpointTooltipProps) {
+  if (!active || !payload?.length) {
+    return null;
+  }
+  const datum = payload[0]?.payload;
+  if (!datum) {
+    return null;
+  }
+  return (
+    <div className="xi-visualization-tooltip">
+      {datum.label} · <span className="xi-numeric">{datum.sceneCount}</span> 场（
+      <span className="xi-numeric">{(datum.ratio * 100).toFixed(1)}%</span>）
+    </div>
+  );
+}
+
+function formatPercent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
+export const StructureHealthPanel = memo(function StructureHealthPanel({
+  nodes = [],
+  sceneTextByNode = {},
+  sceneCards = [],
+  plotLines = [],
+  characterNamesById = {},
+  height = 240,
+}: StructureHealthPanelProps) {
+  const report = useMemo(
+    () => computeStructureHealth({ nodes, sceneTextByNode, sceneCards, plotLines }),
+    [nodes, sceneTextByNode, sceneCards, plotLines],
+  );
+
+  const sceneTitlesById = useMemo(
+    () => new Map(nodes.map((node) => [node.nodeId, node.displayTitle || node.nodeId])),
+    [nodes],
+  );
+
+  const lengthBars = useMemo<LengthBarDatum[]>(() => {
+    const ordered = [...nodes]
+      .filter((node) => node.levelKind === 'scene' || node.levelKind === 'branch')
+      .sort((left, right) => left.narrativeOrder - right.narrativeOrder);
+    return ordered.map((node) => ({
+      label: node.displayTitle || node.nodeId,
+      words: countStructureWords(sceneTextByNode[node.nodeId] ?? ''),
+      isLongest: node.nodeId === report.lengthDistribution.longestSceneId,
+      isShortest: node.nodeId === report.lengthDistribution.shortestSceneId,
+    }));
+  }, [nodes, sceneTextByNode, report.lengthDistribution.longestSceneId, report.lengthDistribution.shortestSceneId]);
+
+  const viewpointData = useMemo<ViewpointDatum[]>(
+    () => report.viewpointShares.map((share, index) => ({
+      label: share.characterId === null
+        ? '未分配视角'
+        : (characterNamesById[share.characterId] ?? share.characterId),
+      sceneCount: share.sceneCount,
+      ratio: share.ratio,
+      color: VIEWPOINT_SLICE_COLORS[index % VIEWPOINT_SLICE_COLORS.length],
+    })),
+    [report.viewpointShares, characterNamesById],
+  );
+
+  const appearanceData = useMemo(
+    () => report.characterAppearanceShares.map((share) => ({
+      label: characterNamesById[share.characterId] ?? share.characterId,
+      sceneCount: share.sceneCount,
+      ratio: share.ratio,
+    })),
+    [report.characterAppearanceShares, characterNamesById],
+  );
+
+  const unassignedViewpointRatio = useMemo(
+    () => report.viewpointShares.find((share) => share.characterId === null)?.ratio ?? 0,
+    [report.viewpointShares],
+  );
+
+  return (
+    <div className="xi-structure-health">
+      <h4 className="xi-visualization-title">结构健康度</h4>
+      {report.sceneCount === 0 ? (
+        <p className="xi-visualization-empty">暂无场景数据</p>
+      ) : (
+        <>
+          <div className="xi-structure-health__metrics">
+            <span>
+              场景 <span className="xi-numeric">{report.sceneCount}</span> · 总字数{' '}
+              <span className="xi-numeric">{report.totalWords}</span>
+            </span>
+            <span>
+              均长 <span className="xi-numeric">{Math.round(report.lengthDistribution.averageWords)}</span> · 中位{' '}
+              <span className="xi-numeric">{report.lengthDistribution.medianWords}</span> · 极差比{' '}
+              <span className="xi-numeric">{report.lengthDistribution.deviationRatio.toFixed(2)}</span>
+            </span>
+            <span>
+              最长 {sceneTitlesById.get(report.lengthDistribution.longestSceneId ?? '') ?? '—'}{' '}
+              <span className="xi-numeric">{report.lengthDistribution.longestWords}</span> · 最短{' '}
+              {sceneTitlesById.get(report.lengthDistribution.shortestSceneId ?? '') ?? '—'}{' '}
+              <span className="xi-numeric">{report.lengthDistribution.shortestWords}</span>
+            </span>
+            <span>
+              角色出场基尼系数 <span className="xi-numeric">{report.appearanceGini.toFixed(3)}</span>
+            </span>
+            <span>
+              情节线覆盖率 <span className="xi-numeric">{formatPercent(report.plotLineCoverage)}</span>（
+              <span className="xi-numeric">{report.coveredSceneCount}</span> /{' '}
+              <span className="xi-numeric">{report.sceneCount}</span> 场）
+            </span>
+          </div>
+
+          <div className="xi-structure-health__summary" aria-label="结构健康度四项指标">
+            <span>
+              篇幅分布 <span className="xi-numeric">{lengthBars.length}</span> 场 · 字数区间{' '}
+              <span className="xi-numeric">{report.lengthDistribution.shortestWords}</span>–
+              <span className="xi-numeric">{report.lengthDistribution.longestWords}</span>
+            </span>
+            <span>
+              视点占比 <span className="xi-numeric">{viewpointData.length}</span> 类（未分配{' '}
+              <span className="xi-numeric">{formatPercent(unassignedViewpointRatio)}</span>）
+            </span>
+            <span>
+              角色出场基尼系数 <span className="xi-numeric">{report.appearanceGini.toFixed(3)}</span>
+            </span>
+            <span>
+              情节线覆盖率 <span className="xi-numeric">{formatPercent(report.plotLineCoverage)}</span>（
+              <span className="xi-numeric">{report.coveredSceneCount}</span> /{' '}
+              <span className="xi-numeric">{report.sceneCount}</span> 场）
+            </span>
+          </div>
+
+          <div className="xi-structure-health__chart xi-structure-health__chart--legend">
+            <h5 className="xi-visualization-title">篇幅分布（字数）</h5>
+            <ResponsiveContainer width="100%" height={height}>
+              <BarChart data={lengthBars} margin={{ top: 8, right: 16, bottom: 36, left: 8 }}>
+                <CartesianGrid stroke="var(--xi-border, #e2e8f0)" strokeDasharray="3 3" />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: 'var(--xi-text-muted, #475569)', className: 'xi-numeric' }}
+                  interval={0}
+                  angle={-20}
+                  textAnchor="end"
+                  height={56}
+                />
+                <YAxis tick={{ fill: 'var(--xi-text-muted, #475569)', className: 'xi-numeric' }} />
+                <Tooltip
+                  formatter={(value, _name, item) => [
+                    <span className="xi-numeric" key="words">{value ?? ''}</span>,
+                    item.payload?.isLongest ? '最长场景' : (item.payload?.isShortest ? '最短场景' : '场景篇幅'),
+                  ]}
+                />
+                <Bar dataKey="words" name="篇幅" isAnimationActive={false}>
+                  {lengthBars.map((entry) => (
+                    <Cell
+                      key={entry.label}
+                      fill={entry.isLongest
+                        ? HEALTH_BAR_COLORS[1]
+                        : (entry.isShortest ? HEALTH_BAR_COLORS[2] : HEALTH_BAR_COLORS[0])}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="xi-structure-health__chart">
+            <h5 className="xi-visualization-title">视点占比</h5>
+            {viewpointData.length === 0 ? (
+              <p className="xi-visualization-empty">暂无视点卡数据</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={height}>
+                <BarChart
+                  data={viewpointData}
+                  layout="vertical"
+                  margin={{ top: 8, right: 24, bottom: 8, left: 16 }}
+                >
+                  <CartesianGrid stroke="var(--xi-border, #e2e8f0)" strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    domain={[0, 1]}
+                    tickFormatter={(tick: number) => formatPercent(tick)}
+                    tick={{ fill: 'var(--xi-text-muted, #475569)', className: 'xi-numeric' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="label"
+                    width={120}
+                    tick={{ fill: 'var(--xi-text-muted, #475569)' }}
+                  />
+                  <Tooltip content={<StructureHealthTooltip />} />
+                  <Bar dataKey="ratio" name="视点占比" isAnimationActive={false}>
+                    {viewpointData.map((entry) => (
+                      <Cell key={entry.label} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="xi-structure-health__chart">
+            <h5 className="xi-visualization-title">角色出场占比</h5>
+            {appearanceData.length === 0 ? (
+              <p className="xi-visualization-empty">暂无角色出场卡数据</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={height}>
+                <BarChart
+                  data={appearanceData}
+                  layout="vertical"
+                  margin={{ top: 8, right: 24, bottom: 8, left: 16 }}
+                >
+                  <CartesianGrid stroke="var(--xi-border, #e2e8f0)" strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    domain={[0, 1]}
+                    tickFormatter={(tick: number) => formatPercent(tick)}
+                    tick={{ fill: 'var(--xi-text-muted, #475569)', className: 'xi-numeric' }}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="label"
+                    width={120}
+                    tick={{ fill: 'var(--xi-text-muted, #475569)' }}
+                  />
+                  <Tooltip
+                    formatter={(value, _name, item) => [
+                      formatPercent(Number(item.payload?.ratio ?? value ?? 0)),
+                      '出场占比',
+                    ]}
+                  />
+                  <Bar
+                    dataKey="ratio"
+                    name="出场占比"
+                    fill={HEALTH_BAR_COLORS[3]}
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

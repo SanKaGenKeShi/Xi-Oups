@@ -53,6 +53,8 @@ export function toDualAxisTimelineProps(
 ): DualAxisTimelinePreparedProps {
   return {
     events: source.events,
+    storyTimeKeysById: source.storyTimeEvaluationInput.storyTimeKeysById,
+    anchorTicksById: source.anchorTicksById,
     paginationEntries: source.paginationEntries,
     timelineData: source.timelineData,
     actId: options.actId ?? null,

@@ -1,4 +1,5 @@
 export { AppShell } from './AppShell';
+export type { DraftRecoveryCandidatePayload } from './draft-recovery-types';
 export type {
   AppShellProps,
   SaveStatus,

@@ -132,8 +132,9 @@
   }
 }
 
-/* 高对比度与降动效下撤掉半透明与模糊，保证文字对比度并避免 GPU 合成开销。 */
-[data-contrast='high'] {
+/* 手动切换与系统高对比度共用同一组语义覆盖；撤掉半透明与模糊保证文字对比度并避免 GPU 合成开销。 */
+[data-contrast='high'],
+.xi-high-contrast {
   --xi-border: var(--xi-text);
   --xi-border-strong: var(--xi-text);
   --xi-text-muted: var(--xi-text);
@@ -142,6 +143,21 @@
   --xi-blur-surface: none;
   --xi-surface-translucent: var(--xi-surface);
   --xi-surface-muted-translucent: var(--xi-surface-muted);
+}
+
+/* 高对比度下把统计卡片与提示的颜色收敛到主题文本色，避免语义色对比度不足。 */
+[data-contrast='high'] .xi-structure-health__metrics,
+[data-contrast='high'] .xi-structure-health__chart,
+.xi-high-contrast .xi-structure-health__metrics,
+.xi-high-contrast .xi-structure-health__chart {
+  color: var(--xi-text);
+}
+
+[data-contrast='high'] .xi-visualization-notice,
+.xi-high-contrast .xi-visualization-notice {
+  border: 1px solid var(--xi-text);
+  background: var(--xi-surface);
+  color: var(--xi-text);
 }
 
 [data-reduced-motion='true'] {

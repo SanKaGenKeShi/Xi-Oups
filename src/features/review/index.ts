@@ -1,6 +1,6 @@
 export { ConsistencyIssueList } from './ConsistencyIssueList';
 export type { ConsistencyIssueListProps } from './ConsistencyIssueList';
-export { ReviewPanel } from './ReviewPanel';
+export { ReviewPanel, describeBookScanMode } from './ReviewPanel';
 export { ReviewReportPane } from './ReviewReportPane';
 export type { ReviewReportPaneProps } from './ReviewReportPane';
 export type { IssueLocationPayload, ReviewPanelProps } from './ReviewPanel';

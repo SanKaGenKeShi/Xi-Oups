@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Timeline, { TimelineHeaders, SidebarHeader, DateHeader } from 'react-calendar-timeline';
 import 'react-calendar-timeline/dist/style.css';
 import './visualization.css';
+import type { ResolvedTick, StoryTimeKey } from '../../core/storytime/story-time-key';
 import {
   adaptDualAxisTimeline,
   buildPaginationEntries,
@@ -10,6 +11,10 @@ import {
   type TimelineEventInput,
   type VisualPaginationEntry,
 } from './graph-data-adapter';
+import {
+  detectStoryTimeAnchorCycles,
+  evaluateStoryTimeKey,
+} from './story-time-evaluation';
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 const AXIS_PADDING_MILLIS = 7 * MILLIS_PER_DAY;
@@ -30,6 +35,8 @@ interface DualAxisItem extends Record<string, unknown> {
 
 export interface DualAxisTimelineProps {
   events: readonly TimelineEventInput[];
+  storyTimeKeysById?: ReadonlyMap<string, StoryTimeKey>;
+  anchorTicksById?: ReadonlyMap<string, ResolvedTick>;
   paginationEntries?: readonly VisualPaginationEntry[];
   actId?: string | null;
   sequenceId?: string | null;
@@ -105,6 +112,8 @@ function buildItems(events: readonly DualAxisEvent[]): {
 
 export const DualAxisTimeline = memo(function DualAxisTimeline({
   events,
+  storyTimeKeysById,
+  anchorTicksById,
   paginationEntries,
   actId,
   sequenceId,
@@ -121,9 +130,37 @@ export const DualAxisTimeline = memo(function DualAxisTimeline({
     [derivedEntries],
   );
 
+  const resolvedEvents = useMemo(() => {
+    const evaluationInput = { storyTimeKeysById, anchorTicksById };
+    const cyclicEventIds = detectStoryTimeAnchorCycles(evaluationInput).cyclicEventIds;
+    return events.map((event) => {
+      const storyTimeKey = event.storyTimeKey ?? null;
+      if (storyTimeKey === null) {
+        return event;
+      }
+      const evaluation = evaluateStoryTimeKey(storyTimeKey, evaluationInput);
+      if (
+        evaluation.resolved === null ||
+        cyclicEventIds.has(storyTimeKey.anchor?.anchorEventId ?? '')
+      ) {
+        return { ...event, storyTimeKey: null };
+      }
+      return {
+        ...event,
+        storyTimeKey: {
+          precision: storyTimeKey.precision,
+          startTick: evaluation.resolved.startTick,
+          endTick: evaluation.resolved.endTick,
+          anchor: null,
+          narrativeOrderFallback: null,
+        },
+      };
+    });
+  }, [events, storyTimeKeysById, anchorTicksById]);
+
   const timelineData = useMemo(
-    () => adaptDualAxisTimeline(events, { actId, sequenceId }),
-    [events, actId, sequenceId],
+    () => adaptDualAxisTimeline(resolvedEvents, { actId, sequenceId }),
+    [resolvedEvents, actId, sequenceId],
   );
   const { groups, items, visibleStart, visibleEnd } = useMemo(
     () => buildItems(timelineData.events),

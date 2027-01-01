@@ -77,8 +77,14 @@
         "regex": "^[^，。！？；：、（）【】《》]{1,20}(?:\\([^)]*\\))?$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": true,
-        "allowedPreviousElementIds": ["sceneHeading", "stageDirection", "dialogue"],
-        "requiresFollowingElementIds": ["dialogue"],
+        "allowedPreviousElementIds": [
+          "sceneHeading",
+          "stageDirection",
+          "dialogue"
+        ],
+        "requiresFollowingElementIds": [
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": true,
         "rejectsAllUppercaseLatin": true,
         "maxLineLength": 36,
@@ -106,7 +112,11 @@
       "recognitionRule": {
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "stageDirection", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "stageDirection",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -134,7 +144,10 @@
         "regex": "^\\(.+\\)$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -172,27 +185,82 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "sceneHeading", "toElementId": "stageDirection" },
-      { "fromElementId": "stageDirection", "toElementId": "stageDirection" },
-      { "fromElementId": "character", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "stageDirection" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "curtain", "toElementId": "sceneHeading" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "stageDirection"
+      },
+      {
+        "fromElementId": "stageDirection",
+        "toElementId": "stageDirection"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "stageDirection"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "curtain",
+        "toElementId": "sceneHeading"
+      }
     ],
     "Tab": [
-      { "fromElementId": "sceneHeading", "toElementId": "stageDirection" },
-      { "fromElementId": "stageDirection", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "parenthetical" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "curtain" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "stageDirection"
+      },
+      {
+        "fromElementId": "stageDirection",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "curtain"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "curtain",
+        "toElementId": "curtain"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "stageDirection", "toElementId": "stageDirection" },
-      { "fromElementId": "character", "toElementId": "character" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
-      { "fromElementId": "curtain", "toElementId": "curtain" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "stageDirection",
+        "toElementId": "stageDirection"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "curtain",
+        "toElementId": "curtain"
+      }
     ]
   },
   "numbering": {
@@ -202,12 +270,30 @@
     "startAt": 1
   },
   "duration": {
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "stageDirection": { "unit": "secondsPerLine", "seconds": 2 },
-    "character": { "unit": "secondsPerLine", "seconds": 0 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.25 },
-    "parenthetical": { "unit": "secondsPerLine", "seconds": 1 },
-    "curtain": { "unit": "secondsPerLine", "seconds": 3 }
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "stageDirection": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "character": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.25
+    },
+    "parenthetical": {
+      "unit": "secondsPerLine",
+      "seconds": 1
+    },
+    "curtain": {
+      "unit": "secondsPerLine",
+      "seconds": 3
+    }
   },
   "levelLabels": {
     "act": "幕",
@@ -232,10 +318,22 @@
       "curtain": "Transition"
     },
     "csvColumns": [
-      { "columnName": "场次", "sourceElementId": "sceneHeading" },
-      { "columnName": "角色", "sourceElementId": "character" },
-      { "columnName": "台词", "sourceElementId": "dialogue" }
+      {
+        "columnName": "场次",
+        "sourceElementId": "sceneHeading"
+      },
+      {
+        "columnName": "角色",
+        "sourceElementId": "character"
+      },
+      {
+        "columnName": "台词",
+        "sourceElementId": "dialogue"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-stage-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

@@ -1,18 +1,32 @@
 //! 快照文件命名为 `<sha256>.zst`，同一正文重复打点只落一份压缩文件；
 //! 索引保存命名、锁定、时间与保留策略所需元数据，正文恢复始终以快照解压内容为准。
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::db::{new_stable_id, now_rfc3339, open_project_db, sha256_hex};
+use crate::db::{is_temporary_file, new_stable_id, now_rfc3339, open_project_db, sha256_hex};
+use crate::files::{self, write_atomic_text};
 
 pub const SNAPSHOTS_DIRECTORY: &str = "snapshots";
 pub const SNAPSHOT_FILE_EXTENSION: &str = "zst";
+pub const CARD_SNAPSHOT_FOLDER: &str = "cards";
+pub const CARD_SNAPSHOT_EXTENSION: &str = "json";
 pub const ZSTD_COMPRESSION_LEVEL: i32 = 3;
+
+// 卡片与大纲快照只归档项目目录内的设定/规划 JSON，绝不把正文文件纳入归档。
+const CARD_SNAPSHOT_DIRECTORIES: &[&str] = &[
+    "characters",
+    "settings",
+    "outline",
+    "annotations",
+    "relation_events",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapshotReason {
@@ -79,8 +93,26 @@ pub struct SnapshotRetentionReport {
     pub deleted_content_files: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSnapshotManifest {
+    pub manifest_version: u32,
+    pub created_at: String,
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSnapshotResult {
+    pub manifest_hash: String,
+    pub file_count: usize,
+    pub manifest_path: PathBuf,
+}
+
 pub fn snapshots_directory(project_directory: &Path) -> PathBuf {
     project_directory.join(SNAPSHOTS_DIRECTORY)
+}
+
+fn card_snapshots_folder(project_directory: &Path) -> PathBuf {
+    snapshots_directory(project_directory).join(CARD_SNAPSHOT_FOLDER)
 }
 
 pub fn compress_scene_body(body: &str) -> std::io::Result<Vec<u8>> {
@@ -433,6 +465,195 @@ pub fn create_snapshot_with_retention(
     Ok((created, retention_report))
 }
 
+fn collect_card_snapshot_files(
+    project_directory: &Path,
+) -> std::io::Result<BTreeMap<String, (PathBuf, String)>> {
+    let mut files_by_relative_path = BTreeMap::<String, (PathBuf, String)>::new();
+    for directory_name in CARD_SNAPSHOT_DIRECTORIES {
+        let directory = project_directory.join(directory_name);
+        if !directory.exists() {
+            continue;
+        }
+        let mut pending: Vec<PathBuf> = vec![directory];
+        while let Some(entry) = pending.pop() {
+            if is_temporary_file(&entry) {
+                continue;
+            }
+            if entry.is_dir() {
+                pending.extend(fs::read_dir(&entry)?.flatten().map(|child| child.path()));
+                continue;
+            }
+            if entry.extension().and_then(|extension| extension.to_str()) != Some(CARD_SNAPSHOT_EXTENSION) {
+                continue;
+            }
+            let relative_path = entry
+                .strip_prefix(project_directory)
+                .map_err(std::io::Error::other)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let body = fs::read_to_string(&entry)?;
+            files_by_relative_path.insert(relative_path, (entry, body));
+        }
+    }
+    Ok(files_by_relative_path)
+}
+
+fn resolve_card_snapshot_target(project_directory: &Path, relative_path: &str) -> std::io::Result<PathBuf> {
+    if CARD_SNAPSHOT_DIRECTORIES
+        .iter()
+        .any(|directory| relative_path.starts_with(&format!("{directory}/")))
+    {
+        return files::resolve_scene_path(project_directory, relative_path)
+            .map_err(std::io::Error::other);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "card snapshot target is outside card directories",
+    ))
+}
+
+/// 卡片与大纲 JSON 按内容哈希归档到 snapshots/cards/，返回清单哈希供回退定位。
+pub fn create_card_snapshot(project_directory: &Path) -> std::io::Result<CardSnapshotResult> {
+    let current = collect_card_snapshot_files(project_directory)?;
+    write_card_directory_snapshot(project_directory, &current)
+}
+
+fn write_card_directory_snapshot(
+    project_directory: &Path,
+    current: &BTreeMap<String, (PathBuf, String)>,
+) -> std::io::Result<CardSnapshotResult> {
+    let card_snapshots_directory = card_snapshots_folder(project_directory);
+    fs::create_dir_all(&card_snapshots_directory)?;
+    let mut manifest_files = BTreeMap::<String, String>::new();
+    for (relative_path, (_, body)) in current {
+        let (content_hash, _, _) =
+            write_content_addressed_snapshot(project_directory, body.as_bytes())?;
+        manifest_files.insert(relative_path.clone(), content_hash);
+    }
+    store_card_manifest(project_directory, &manifest_files)
+}
+
+fn store_card_manifest(
+    project_directory: &Path,
+    files: &BTreeMap<String, String>,
+) -> std::io::Result<CardSnapshotResult> {
+    // 清单不含时间戳，内容相同的卡片状态必然得到同一清单哈希，可直接去重。
+    let manifest_bytes = serde_json::to_vec(&CardSnapshotManifest {
+        manifest_version: 1,
+        created_at: String::new(),
+        files: files.clone(),
+    })
+    .map_err(std::io::Error::other)?;
+    let (manifest_hash, scene_manifest_path, _) =
+        write_content_addressed_snapshot(project_directory, &manifest_bytes)?;
+    let card_manifests = card_snapshots_folder(project_directory);
+    fs::create_dir_all(&card_manifests)?;
+    let manifest_path = card_manifest_path(&card_manifests, &manifest_hash)?;
+    fs::rename(&scene_manifest_path, &manifest_path)?;
+    Ok(CardSnapshotResult {
+        manifest_hash,
+        file_count: files.len(),
+        manifest_path,
+    })
+}
+
+fn card_manifest_path(card_snapshots_directory: &Path, manifest_hash: &str) -> std::io::Result<PathBuf> {
+    if manifest_hash.len() != 64 || !manifest_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid card manifest hash",
+        ));
+    }
+    Ok(card_snapshots_directory
+        .join(format!("{}.{SNAPSHOT_FILE_EXTENSION}", manifest_hash.to_ascii_lowercase())))
+}
+
+fn read_content_addressed_bytes(
+    project_directory: &Path,
+    content_hash: &str,
+) -> std::io::Result<String> {
+    if content_hash.len() != 64 || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid content-addressed hash",
+        ));
+    }
+    let lowercase_hash = content_hash.to_ascii_lowercase();
+    let content_path = snapshots_directory(project_directory).join(format!("{lowercase_hash}.{SNAPSHOT_FILE_EXTENSION}"));
+    let compressed = fs::read(content_path)?;
+    let body = decompress_scene_body(&compressed)?;
+    if sha256_hex(body.as_bytes()) != lowercase_hash {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "card snapshot content hash mismatch",
+        ));
+    }
+    Ok(body)
+}
+
+fn read_card_manifest(
+    project_directory: &Path,
+    manifest_hash: &str,
+) -> std::io::Result<CardSnapshotManifest> {
+    let manifest_path = card_manifest_path(&card_snapshots_folder(project_directory), manifest_hash)?;
+    let compressed = fs::read(manifest_path)?;
+    let body = decompress_scene_body(&compressed)?;
+    let manifest: CardSnapshotManifest =
+        serde_json::from_str(&body).map_err(std::io::Error::other)?;
+    if manifest.manifest_version != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unsupported card snapshot manifest version",
+        ));
+    }
+    Ok(manifest)
+}
+
+/// 回退卡片前为当前卡片与大纲目录留档，返回清单哈希供反向回退定位。
+pub fn archive_card_files_before_restore(project_directory: &Path) -> std::io::Result<String> {
+    Ok(create_card_snapshot(project_directory)?.manifest_hash)
+}
+
+/// 按清单哈希回退卡片/大纲目录；先留回退前档并校验清单全文，再原子写回卡片真源。
+pub fn restore_card_snapshot(
+    project_directory: &Path,
+    manifest_hash: &str,
+) -> std::io::Result<CardSnapshotManifest> {
+    let card_snapshots_directory = card_snapshots_folder(project_directory);
+    let manifest = read_card_manifest(project_directory, manifest_hash)?;
+    if manifest.files.keys().any(|relative_path| {
+        !CARD_SNAPSHOT_DIRECTORIES
+            .iter()
+            .any(|directory| relative_path.starts_with(&format!("{directory}/")))
+    }) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "card snapshot target is outside card directories",
+        ));
+    }
+    let mut target_bodies = BTreeMap::<PathBuf, String>::new();
+    for (relative_path, content_hash) in &manifest.files {
+        let target = resolve_card_snapshot_target(project_directory, relative_path)?;
+        let body = read_content_addressed_bytes(project_directory, content_hash)?;
+        if serde_json::from_str::<Value>(&body).is_err() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "card snapshot file is not valid JSON",
+            ));
+        }
+        target_bodies.insert(target, body);
+    }
+    let _ = create_card_snapshot(project_directory)?;
+    let current = collect_card_snapshot_files(project_directory)?;
+    for (_, (path, _)) in &current {
+        fs::remove_file(path)?;
+    }
+    for (target, body) in target_bodies {
+        write_atomic_text(&target, &body)?;
+    }
+    Ok(manifest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +837,78 @@ mod tests {
             .unwrap();
         assert_eq!(remaining, 2, "recent_versions_per_scene must keep exactly 2");
         drop(connection);
+        fs::remove_dir_all(project_directory).unwrap();
+    }
+
+    #[test]
+    fn card_snapshot_archives_and_restores_chinese_named_card_directories() {
+        let (project_directory, _) = temp_project("card-roundtrip");
+        let character_path = project_directory.join("characters/沈砚.json");
+        let outline_path = project_directory.join("outline/cards/第一幕.json");
+        files::write_atomic_text(&character_path, r#"{"cardId":"沈砚","name":"沈砚"}"#).unwrap();
+        files::write_atomic_text(&outline_path, r#"{"cardId":"第一幕","title":"第一幕"}"#).unwrap();
+        let body_path = project_directory.join("scenes/第一场.md");
+        files::write_atomic_text(&body_path, "正文真源绝不进入卡片快照").unwrap();
+
+        let first = create_card_snapshot(&project_directory).unwrap();
+        assert_eq!(first.file_count, 2);
+        assert!(first.manifest_path.ends_with(format!(
+            "{}.{SNAPSHOT_FILE_EXTENSION}",
+            first.manifest_hash
+        )));
+        let second = create_card_snapshot(&project_directory).unwrap();
+        assert_eq!(second.manifest_hash, first.manifest_hash);
+
+        files::write_atomic_text(&character_path, r#"{"cardId":"沈砚","name":"改后"}"#).unwrap();
+        fs::remove_file(&outline_path).unwrap();
+        files::write_atomic_text(
+            &project_directory.join("outline/cards/新增卡.json"),
+            r#"{"cardId":"新增卡"}"#,
+        )
+        .unwrap();
+        let before_restore_hash = archive_card_files_before_restore(&project_directory).unwrap();
+
+        let restored = restore_card_snapshot(&project_directory, &first.manifest_hash).unwrap();
+        assert_eq!(restored.files.len(), 2);
+        assert_eq!(
+            fs::read_to_string(&character_path).unwrap(),
+            r#"{"cardId":"沈砚","name":"沈砚"}"#
+        );
+        assert_eq!(
+            fs::read_to_string(&outline_path).unwrap(),
+            r#"{"cardId":"第一幕","title":"第一幕"}"#
+        );
+        assert!(!project_directory.join("outline/cards/新增卡.json").exists());
+        assert_eq!(fs::read_to_string(&body_path).unwrap(), "正文真源绝不进入卡片快照");
+
+        restore_card_snapshot(&project_directory, &before_restore_hash).unwrap();
+        assert_eq!(
+            fs::read_to_string(&character_path).unwrap(),
+            r#"{"cardId":"沈砚","name":"改后"}"#
+        );
+        assert!(!outline_path.exists());
+        fs::remove_dir_all(project_directory).unwrap();
+    }
+
+    #[test]
+    fn card_snapshot_rejects_manifest_paths_outside_card_directories() {
+        let (project_directory, _) = temp_project("card-guard");
+        let card_directory = snapshots_directory(&project_directory).join(CARD_SNAPSHOT_FOLDER);
+        fs::create_dir_all(&card_directory).unwrap();
+        let forged_manifest = serde_json::to_vec(&CardSnapshotManifest {
+            manifest_version: 1,
+            created_at: String::new(),
+            files: BTreeMap::from([(
+                "scenes/第一场.md".to_string(),
+                "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            )]),
+        })
+        .unwrap();
+        let (forged_hash, forged_path, _) =
+            write_content_addressed_snapshot(&card_directory, &forged_manifest).unwrap();
+        fs::rename(forged_path, card_directory.join(format!("{forged_hash}.{SNAPSHOT_FILE_EXTENSION}"))).unwrap();
+        let error = restore_card_snapshot(&project_directory, &forged_hash).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         fs::remove_dir_all(project_directory).unwrap();
     }
 }

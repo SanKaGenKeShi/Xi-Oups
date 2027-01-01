@@ -157,8 +157,19 @@
         "regex": "^[^，。！？；：、（）【】《》]{1,24}(?:\\([^)]*\\))?$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": true,
-        "allowedPreviousElementIds": ["action", "dialogue", "parenthetical", "sceneHeading", "segmentHeading", "interviewOutline", "narration"],
-        "requiresFollowingElementIds": ["dialogue", "parenthetical"],
+        "allowedPreviousElementIds": [
+          "action",
+          "dialogue",
+          "parenthetical",
+          "sceneHeading",
+          "segmentHeading",
+          "interviewOutline",
+          "narration"
+        ],
+        "requiresFollowingElementIds": [
+          "dialogue",
+          "parenthetical"
+        ],
         "requiresFollowingNonBlankLine": true,
         "rejectsAllUppercaseLatin": false,
         "maxLineLength": 40,
@@ -186,7 +197,11 @@
       "recognitionRule": {
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "parenthetical", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "parenthetical",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -214,7 +229,10 @@
         "regex": "^\\(.+\\)$",
         "matchesScenePathHint": false,
         "requiresPreviousBlankLine": false,
-        "allowedPreviousElementIds": ["character", "dialogue"],
+        "allowedPreviousElementIds": [
+          "character",
+          "dialogue"
+        ],
         "requiresFollowingNonBlankLine": false,
         "rejectsAllUppercaseLatin": false,
         "excludesTrailingColon": false,
@@ -279,39 +297,130 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "segmentHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "narration", "toElementId": "action" },
-      { "fromElementId": "interviewOutline", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "action" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "footage", "toElementId": "narration" },
-      { "fromElementId": "note", "toElementId": "action" }
+      {
+        "fromElementId": "segmentHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "action"
+      }
     ],
     "Tab": [
-      { "fromElementId": "segmentHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "action" },
-      { "fromElementId": "action", "toElementId": "narration" },
-      { "fromElementId": "narration", "toElementId": "footage" },
-      { "fromElementId": "footage", "toElementId": "interviewOutline" },
-      { "fromElementId": "interviewOutline", "toElementId": "character" },
-      { "fromElementId": "character", "toElementId": "parenthetical" },
-      { "fromElementId": "parenthetical", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "note" }
+      {
+        "fromElementId": "segmentHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "footage"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "note"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "interviewOutline"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "segmentHeading", "toElementId": "segmentHeading" },
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "action", "toElementId": "action" },
-      { "fromElementId": "narration", "toElementId": "narration" },
-      { "fromElementId": "interviewOutline", "toElementId": "interviewOutline" },
-      { "fromElementId": "character", "toElementId": "character" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "parenthetical", "toElementId": "parenthetical" },
-      { "fromElementId": "footage", "toElementId": "footage" },
-      { "fromElementId": "note", "toElementId": "note" }
+      {
+        "fromElementId": "segmentHeading",
+        "toElementId": "segmentHeading"
+      },
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "narration",
+        "toElementId": "narration"
+      },
+      {
+        "fromElementId": "action",
+        "toElementId": "action"
+      },
+      {
+        "fromElementId": "interviewOutline",
+        "toElementId": "interviewOutline"
+      },
+      {
+        "fromElementId": "character",
+        "toElementId": "character"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "parenthetical",
+        "toElementId": "parenthetical"
+      },
+      {
+        "fromElementId": "footage",
+        "toElementId": "footage"
+      },
+      {
+        "fromElementId": "note",
+        "toElementId": "note"
+      }
     ]
   },
   "numbering": {
@@ -321,16 +430,46 @@
     "startAt": 1
   },
   "duration": {
-    "segmentHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "narration": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "action": { "unit": "secondsPerLine", "seconds": 2 },
-    "interviewOutline": { "unit": "secondsPerLine", "seconds": 0 },
-    "character": { "unit": "secondsPerLine", "seconds": 0 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "parenthetical": { "unit": "secondsPerLine", "seconds": 0.5 },
-    "footage": { "unit": "secondsPerLine", "seconds": 2 },
-    "note": { "unit": "secondsPerLine", "seconds": 0 }
+    "segmentHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "narration": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "action": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "interviewOutline": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "character": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "parenthetical": {
+      "unit": "secondsPerLine",
+      "seconds": 0.5
+    },
+    "footage": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "note": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    }
   },
   "levelLabels": {
     "act": "段",
@@ -363,13 +502,34 @@
       "note": "General"
     },
     "csvColumns": [
-      { "columnName": "流程段", "sourceElementId": "segmentHeading" },
-      { "columnName": "解说词", "sourceElementId": "narration" },
-      { "columnName": "采访提纲", "sourceElementId": "interviewOutline" },
-      { "columnName": "受访者", "sourceElementId": "character" },
-      { "columnName": "同期声", "sourceElementId": "dialogue" },
-      { "columnName": "素材标注", "sourceElementId": "footage" }
+      {
+        "columnName": "流程段",
+        "sourceElementId": "segmentHeading"
+      },
+      {
+        "columnName": "解说词",
+        "sourceElementId": "narration"
+      },
+      {
+        "columnName": "采访提纲",
+        "sourceElementId": "interviewOutline"
+      },
+      {
+        "columnName": "受访者",
+        "sourceElementId": "character"
+      },
+      {
+        "columnName": "同期声",
+        "sourceElementId": "dialogue"
+      },
+      {
+        "columnName": "素材标注",
+        "sourceElementId": "footage"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-documentary-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

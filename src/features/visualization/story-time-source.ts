@@ -1,10 +1,8 @@
 import type { StateEvent, StateEventStream, StateEventType } from '../../core/character/state-event-stream';
 import type { SceneCard } from '../../core/outline/scene-card';
 import type { StoryTimeKey, StoryTimePrecision } from '../../core/storytime/story-time-key';
-import { resolveStoryTimeKey } from '../../core/storytime/story-time-key';
 import type { ResolvedTick } from '../../core/storytime/story-time-key';
 import type { StoryTimeReference, StructureNode } from '../../core/workspace/project-model';
-import { isInlineStoryTimeKey } from '../../core/workspace/project-model';
 import {
   adaptDualAxisTimeline,
   buildPaginationEntries,
@@ -12,6 +10,12 @@ import {
   type TimelineEventInput,
   type VisualPaginationEntry,
 } from './graph-data-adapter';
+import {
+  detectStoryTimeAnchorCycles,
+  evaluateStoryTimeKey,
+  evaluateStoryTimeReference,
+  type StoryTimeEvaluationInput,
+} from './story-time-evaluation';
 
 const STATE_EVENT_TYPE_LABELS: Record<StateEventType, string> = {
   injury: "伤情",
@@ -49,7 +53,10 @@ export interface StoryTimeTimelineEvent extends TimelineEventInput {
 }
 
 export interface StoryTimeConflict {
-  kind: "scene_card_story_time_conflict" | "state_event_story_time_conflict";
+  kind:
+    | "scene_card_story_time_conflict"
+    | "state_event_story_time_conflict"
+    | "anchor_cycle_conflict";
   nodeId: string;
   narrativeOrder: number;
   relatedIds: string[];
@@ -63,6 +70,8 @@ export interface StoryTimeTimelineSource {
   anchorTicksById: ReadonlyMap<string, ResolvedTick>;
   unresolvedReferences: string[];
   conflicts: StoryTimeConflict[];
+  anchorCycles: ReturnType<typeof detectStoryTimeAnchorCycles>["cycles"];
+  storyTimeEvaluationInput: StoryTimeEvaluationInput;
 }
 
 function isAbsoluteStoryTimeKey(key: StoryTimeKey): boolean {
@@ -116,26 +125,17 @@ export function resolveStoryTimeReference(
   storyTimeKeysById: ReadonlyMap<string, StoryTimeKey>,
   anchorTicksById: ReadonlyMap<string, ResolvedTick>,
 ): { resolved: ResolvedTick | null; precision: StoryTimePrecision } {
-  if (reference === null || reference === undefined) {
-    return { resolved: null, precision: "day" };
-  }
-  if (isInlineStoryTimeKey(reference)) {
-    return {
-      resolved: resolveStoryTimeKey(reference, anchorTicksById),
-      precision: reference.precision,
-    };
-  }
-  const referencedKey = storyTimeKeysById.get(reference);
-  if (!referencedKey) {
-    return { resolved: null, precision: "day" };
-  }
+  const evaluation = evaluateStoryTimeReference(reference, {
+    storyTimeKeysById,
+    anchorTicksById,
+  });
   return {
-    resolved: resolveStoryTimeKey(referencedKey, anchorTicksById),
-    precision: referencedKey.precision,
+    resolved: evaluation.resolved,
+    precision: evaluation.precision ?? "day",
   };
 }
 
-/** 状态事件流与双轴时间线调用同一 resolveStoryTimeKey，保证锚点与模糊区间的求值一致。 */
+/** 状态事件流与双轴时间线调用同一求值入口，保证锚点环、模糊区间与叙事顺序回退语义一致。 */
 export function resolveStateEventStoryTime(
   event: StateEvent,
   anchorTicksById: ReadonlyMap<string, ResolvedTick>,
@@ -143,7 +143,7 @@ export function resolveStateEventStoryTime(
   if (!event.storyTimeKey) {
     return null;
   }
-  return resolveStoryTimeKey(event.storyTimeKey, anchorTicksById);
+  return evaluateStoryTimeKey(event.storyTimeKey, { anchorTicksById }).resolved;
 }
 
 function resolveStructureAncestry(
@@ -213,8 +213,20 @@ export function buildStoryTimeTimeline(
     actLabels: extraActLabels,
     sequenceLabels: extraSequenceLabels,
   } = input;
+  const evaluationInput: StoryTimeEvaluationInput = {
+    structureNodes,
+    sceneCards,
+    stateEvents,
+    storyTimeKeysById,
+    anchorTicksById: input.anchorTicksById,
+  };
   const anchorTicksById = input.anchorTicksById
     ?? collectStoryTimeAnchorTicks(stateEvents, storyTimeKeysById);
+  evaluationInput.anchorTicksById = anchorTicksById;
+  const anchorCycleReport = detectStoryTimeAnchorCycles({
+    ...evaluationInput,
+    anchorTicksById,
+  });
   const nodeById = new Map(structureNodes.map((node) => [node.nodeId, node]));
   const sceneCardByNodeId = new Map(sceneCards.map((card) => [card.nodeId, card]));
   const stateEventsByOrder = new Map<number, StateEvent[]>();
@@ -246,22 +258,14 @@ export function buildStoryTimeTimeline(
     const ancestry = resolveStructureAncestry(node, nodeById);
     const sceneCard = sceneCardByNodeId.get(node.nodeId);
     const primaryReference = node.storyTimeKey ?? sceneCard?.storyTime ?? null;
-    const primaryResolution = resolveStoryTimeReference(
-      primaryReference,
-      storyTimeKeysById,
-      anchorTicksById,
-    );
+    const primaryResolution = evaluateStoryTimeReference(primaryReference, evaluationInput);
     if (typeof primaryReference === "string" && primaryResolution.resolved === null) {
       unresolvedReferences.push(primaryReference);
     }
     const sourceIds = [node.nodeId];
 
     if (sceneCard?.storyTime !== undefined && sceneCard.storyTime !== null) {
-      const cardResolution = resolveStoryTimeReference(
-        sceneCard.storyTime,
-        storyTimeKeysById,
-        anchorTicksById,
-      );
+      const cardResolution = evaluateStoryTimeReference(sceneCard.storyTime, evaluationInput);
       sourceIds.push(sceneCard.cardId);
       if (typeof sceneCard.storyTime === "string" && cardResolution.resolved === null) {
         unresolvedReferences.push(sceneCard.storyTime);
@@ -283,11 +287,14 @@ export function buildStoryTimeTimeline(
     const orderStateEvents = stateEventsByOrder.get(node.narrativeOrder) ?? [];
     const stateEventResolutions = orderStateEvents.map((event) => ({
       eventId: event.id,
-      resolved: resolveStateEventStoryTime(event, anchorTicksById),
+      resolved: evaluateStoryTimeKey(event.storyTimeKey, evaluationInput).resolved,
     }));
     for (const entry of stateEventResolutions) {
       sourceIds.push(entry.eventId);
-      if (primaryResolution.resolved !== null && !sameResolvedTick(primaryResolution.resolved, entry.resolved)) {
+      if (
+        primaryResolution.resolved !== null &&
+        !sameResolvedTick(primaryResolution.resolved, entry.resolved)
+      ) {
         conflicts.push({
           kind: "state_event_story_time_conflict",
           nodeId: node.nodeId,
@@ -312,7 +319,7 @@ export function buildStoryTimeTimeline(
       narrativeOrder: node.narrativeOrder,
       storyTimeKey: finalResolved === null
         ? null
-        : absoluteStoryTimeKey(finalResolved, primaryResolution.precision),
+        : absoluteStoryTimeKey(finalResolved, primaryResolution.precision ?? "day"),
       storyTimeResolved: finalResolved,
       actId: ancestry.actId,
       sequenceId: ancestry.sequenceId,
@@ -347,7 +354,7 @@ export function buildStoryTimeTimeline(
     if (emittedSourceIds.has(event.id)) {
       continue;
     }
-    const resolved = resolveStateEventStoryTime(event, anchorTicksById);
+    const resolved = evaluateStoryTimeKey(event.storyTimeKey, evaluationInput).resolved;
     const anchoringNode = nodeByOrder.get(event.narrativeOrder);
     const ancestry = anchoringNode ? resolveStructureAncestry(anchoringNode, nodeById) : null;
     events.push({
@@ -379,5 +386,7 @@ export function buildStoryTimeTimeline(
     anchorTicksById,
     unresolvedReferences,
     conflicts,
+    anchorCycles: anchorCycleReport.cycles,
+    storyTimeEvaluationInput: evaluationInput,
   };
 }

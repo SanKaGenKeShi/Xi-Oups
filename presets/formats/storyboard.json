@@ -195,29 +195,94 @@
   ],
   "transitions": {
     "Enter": [
-      { "fromElementId": "sceneHeading", "toElementId": "shotNumber" },
-      { "fromElementId": "shotNumber", "toElementId": "shotSize" },
-      { "fromElementId": "shotSize", "toElementId": "visualDescription" },
-      { "fromElementId": "visualDescription", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "sound" },
-      { "fromElementId": "sound", "toElementId": "duration" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "shotNumber"
+      },
+      {
+        "fromElementId": "shotNumber",
+        "toElementId": "shotSize"
+      },
+      {
+        "fromElementId": "shotSize",
+        "toElementId": "visualDescription"
+      },
+      {
+        "fromElementId": "visualDescription",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "sound"
+      },
+      {
+        "fromElementId": "sound",
+        "toElementId": "duration"
+      },
+      {
+        "fromElementId": "duration",
+        "toElementId": "duration"
+      }
     ],
     "Tab": [
-      { "fromElementId": "sceneHeading", "toElementId": "shotNumber" },
-      { "fromElementId": "shotNumber", "toElementId": "visualDescription" },
-      { "fromElementId": "shotSize", "toElementId": "visualDescription" },
-      { "fromElementId": "visualDescription", "toElementId": "dialogue" },
-      { "fromElementId": "dialogue", "toElementId": "sound" },
-      { "fromElementId": "sound", "toElementId": "duration" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "shotNumber"
+      },
+      {
+        "fromElementId": "shotNumber",
+        "toElementId": "visualDescription"
+      },
+      {
+        "fromElementId": "shotSize",
+        "toElementId": "visualDescription"
+      },
+      {
+        "fromElementId": "visualDescription",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "sound"
+      },
+      {
+        "fromElementId": "sound",
+        "toElementId": "duration"
+      },
+      {
+        "fromElementId": "duration",
+        "toElementId": "duration"
+      }
     ],
     "Shift+Enter": [
-      { "fromElementId": "sceneHeading", "toElementId": "sceneHeading" },
-      { "fromElementId": "shotNumber", "toElementId": "shotNumber" },
-      { "fromElementId": "shotSize", "toElementId": "shotSize" },
-      { "fromElementId": "visualDescription", "toElementId": "visualDescription" },
-      { "fromElementId": "dialogue", "toElementId": "dialogue" },
-      { "fromElementId": "sound", "toElementId": "sound" },
-      { "fromElementId": "duration", "toElementId": "duration" }
+      {
+        "fromElementId": "sceneHeading",
+        "toElementId": "sceneHeading"
+      },
+      {
+        "fromElementId": "shotNumber",
+        "toElementId": "shotNumber"
+      },
+      {
+        "fromElementId": "shotSize",
+        "toElementId": "shotSize"
+      },
+      {
+        "fromElementId": "visualDescription",
+        "toElementId": "visualDescription"
+      },
+      {
+        "fromElementId": "dialogue",
+        "toElementId": "dialogue"
+      },
+      {
+        "fromElementId": "sound",
+        "toElementId": "sound"
+      },
+      {
+        "fromElementId": "duration",
+        "toElementId": "duration"
+      }
     ]
   },
   "numbering": {
@@ -227,13 +292,34 @@
     "startAt": 1
   },
   "duration": {
-    "sceneHeading": { "unit": "secondsPerLine", "seconds": 0 },
-    "shotNumber": { "unit": "secondsPerLine", "seconds": 0 },
-    "shotSize": { "unit": "secondsPerLine", "seconds": 0 },
-    "visualDescription": { "unit": "secondsPerLine", "seconds": 2 },
-    "dialogue": { "unit": "secondsPerCharacter", "seconds": 0.2 },
-    "sound": { "unit": "secondsPerLine", "seconds": 1 },
-    "duration": { "unit": "secondsPerLine", "seconds": 0 }
+    "sceneHeading": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "shotNumber": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "shotSize": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    },
+    "visualDescription": {
+      "unit": "secondsPerLine",
+      "seconds": 2
+    },
+    "dialogue": {
+      "unit": "secondsPerCharacter",
+      "seconds": 0.2
+    },
+    "sound": {
+      "unit": "secondsPerLine",
+      "seconds": 1
+    },
+    "duration": {
+      "unit": "secondsPerLine",
+      "seconds": 0
+    }
   },
   "levelLabels": {
     "act": "幕",
@@ -260,13 +346,34 @@
       "duration": "General"
     },
     "csvColumns": [
-      { "columnName": "镜号", "sourceElementId": "shotNumber" },
-      { "columnName": "景别与运镜", "sourceElementId": "shotSize" },
-      { "columnName": "画面内容", "sourceElementId": "visualDescription" },
-      { "columnName": "台词与旁白", "sourceElementId": "dialogue" },
-      { "columnName": "音效与配乐", "sourceElementId": "sound" },
-      { "columnName": "时长", "sourceElementId": "duration" }
+      {
+        "columnName": "镜号",
+        "sourceElementId": "shotNumber"
+      },
+      {
+        "columnName": "景别与运镜",
+        "sourceElementId": "shotSize"
+      },
+      {
+        "columnName": "画面内容",
+        "sourceElementId": "visualDescription"
+      },
+      {
+        "columnName": "台词与旁白",
+        "sourceElementId": "dialogue"
+      },
+      {
+        "columnName": "音效与配乐",
+        "sourceElementId": "sound"
+      },
+      {
+        "columnName": "时长",
+        "sourceElementId": "duration"
+      }
     ],
     "cssClassPrefix": "xiopuspreset-storyboard-"
-  }
+  },
+  "basedOnPresetId": "custom-template",
+  "version": 1,
+  "customElementIds": []
 }

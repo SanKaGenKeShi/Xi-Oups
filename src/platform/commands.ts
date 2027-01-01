@@ -63,21 +63,24 @@ export type SaveSceneTextResult = z.infer<typeof SaveSceneTextResultSchema>;
 export const CreationModeSchema = z.enum(['novel', 'screenplay', 'hybrid']);
 export type CreationMode = z.infer<typeof CreationModeSchema>;
 
-// commands.rs 的 list_projects 用 camelCase 并带 updatedAt；lib.rs 的 create_project 无 rename_all，返回 snake_case 且无 updatedAt。
+// commands.rs 的 list_projects 带 updatedAt，lib.rs 的 create_project 不带 updatedAt；
+// 两者均由 camelCase 序列化并回传作品级格式预设 ID。
 export const ProjectSummarySchema = z.strictObject({
   projectId: StableIdSchema,
   title: z.string().min(1),
   creationMode: CreationModeSchema,
   projectDirectory: ProjectDirectorySchema,
+  defaultFormatPresetId: z.string().min(1),
   updatedAt: z.string().datetime(),
 });
 export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
 
 export const CreatedProjectPayloadSchema = z.strictObject({
-  project_id: StableIdSchema,
+  projectId: StableIdSchema,
   title: z.string().min(1),
-  creation_mode: z.string().min(1),
-  project_directory: ProjectDirectorySchema,
+  creationMode: z.string().min(1),
+  projectDirectory: ProjectDirectorySchema,
+  defaultFormatPresetId: z.string().min(1),
 });
 export type CreatedProjectPayload = z.infer<typeof CreatedProjectPayloadSchema>;
 
@@ -295,6 +298,7 @@ export const StartAiOperationArgsSchema = z.strictObject({
   onChunkCallbackId: z.number().int().positive(),
   slotId: z.string().min(1).optional(),
   baseUrl: CustomBaseUrlSchema.optional(),
+  autonomyLevel: z.enum(['L0', 'L1', 'L2', 'L3', 'L4']).optional(),
 });
 export type StartAiOperationArgs = z.infer<typeof StartAiOperationArgsSchema>;
 
@@ -722,6 +726,14 @@ export type ListDraftRecoveryCandidatesArgs = z.infer<typeof ListDraftRecoveryCa
 export const ListDraftRecoveryCandidatesResultSchema = z.array(DraftRecoveryCandidatePayloadSchema);
 export type ListDraftRecoveryCandidatesResult = z.infer<typeof ListDraftRecoveryCandidatesResultSchema>;
 
+export const ClearDirtyMarkerArgsSchema = z.strictObject({
+  sceneRelativePath: SafeRelativePathSchema,
+});
+export type ClearDirtyMarkerArgs = z.infer<typeof ClearDirtyMarkerArgsSchema>;
+
+export const ClearDirtyMarkerResultSchema = z.boolean();
+export type ClearDirtyMarkerResult = z.infer<typeof ClearDirtyMarkerResultSchema>;
+
 export const ApplySnapshotRetentionPolicyArgsSchema = z.strictObject({
   projectId: StableIdSchema,
   maxCountPerScene: z.number().int().positive().optional(),
@@ -746,6 +758,32 @@ export type SetSnapshotLockArgs = z.infer<typeof SetSnapshotLockArgsSchema>;
 
 export const SetSnapshotLockResultSchema = z.boolean();
 export type SetSnapshotLockResult = z.infer<typeof SetSnapshotLockResultSchema>;
+
+export const ManifestHashSchema = z.string().regex(/^[0-9a-fA-F]{64}$/);
+
+export const CreateCardSnapshotArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+});
+export type CreateCardSnapshotArgs = z.infer<typeof CreateCardSnapshotArgsSchema>;
+
+export const CreateCardSnapshotResultSchema = z.strictObject({
+  manifestHash: ManifestHashSchema,
+  fileCount: z.number().int().nonnegative(),
+});
+export type CreateCardSnapshotResult = z.infer<typeof CreateCardSnapshotResultSchema>;
+
+export const RestoreCardSnapshotArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  manifestHash: ManifestHashSchema,
+});
+export type RestoreCardSnapshotArgs = z.infer<typeof RestoreCardSnapshotArgsSchema>;
+
+export const RestoreCardSnapshotResultSchema = z.strictObject({
+  manifestHash: ManifestHashSchema,
+  fileCount: z.number().int().nonnegative(),
+  beforeRestoreManifestHash: ManifestHashSchema,
+});
+export type RestoreCardSnapshotResult = z.infer<typeof RestoreCardSnapshotResultSchema>;
 
 export interface PlatformCommandContract {
   check_backend_connection: {
@@ -896,6 +934,10 @@ export interface PlatformCommandContract {
     args: ListDraftRecoveryCandidatesArgs;
     result: ListDraftRecoveryCandidatesResult;
   };
+  clear_dirty_marker: {
+    args: ClearDirtyMarkerArgs;
+    result: ClearDirtyMarkerResult;
+  };
   apply_snapshot_retention_policy: {
     args: ApplySnapshotRetentionPolicyArgs;
     result: ApplySnapshotRetentionPolicyResult;
@@ -903,6 +945,14 @@ export interface PlatformCommandContract {
   set_snapshot_lock: {
     args: SetSnapshotLockArgs;
     result: SetSnapshotLockResult;
+  };
+  create_card_snapshot: {
+    args: CreateCardSnapshotArgs;
+    result: CreateCardSnapshotResult;
+  };
+  restore_card_snapshot: {
+    args: RestoreCardSnapshotArgs;
+    result: RestoreCardSnapshotResult;
   };
 }
 
@@ -941,8 +991,11 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'export_manuscript_file',
   'export_manuscript_file_bytes',
   'list_draft_recovery_candidates',
+  'clear_dirty_marker',
   'apply_snapshot_retention_policy',
   'set_snapshot_lock',
+  'create_card_snapshot',
+  'restore_card_snapshot',
   'archive_project_backup',
   'check_index_integrity',
   'set_provider_secret',
@@ -991,8 +1044,11 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   export_manuscript_file: ExportManuscriptFileArgsSchema,
   export_manuscript_file_bytes: ExportManuscriptFileBytesArgsSchema,
   list_draft_recovery_candidates: ListDraftRecoveryCandidatesArgsSchema,
+  clear_dirty_marker: ClearDirtyMarkerArgsSchema,
   apply_snapshot_retention_policy: ApplySnapshotRetentionPolicyArgsSchema,
   set_snapshot_lock: SetSnapshotLockArgsSchema,
+  create_card_snapshot: CreateCardSnapshotArgsSchema,
+  restore_card_snapshot: RestoreCardSnapshotArgsSchema,
   archive_project_backup: ArchiveProjectBackupArgsSchema,
   check_index_integrity: CheckIndexIntegrityArgsSchema,
   set_provider_secret: SetProviderSecretArgsSchema,
@@ -1033,8 +1089,11 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   export_manuscript_file: ExportManuscriptFileResultSchema,
   export_manuscript_file_bytes: ExportManuscriptFileBytesResultSchema,
   list_draft_recovery_candidates: ListDraftRecoveryCandidatesResultSchema,
+  clear_dirty_marker: ClearDirtyMarkerResultSchema,
   apply_snapshot_retention_policy: ApplySnapshotRetentionPolicyResultSchema,
   set_snapshot_lock: SetSnapshotLockResultSchema,
+  create_card_snapshot: CreateCardSnapshotResultSchema,
+  restore_card_snapshot: RestoreCardSnapshotResultSchema,
   archive_project_backup: ArchiveProjectBackupResultSchema,
   check_index_integrity: CheckIndexIntegrityResultSchema,
   set_provider_secret: SetProviderSecretResultSchema,
