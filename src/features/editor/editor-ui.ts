@@ -1,6 +1,7 @@
 import type { SaveStatus } from '../app-state/store-types';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
 import type { SceneHeadingIssue } from '../../core/manuscript/screenplay-numbering';
+import type { ViewpointViolation } from '../editor-infra/viewpoint-diagnostics';
 
 export type EditorWritingMode = 'prose' | 'screenplay';
 
@@ -44,6 +45,18 @@ export function formatHeadingIssueMessages(issues: readonly SceneHeadingIssue[])
 
 export function formatDurationSummary(pages: number, minutes: number, presetName: string): string {
   return `估算 ${pages.toFixed(2)} 页 / ${minutes.toFixed(2)} 分钟 · ${presetName}`;
+}
+
+export function formatViewpointViolationNotice(violation: ViewpointViolation): string {
+  return `第 ${violation.lineNumber} 行：${violation.message}`;
+}
+
+export function formatScriptDurationSummary(
+  sceneMinutes: number,
+  scriptMinutes: number,
+  presetName: string,
+): string {
+  return `当前场景 ${sceneMinutes.toFixed(2)} 分钟 / 剧本总时长 ${scriptMinutes.toFixed(2)} 分钟 · ${presetName}`;
 }
 
 export interface SearchNarrativeRange {

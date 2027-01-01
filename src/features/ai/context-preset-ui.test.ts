@@ -11,6 +11,19 @@ import {
   resolveEffectiveLayerTexts,
 } from './context-preset-ui';
 import { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
+import {
+  createEmptyContextPresetStore,
+  ContextPresetSchema,
+} from '../../core/context/context-preset-store';
+import {
+  findSavedContextPreset,
+  loadSavedContextPresetStore,
+  persistContextPresetStore,
+  removeSavedContextPreset,
+  resolveSavedPresetSettings,
+  settingsFromSavedPreset,
+  upsertSavedContextPreset,
+} from './context-preset-ui';
 
 const emptyStateEvents: StateEventStream = [];
 
@@ -98,5 +111,43 @@ describe('上下文预设与排除段落入装配', () => {
         excludedSourceLabels: ['旧约定'],
       }).map((segment) => segment.segmentId),
     ).toEqual([]);
+  });
+
+  it('已保存预设经持久化读写后驱动固定段与排除段', () => {
+    let persisted: unknown = createEmptyContextPresetStore();
+    const persistence = {
+      load: () => persisted as ReturnType<typeof createEmptyContextPresetStore>,
+      save: (store: ReturnType<typeof createEmptyContextPresetStore>) => {
+        persisted = store;
+      },
+    };
+    const preset = ContextPresetSchema.parse({
+      presetId: '01900000-0000-7000-8000-000000000201',
+      name: '沈砚审阅预设',
+      fixedSegmentIds: ['viewpoint-full-card'],
+      excludedSegmentIds: ['surrounding-context'],
+      tokenBudget: 2048,
+    });
+
+    const created = upsertSavedContextPreset(loadSavedContextPresetStore(persistence), preset);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(persistContextPresetStore(persistence, created.store).ok).toBe(true);
+
+    const reloaded = loadSavedContextPresetStore(persistence);
+    expect(findSavedContextPreset(reloaded, '沈砚审阅预设')?.fixedSegmentIds).toEqual(['viewpoint-full-card']);
+    const settings = resolveSavedPresetSettings(reloaded, '沈砚审阅预设', ['scene-card']);
+    expect(settings).toEqual({
+      ...settingsFromSavedPreset(preset),
+      excludedSegmentIds: ['surrounding-context', 'scene-card'],
+    });
+    const filteredLayerTexts = applyContextPresetToLayerTexts(layerTexts, {
+      selectedPresetName: settings.selectedPresetName,
+      excludedSegmentIds: settings.excludedSegmentIds,
+      excludedSourceLabels: [],
+    });
+    expect(filteredLayerTexts.appliedExclusions).toEqual(['layer-surrounding-context']);
+    expect(filteredLayerTexts.layerTexts.some((entry) => entry.layer === 'project-setting')).toBe(true);
+    expect(removeSavedContextPreset(reloaded, preset.presetId).ok).toBe(true);
   });
 });

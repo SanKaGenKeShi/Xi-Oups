@@ -1,0 +1,128 @@
+.xi-checkin-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.xi-checkin-advanced__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xi-checkin-advanced__title {
+  margin: 0;
+  font-size: var(--xi-font-size-title);
+  font-weight: 600;
+}
+
+.xi-checkin-advanced__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.xi-checkin-advanced__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+  background: var(--xi-surface-muted, #faf9f6);
+}
+
+.xi-checkin-advanced__metric-label {
+  font-size: var(--xi-font-size-compact);
+  opacity: 0.75;
+}
+
+.xi-checkin-advanced__metric-value {
+  font-size: var(--xi-font-size-title);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.xi-checkin-advanced__heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(53, 10px);
+  grid-auto-rows: 10px;
+  grid-auto-flow: column;
+  gap: 2px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.xi-checkin-advanced__heatmap-cell {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 2px;
+  background: var(--xi-surface-muted, #faf9f6);
+}
+
+.xi-checkin-advanced__heatmap-cell[data-level="1"] {
+  background: var(--xi-checkin-level-1, #cfe6de);
+  border-color: var(--xi-checkin-level-1, #cfe6de);
+}
+
+.xi-checkin-advanced__heatmap-cell[data-level="2"] {
+  background: var(--xi-checkin-level-2, #8dc4b4);
+  border-color: var(--xi-checkin-level-2, #8dc4b4);
+}
+
+.xi-checkin-advanced__heatmap-cell[data-level="3"] {
+  background: var(--xi-checkin-level-3, #4c9a84);
+  border-color: var(--xi-checkin-level-3, #4c9a84);
+}
+
+.xi-checkin-advanced__heatmap-cell[data-level="4"] {
+  background: var(--xi-checkin-level-4, #236b56);
+  border-color: var(--xi-checkin-level-4, #236b56);
+}
+
+.xi-checkin-advanced__heatmap-cell--outside {
+  visibility: hidden;
+}
+
+.xi-checkin-advanced__legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--xi-font-size-compact);
+  opacity: 0.8;
+}
+
+.xi-checkin-advanced__milestones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xi-checkin-advanced__milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--xi-border, #e0dcd2);
+  border-radius: 6px;
+  background: var(--xi-surface-muted, #faf9f6);
+}
+
+.xi-checkin-advanced__milestone--reached {
+  border-color: var(--xi-accent, #2f6f63);
+  background: var(--xi-checkin-level-1, #cfe6de);
+}
+
+.xi-checkin-advanced__milestone-label {
+  font-size: var(--xi-font-size-body);
+  font-weight: 600;
+}
+
+.xi-checkin-advanced__milestone-state {
+  font-size: var(--xi-font-size-compact);
+  opacity: 0.8;
+}

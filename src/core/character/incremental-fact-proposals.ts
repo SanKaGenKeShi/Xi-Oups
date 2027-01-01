@@ -1,38 +1,51 @@
 import { z } from "zod";
+import {
+  IncrementalFactKindSchema,
+  validateIncrementalFact,
+  type IncrementalFact,
+  type RejectionReasonCode,
+} from "../consistency/incremental-fact-validator";
 import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime/story-time-key";
 
 const StableIdSchema = z.uuidv7();
 const NonEmptyTextSchema = z.string().trim().min(1);
 
-export const IncrementalFactProposalKindSchema = z.enum([
-  "identity-addition",
-  "anchored-state-change",
-  "card-contradiction",
-]);
-export type IncrementalFactProposalKind = z.infer<typeof IncrementalFactProposalKindSchema>;
+export { IncrementalFactKindSchema };
+export type IncrementalFactProposalKind = z.infer<typeof IncrementalFactKindSchema>;
+
+export const ProposalEntityKindSchema = z.literal("character_card");
+export type ProposalEntityKind = z.infer<typeof ProposalEntityKindSchema>;
 
 export const NarrativeAnchorSchema = z.object({
-  sceneId: StableIdSchema,
+  sceneId: z.string().min(1),
   narrativeOrder: NarrativeOrderSchema,
   storyTimeKey: StoryTimeKeySchema.optional(),
   quote: z.string().prefault(""),
 });
 export type NarrativeAnchor = z.infer<typeof NarrativeAnchorSchema>;
 
+const PendingStatusSchema = z.literal("pending_confirmation").prefault("pending_confirmation");
+const NoSourceWriteSchema = z.literal(false).prefault(false);
+
 export const IdentityAdditionProposalSchema = z.object({
   proposalId: StableIdSchema,
   kind: z.literal("identity-addition"),
+  entityKind: ProposalEntityKindSchema.prefault("character_card"),
   characterId: StableIdSchema,
   field: NonEmptyTextSchema,
   proposedValue: NonEmptyTextSchema,
   evidenceQuote: z.string().prefault(""),
+  narrativeAnchor: NarrativeAnchorSchema.optional(),
   riskLevel: z.enum(["low", "high"]).prefault("high"),
+  status: PendingStatusSchema,
+  canWriteSourceOfTruth: NoSourceWriteSchema,
 });
 export type IdentityAdditionProposal = z.infer<typeof IdentityAdditionProposalSchema>;
 
 export const AnchoredStateChangeProposalSchema = z.object({
   proposalId: StableIdSchema,
   kind: z.literal("anchored-state-change"),
+  entityKind: ProposalEntityKindSchema.prefault("character_card"),
   characterId: StableIdSchema,
   eventType: z.enum([
     "injury",
@@ -47,18 +60,23 @@ export const AnchoredStateChangeProposalSchema = z.object({
   description: NonEmptyTextSchema,
   narrativeAnchor: NarrativeAnchorSchema,
   riskLevel: z.enum(["low", "high"]).prefault("high"),
+  status: PendingStatusSchema,
+  canWriteSourceOfTruth: NoSourceWriteSchema,
 });
 export type AnchoredStateChangeProposal = z.infer<typeof AnchoredStateChangeProposalSchema>;
 
 export const CardContradictionProposalSchema = z.object({
   proposalId: StableIdSchema,
   kind: z.literal("card-contradiction"),
+  entityKind: ProposalEntityKindSchema.prefault("character_card"),
   characterId: StableIdSchema,
   cardFieldPath: NonEmptyTextSchema,
   cardValue: z.string(),
   contradictingEvidence: NonEmptyTextSchema,
   narrativeAnchor: NarrativeAnchorSchema,
   riskLevel: z.enum(["low", "high"]).prefault("high"),
+  status: PendingStatusSchema,
+  canWriteSourceOfTruth: NoSourceWriteSchema,
 });
 export type CardContradictionProposal = z.infer<typeof CardContradictionProposalSchema>;
 
@@ -83,14 +101,30 @@ export type IncrementalFactProposalBatch = z.infer<typeof IncrementalFactProposa
 
 export type ProposalValidationResult =
   | { accepted: true; proposal: IncrementalFactProposal }
-  | { accepted: false; reasonCode: "behavior-generalization" | "missing-narrative-anchor" | "disallowed-kind"; reason: string };
+  | { accepted: false; reasonCode: RejectionReasonCode; reason: string };
 
-const GENERALIZATION_PATTERNS: readonly RegExp[] = [
-  /压力下|会摔杯|摔杯|习惯|总是|每次|一律|经常|平时|向来|一贯|凡是|遇到.*就|一.*就|行为模式|决策模式|口癖|习惯动作/,
-  /情绪反应|一被.*就|受到.*时会|感到.*时总|容易愤怒|容易紧张|情绪化|下意识.*反应/,
-  /口吻|语气|说话风格|用词层级|句式偏好|台词风格|语言习惯|说话方式|讲话方式|语气偏/,
-];
+function proposalClaimText(proposal: IncrementalFactProposal): string {
+  if (proposal.kind === "identity-addition") {
+    return `${proposal.field}：${proposal.proposedValue}`;
+  }
+  return proposal.kind === "anchored-state-change"
+    ? proposal.description
+    : proposal.contradictingEvidence;
+}
 
+function proposalAnchor(
+  proposal: IncrementalFactProposal,
+): IncrementalFact["narrativeAnchor"] {
+  const anchor =
+    proposal.kind === "identity-addition"
+      ? proposal.narrativeAnchor
+      : proposal.narrativeAnchor;
+  return anchor === undefined
+    ? undefined
+    : { sceneId: anchor.sceneId, narrativeOrder: anchor.narrativeOrder };
+}
+
+/** 提案与待确认队列共用 F2.12 闸门，避免两处各自维护放行类别与归纳禁用词。 */
 export function validateIncrementalFactProposal(
   candidate: unknown,
 ): ProposalValidationResult {
@@ -101,9 +135,7 @@ export function validateIncrementalFactProposal(
       candidate !== null &&
       "kind" in candidate &&
       typeof candidate.kind === "string" &&
-      !["identity-addition", "anchored-state-change", "card-contradiction"].includes(
-        candidate.kind,
-      )
+      !IncrementalFactKindSchema.safeParse(candidate.kind).success
     ) {
       return {
         accepted: false,
@@ -118,21 +150,27 @@ export function validateIncrementalFactProposal(
     };
   }
   const proposal = parsed.data;
-  const claimText =
-    proposal.kind === "identity-addition"
-      ? `${proposal.field}：${proposal.proposedValue}`
-      : proposal.kind === "anchored-state-change"
-        ? proposal.description
-        : proposal.contradictingEvidence;
-
-  for (const pattern of GENERALIZATION_PATTERNS) {
-    if (pattern.test(claimText)) {
-      return {
-        accepted: false,
-        reasonCode: "behavior-generalization",
-        reason: "拒绝性格、行为、情绪反应与口吻归纳，F2.12 只报三类客观事实",
-      };
-    }
+  const decision = validateIncrementalFact({
+    factId: proposal.proposalId,
+    kind: proposal.kind,
+    characterId: proposal.characterId,
+    claim: proposalClaimText(proposal),
+    narrativeAnchor: proposalAnchor(proposal),
+  });
+  if (decision.status === "reject") {
+    return { accepted: false, reasonCode: decision.reasonCode, reason: decision.reason };
   }
   return { accepted: true, proposal };
+}
+
+export function buildIncrementalFactFromProposal(
+  proposal: IncrementalFactProposal,
+): IncrementalFact {
+  return {
+    factId: proposal.proposalId,
+    kind: proposal.kind,
+    characterId: proposal.characterId,
+    claim: proposalClaimText(proposal),
+    narrativeAnchor: proposalAnchor(proposal),
+  };
 }

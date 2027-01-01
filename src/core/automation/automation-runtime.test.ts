@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  createAutomationTriggerState,
+  evaluateAutomationTrigger,
   evaluateAutonomyGate,
   planAutomationForEvent,
 } from "./automation-runtime";
 import { createInitialRuleState, type AutomationRule } from "./rule-state-machine";
+import { AutomationRuleSchema, type AutomationRule as ConfiguredAutomationRule } from "../ai/automation-rule";
 
 const chapterRule: AutomationRule = {
   ruleId: "rule-chapter-finished",
@@ -136,5 +139,98 @@ describe("自动化运行时求值入口", () => {
     expect(duplicate.state.firedIdempotencyKeys).toEqual([
       "project-xiopus:rule-chapter-finished:event-1",
     ]);
+  });
+
+  it("统一入口以可 JSON 持久化状态推进去抖与幂等，且写真源动作只进 writeGates", () => {
+    const configuredRules: readonly ConfiguredAutomationRule[] = [
+      AutomationRuleSchema.parse({
+        ruleId: "rule-shenyan",
+        projectId: "project-changan",
+        displayName: "沈砚完稿检查",
+        enabled: true,
+        minAutonomyLevel: "L3",
+        triggerEventType: "chapter_completed",
+        triggerProjectId: "project-changan",
+        debounceMs: 500,
+        taskSequence: [
+          {
+            stepId: "step-consistency",
+            kind: "consistency_check",
+            slotId: "long-form-review",
+            timeoutMs: 30000,
+            retryLimit: 2,
+          },
+        ],
+      }),
+    ];
+    const l0 = evaluateAutomationTrigger(
+      {
+        eventId: "event-沈砚-01",
+        projectId: "project-changan",
+        eventType: "chapter_completed",
+        occurredAtMs: 1000,
+        nowMs: 2000,
+        autonomyLevel: "L0",
+        rules: [],
+        state: createAutomationTriggerState(),
+      },
+      configuredRules,
+    );
+    expect(l0.candidates).toEqual([]);
+    expect(l0.writeGates).toEqual([]);
+    expect(l0.skipped[0].reason).toContain("L0");
+
+    const pending = evaluateAutomationTrigger(
+      {
+        eventId: "event-沈砚-01",
+        projectId: "project-changan",
+        eventType: "chapter_completed",
+        occurredAtMs: 1000,
+        nowMs: 1200,
+        autonomyLevel: "L3",
+        rules: [],
+        state: createAutomationTriggerState(),
+      },
+      configuredRules,
+    );
+    expect(pending.candidates).toEqual([]);
+    expect(pending.state.pendingDebounceByKey).toEqual({
+      "project-changan:rule-shenyan:event-沈砚-01": 1000,
+    });
+
+    const persistedState = JSON.parse(JSON.stringify(pending.state));
+    const fired = evaluateAutomationTrigger(
+      {
+        eventId: "event-沈砚-01",
+        projectId: "project-changan",
+        eventType: "chapter_completed",
+        occurredAtMs: 1000,
+        nowMs: 2000,
+        autonomyLevel: "L3",
+        rules: [],
+        state: persistedState,
+      },
+      configuredRules,
+    );
+    expect(fired.candidates.map((candidate) => candidate.kind)).toEqual(["consistency_check"]);
+    expect(fired.candidates.every((candidate) => candidate.targetQueue === "review_queue")).toBe(true);
+    expect(fired.writeGates.map((gate) => gate.kind)).toEqual(["manuscript_write", "card_write"]);
+    expect(fired.state.seenIdempotencyKeys).toEqual(["project-changan:rule-shenyan:event-沈砚-01"]);
+
+    const duplicate = evaluateAutomationTrigger(
+      {
+        eventId: "event-沈砚-01",
+        projectId: "project-changan",
+        eventType: "chapter_completed",
+        occurredAtMs: 1000,
+        nowMs: 3000,
+        autonomyLevel: "L3",
+        rules: [],
+        state: JSON.parse(JSON.stringify(fired.state)),
+      },
+      configuredRules,
+    );
+    expect(duplicate.candidates).toEqual([]);
+    expect(duplicate.skipped[0].reason).toContain("幂等键");
   });
 });

@@ -38,8 +38,43 @@ export const ContextPresetStoreSchema = z.strictObject({
 export type ContextPresetStore = z.infer<typeof ContextPresetStoreSchema>;
 
 export type ContextPresetStoreResult =
-  | { ok: true; store: ContextPresetStore }
-  | { ok: false; reason: "duplicate_preset_name" | "invalid_preset" };
+  | { ok: true; store: ContextPresetStore; preset?: ContextPreset }
+  | { ok: false; reason: "duplicate_preset_name" | "invalid_preset" | "preset_not_found" };
+
+export type ContextPresetPersistence = {
+  readonly load: () => ContextPresetStore;
+  readonly save: (store: ContextPresetStore) => void;
+};
+
+/**
+ * 已保存预设经注入的 load/save 读写，核心层不接触平台 API；
+ * 传入非法持久化内容时回退空仓库，避免坏数据卡住编辑界面。
+ */
+export function loadContextPresetStore(
+  persistence: Pick<ContextPresetPersistence, "load">,
+): ContextPresetStore {
+  const parsed = ContextPresetStoreSchema.safeParse(persistence.load());
+  return parsed.success ? parsed.data : createEmptyContextPresetStore();
+}
+
+export function saveContextPresetStore(
+  persistence: Pick<ContextPresetPersistence, "save">,
+  store: ContextPresetStore,
+): ContextPresetStoreResult {
+  const parsed = ContextPresetStoreSchema.safeParse(store);
+  if (!parsed.success) {
+    return { ok: false, reason: "invalid_preset" };
+  }
+  persistence.save(parsed.data);
+  return { ok: true, store: parsed.data };
+}
+
+export function selectContextPresetByName(
+  store: ContextPresetStore,
+  presetName: string,
+): ContextPreset | undefined {
+  return store.presets.find((preset) => preset.name === presetName);
+}
 
 export function createEmptyContextPresetStore(): ContextPresetStore {
   return ContextPresetStoreSchema.parse({ presets: [] });

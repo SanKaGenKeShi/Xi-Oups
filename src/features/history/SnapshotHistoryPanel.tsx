@@ -23,6 +23,7 @@ export interface SnapshotHistoryPanelProps {
   readonly onRestoreSnapshot: (snapshotId: string) => void;
   readonly onBeforeRestoreBackup?: (snapshotId: string) => void;
   readonly retentionPolicy?: SnapshotRetentionPolicy;
+  readonly onRetentionPolicyChange?: (policy: SnapshotRetentionPolicy) => void;
   readonly onApplyRetentionPolicy?: (snapshotIds: readonly string[]) => void;
   readonly onArchiveCardSnapshot?: () => void;
   readonly onRestoreCardSnapshot?: (manifestHash: string) => void;
@@ -40,6 +41,7 @@ export function SnapshotHistoryPanel({
   onRestoreSnapshot,
   onBeforeRestoreBackup,
   retentionPolicy = DEFAULT_SNAPSHOT_RETENTION_POLICY,
+  onRetentionPolicyChange,
   onApplyRetentionPolicy,
   onArchiveCardSnapshot,
   onRestoreCardSnapshot,
@@ -131,6 +133,51 @@ export function SnapshotHistoryPanel({
             <p className="history-ui__meta">
               清理只给出候选快照 ID，绝不静默删除；须由父层确认后调用落盘命令。锁定快照与回退前留档始终保留。
             </p>
+            <div className="history-ui__row">
+              <label>
+                每场景上限
+                <input
+                  type="number"
+                  aria-label="每场景快照上限"
+                  min={1}
+                  max={200}
+                  value={retentionPolicy.maxCountPerScene}
+                  disabled={disabled || onRetentionPolicyChange === undefined}
+                  onChange={(event) => {
+                    const maxCountPerScene = Number(event.target.value);
+                    if (Number.isInteger(maxCountPerScene) && maxCountPerScene >= 1 && maxCountPerScene <= 200) {
+                      onRetentionPolicyChange?.({ ...retentionPolicy, maxCountPerScene });
+                    }
+                  }}
+                />
+              </label>
+              <label>
+                保留天数
+                <input
+                  type="number"
+                  aria-label="快照保留天数"
+                  min={1}
+                  max={3650}
+                  value={retentionPolicy.retainDays}
+                  disabled={disabled || onRetentionPolicyChange === undefined}
+                  onChange={(event) => {
+                    const retainDays = Number(event.target.value);
+                    if (Number.isInteger(retainDays) && retainDays >= 1 && retainDays <= 3650) {
+                      onRetentionPolicyChange?.({ ...retentionPolicy, retainDays });
+                    }
+                  }}
+                />
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={retentionPolicy.keepLocked}
+                  disabled={disabled || onRetentionPolicyChange === undefined}
+                  onChange={(event) => onRetentionPolicyChange?.({ ...retentionPolicy, keepLocked: event.target.checked })}
+                />
+                保护锁定快照
+              </label>
+            </div>
             <button
               type="button"
               disabled={disabled || onApplyRetentionPolicy === undefined || candidateSnapshots.length === 0}

@@ -21,10 +21,13 @@ import {
 import type { SaveStatus } from '../app-state/store-types';
 import { classifyScreenplayLine } from '../../core/manuscript/line-classifier';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
-import { calculateSceneDuration } from '../../core/manuscript/screenplay-duration';
+import { calculateSceneDuration, calculateScriptDuration, type SceneTextInput } from '../../core/manuscript/screenplay-duration';
+import type { ViewpointViolation } from '../editor-infra/viewpoint-diagnostics';
 import {
   formatDurationSummary,
   formatHeadingIssueMessages,
+  formatScriptDurationSummary,
+  formatViewpointViolationNotice,
   resolveSearchNarrativeRange,
   saveStatusLabel,
   WRITING_MODE_LABELS,
@@ -45,6 +48,8 @@ export interface EditorPanelProps {
   readonly focusMode?: boolean;
   readonly mentionEntries?: readonly MentionEntry[];
   readonly searchRangeDecorations?: DecorationSet;
+  readonly viewpointViolations?: readonly ViewpointViolation[];
+  readonly scriptSceneInputs?: readonly SceneTextInput[];
   readonly appearance?: EditorAppearanceSettings;
   readonly comparisonText?: string;
   readonly comparisonSourceText?: string;
@@ -68,8 +73,9 @@ export interface EditorPanelProps {
 }
 
 const setSearchRangeDecorations = StateEffect.define<DecorationSet>();
+const setViewpointViolationDecorations = StateEffect.define<DecorationSet>();
 
-// 检索范围装饰按 UTF-16 偏移映射；文档变化时清空，避免高亮错位改写真源文本。
+// 只读诊断装饰按 UTF-16 偏移映射；文档变化时清空，绝不回写正文真源。
 const searchRangeDecorationField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(decorations, transaction) {
@@ -84,6 +90,61 @@ const searchRangeDecorationField = StateField.define<DecorationSet>({
 });
 
 const searchRangeExtension = [searchRangeDecorationField];
+
+const viewpointViolationDecorationField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setViewpointViolationDecorations)) {
+        return effect.value;
+      }
+    }
+    return transaction.docChanged ? Decoration.none : decorations.map(transaction.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const viewpointViolationExtension = [viewpointViolationDecorationField];
+
+const viewpointViolationMark = Decoration.mark({
+  class: 'xi-feature-editor__viewpoint-violation',
+  attributes: { 'data-viewpoint-violation': 'true' },
+});
+
+const viewpointViolationLine = Decoration.line({
+  class: 'xi-feature-editor__viewpoint-violation-line',
+});
+
+function buildViewpointViolationDecorations(
+  documentText: string,
+  violations: readonly ViewpointViolation[],
+): DecorationSet {
+  if (violations.length === 0) {
+    return Decoration.none;
+  }
+  const ranges: { readonly from: number; readonly to: number; readonly decoration: Decoration }[] = [];
+  const lineStarts = [0];
+  for (let offset = 0; offset < documentText.length; offset += 1) {
+    if (documentText[offset] === '\n') {
+      lineStarts.push(offset + 1);
+    }
+  }
+  const markedLines = new Set<number>();
+  for (const violation of violations) {
+    const from = Math.max(0, Math.min(violation.from, documentText.length));
+    const to = Math.max(from, Math.min(violation.to, documentText.length));
+    const lineStart = lineStarts[Math.max(0, violation.lineNumber - 1)] ?? 0;
+    if (!markedLines.has(lineStart)) {
+      markedLines.add(lineStart);
+      ranges.push({ from: lineStart, to: lineStart, decoration: viewpointViolationLine });
+    }
+    if (to > from) {
+      ranges.push({ from, to, decoration: viewpointViolationMark });
+    }
+  }
+  ranges.sort((left, right) => left.from - right.from || left.to - right.to);
+  return Decoration.set(ranges.map((range) => range.decoration.range(range.from, range.to)), true);
+}
 
 interface FormatBuildResult {
   readonly extensions: Extension[];
@@ -146,6 +207,8 @@ export function EditorPanel({
   focusMode = false,
   mentionEntries,
   searchRangeDecorations,
+  viewpointViolations = [],
+  scriptSceneInputs,
   appearance,
   comparisonText,
   comparisonSourceText,
@@ -241,6 +304,7 @@ export function EditorPanel({
       formatting: false,
       extraExtensions: [
         ...searchRangeExtension,
+        ...viewpointViolationExtension,
         screenplayFormatCompartmentRef.current.of(
           initialFormat.screenplayFormatActive
             ? createScreenplayFormatExtension({ preset: initialConfig.formatPreset })
@@ -284,6 +348,18 @@ export function EditorPanel({
       effects: setSearchRangeDecorations.of(searchRangeDecorations ?? Decoration.none),
     });
   }, [searchRangeDecorations]);
+
+  useEffect(() => {
+    const handle = editorHandleRef.current;
+    if (handle === null) {
+      return;
+    }
+    handle.editorView.dispatch({
+      effects: setViewpointViolationDecorations.of(
+        buildViewpointViolationDecorations(handle.editorView.state.doc.toString(), viewpointViolations),
+      ),
+    });
+  }, [viewpointViolations, sceneText]);
 
   useEffect(() => {
     const handle = editorHandleRef.current;
@@ -392,6 +468,26 @@ export function EditorPanel({
   const headingDuplicateMessages = formatState.numberingReport.duplicateLocations.map((notice) => notice.message);
   const hasHeadingReminders = writingMode === 'screenplay' && (headingMessages.length > 0 || headingDuplicateMessages.length > 0);
   const durationSummary = formatDurationSummary(duration.pages, duration.minutes, formatPreset.displayName);
+  const scriptDurationSummary = writingMode === 'screenplay' && scriptSceneInputs !== undefined
+    ? formatScriptDurationSummary(
+        duration.minutes,
+        calculateScriptDuration(
+          scriptSceneInputs.map((input) => (
+            input.sceneId === (sceneId ?? 'current')
+              ? { ...input, text: sceneText }
+              : input
+          )),
+          formatPreset,
+          { classifyLine: (line, previousElementId) => {
+            if (line.trim().length === 0) {
+              return 'blank';
+            }
+            return classifyScreenplayLine(line, previousElementId, formatPreset);
+          } },
+        ).minutes,
+        formatPreset.displayName,
+      )
+    : null;
 
   return (
     <section
@@ -448,6 +544,11 @@ export function EditorPanel({
         {writingMode === 'screenplay' && (
           <span className="xi-feature-badge xi-numeric" role="status" aria-label="单场时长与页数估算">
             {durationSummary}
+          </span>
+        )}
+        {scriptDurationSummary !== null && (
+          <span className="xi-feature-badge xi-numeric" role="status" aria-label="当前场景与剧本总时长">
+            {scriptDurationSummary}
           </span>
         )}
 
@@ -521,6 +622,13 @@ export function EditorPanel({
               一键重排地点
             </button>
           )}
+        </div>
+      )}
+
+      {viewpointViolations.length > 0 && (
+        <div className="xi-feature-toolbar xi-feature-editor__auxiliary" role="status" aria-label="视角越界只读提示">
+          <strong>视角越界只读提示（{viewpointViolations.length} 条，不改写正文）</strong>
+          <pre>{viewpointViolations.map(formatViewpointViolationNotice).join('\n')}</pre>
         </div>
       )}
 

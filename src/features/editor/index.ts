@@ -7,6 +7,8 @@ export {
   describeKeymapConflicts,
   formatDurationSummary,
   formatHeadingIssueMessages,
+  formatScriptDurationSummary,
+  formatViewpointViolationNotice,
   saveStatusLabel,
 } from './editor-ui';
 export type {

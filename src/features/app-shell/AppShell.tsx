@@ -16,13 +16,15 @@ import type { StoryTimeKey } from '../../core/storytime/story-time-key';
 import type { StoryTimeResolutionContext } from '../../core/workspace/dual-view';
 import type { NodeStatus, StructureNode } from '../../core/workspace/project-model';
 import { useWorkspaceStore, type WorkspaceStore } from '../app-state/workspace-store';
-import type { PanelVisibility, SaveStatus as StoreSaveStatus, ThemeName } from '../app-state/store-types';
+import type { PanelCollapsed, PanelVisibility, SaveStatus as StoreSaveStatus, ThemeName } from '../app-state/store-types';
 import { AiAssistantPanel, AutomationRulePanel, ContextPreviewPane, PromptTemplatePanel } from '../ai';
 import { CardImportExportPanel } from '../characters/CardImportExportPanel';
 import { CharacterCardPanel } from '../characters';
 import type { CharacterCardChange } from '../characters/CharacterCardEditor';
 import { EditorPanel } from '../editor';
 import type { EditorAppearanceSettings, MentionEntry } from '../editor-infra';
+import type { ViewpointViolation } from '../editor-infra/viewpoint-diagnostics';
+import type { SceneTextInput } from '../../core/manuscript/screenplay-duration';
 import type { EditorWritingMode, KeymapBindingView } from '../editor/editor-ui';
 import { ExportPanel } from '../export';
 import { HistoryPanel } from '../history';
@@ -184,6 +186,8 @@ export interface AppShellProps {
   readonly viewContent?: Partial<Record<ShellViewId, ReactNode>>;
   readonly mentionEntries?: readonly MentionEntry[];
   readonly searchRangeDecorations?: DecorationSet;
+  readonly viewpointViolations?: readonly ViewpointViolation[];
+  readonly scriptSceneInputs?: readonly SceneTextInput[];
   readonly editorAppearance?: EditorAppearanceSettings;
   readonly onSaveStructure?: (nodes: readonly StructureNode[]) => void | Promise<void>;
   readonly onReorderDuplicateLocations?: () => void;
@@ -193,6 +197,11 @@ export interface AppShellProps {
   readonly onLocateIssue?: (location: IssueLocationPayload) => void;
   readonly globalRenameTexts?: readonly { readonly label: string; readonly text: string }[];
   readonly onRequestGlobalRename?: (characterId: string, nextCanonicalName: string) => void;
+  readonly onRequestGlobalRenameWithAlias?: (
+    characterId: string,
+    nextCanonicalName: string,
+    includeOldNameAsAlias: boolean,
+  ) => void;
   readonly onCreateFromTemplate?: (
     templateKind: import('../characters/character-card-hub').CharacterTemplateKind,
     displayName: string,
@@ -231,6 +240,9 @@ export interface AppShellProps {
   readonly settingNetworkMaxNodes?: number;
   readonly settingNetworkShowMiniMap?: boolean;
   readonly onSelectSettingEntity?: (entityId: string) => void;
+  readonly leftCollapsed?: boolean;
+  readonly rightCollapsed?: boolean;
+  readonly onTogglePanelCollapsed?: (side: keyof PanelCollapsed, collapsed: boolean) => void;
   readonly draftRecoveryNotice?: string | null;
   readonly draftRecoveryCandidates?: readonly DraftRecoveryCandidatePayload[];
   readonly onInspectDraftRecovery?: (candidate: DraftRecoveryCandidatePayload) => void;
@@ -377,6 +389,8 @@ export function AppShell({
   viewContent,
   mentionEntries,
   searchRangeDecorations,
+  viewpointViolations,
+  scriptSceneInputs,
   editorAppearance,
   onSaveStructure,
   onReorderDuplicateLocations,
@@ -386,6 +400,7 @@ export function AppShell({
   onLocateIssue,
   globalRenameTexts,
   onRequestGlobalRename,
+  onRequestGlobalRenameWithAlias,
   onCreateFromTemplate,
   onDeriveCharacter,
   appearanceRowsByCharacter,
@@ -401,6 +416,9 @@ export function AppShell({
   onInspectDraftRecovery,
   onClearDraftMarker,
   onRestoreDraftSnapshot,
+  leftCollapsed = workspaceStore.panelCollapsed.left,
+  rightCollapsed = workspaceStore.panelCollapsed.right,
+  onTogglePanelCollapsed,
 }: AppShellProps) {
   // 结构持久化与快照读取由调用方持有真源；AppShell 只透传回调，不缓存第二份结构或快照列表。
   void onListSnapshots;
@@ -416,8 +434,8 @@ export function AppShell({
   const handleBatchSaveStructure = (updatedNodes: readonly StructureNode[]) => {
     void onSaveStructure?.(updatedNodes);
   };
-  const [isLeftCollapsed, setIsLeftCollapsed] = useState(false);
-  const [isRightCollapsed, setIsRightCollapsed] = useState(false);
+  const isLeftCollapsed = leftCollapsed;
+  const isRightCollapsed = rightCollapsed;
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(themeMode ?? workspaceStore.themeName);
   const [activeView, setActiveView] = useState<ShellViewId>(initialView);
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>('characters');
@@ -512,6 +530,7 @@ export function AppShell({
           currentNarrativeOrder={selectedSceneNarrativeOrder}
           globalRenameTexts={globalRenameTexts}
           onRequestGlobalRename={onRequestGlobalRename}
+          onRequestGlobalRenameWithAlias={onRequestGlobalRenameWithAlias}
           onCreateFromTemplate={onCreateFromTemplate}
           onDeriveCharacter={onDeriveCharacter}
           appearanceRowsByCharacter={appearanceRowsByCharacter}
@@ -700,6 +719,7 @@ export function AppShell({
               currentNarrativeOrder={selectedSceneNarrativeOrder}
               globalRenameTexts={globalRenameTexts}
               onRequestGlobalRename={onRequestGlobalRename}
+              onRequestGlobalRenameWithAlias={onRequestGlobalRenameWithAlias}
               onCreateFromTemplate={onCreateFromTemplate}
               onDeriveCharacter={onDeriveCharacter}
               appearanceRowsByCharacter={appearanceRowsByCharacter}
@@ -766,6 +786,12 @@ export function AppShell({
                 onCreateTerm={world?.onCreateTerm}
                 onUpdateTerm={world?.onUpdateTerm}
                 onDeleteTerm={world?.onDeleteTerm}
+                locationCards={world?.locationCards}
+                onCreateLocationFromDraft={world?.onCreateLocationFromDraft}
+                locationDraftContext={world?.locationDraftContext}
+                onCaptureScrapbookEntry={world?.onCaptureScrapbookEntry}
+                scrapbookCaptureContext={world?.scrapbookCaptureContext}
+                onScrapbookDraftChange={world?.onScrapbookDraftChange}
               />
             )}
             {activeWorldTab === 'items' && (
@@ -861,6 +887,12 @@ export function AppShell({
                 onAcceptFact={review?.onAcceptFact ?? (() => {})}
                 onRejectFact={review?.onRejectFact ?? (() => {})}
                 onBatchApproveLowRisk={review?.onBatchApproveLowRisk ?? (() => {})}
+                onAcceptSummary={review?.onAcceptSummary}
+                onRejectSummary={review?.onRejectSummary}
+                onAcceptActTitle={review?.onAcceptActTitle}
+                onRejectActTitle={review?.onRejectActTitle}
+                onAcceptIdentityFact={review?.onAcceptIdentityFact}
+                onRejectIdentityFact={review?.onRejectIdentityFact}
               />
             )}
             {activeReviewTab === 'report' && (
@@ -1036,7 +1068,10 @@ export function AppShell({
             type="button"
             aria-label={isLeftCollapsed ? '展开结构树' : '折叠结构树'}
             aria-expanded={!isLeftCollapsed}
-            onClick={() => setIsLeftCollapsed(!isLeftCollapsed)}
+            onClick={() => {
+              workspaceStore.setPanelCollapsed('left', !isLeftCollapsed);
+              onTogglePanelCollapsed?.('left', !isLeftCollapsed);
+            }}
           >
             {isLeftCollapsed ? '展开结构树' : '折叠结构树'}
           </button>
@@ -1060,7 +1095,10 @@ export function AppShell({
             type="button"
             aria-label={isRightCollapsed ? '展开侧栏' : '折叠侧栏'}
             aria-expanded={!isRightCollapsed}
-            onClick={() => setIsRightCollapsed(!isRightCollapsed)}
+            onClick={() => {
+              workspaceStore.setPanelCollapsed('right', !isRightCollapsed);
+              onTogglePanelCollapsed?.('right', !isRightCollapsed);
+            }}
           >
             {isRightCollapsed ? '展开侧栏' : '折叠侧栏'}
           </button>
@@ -1193,6 +1231,8 @@ export function AppShell({
                 focusMode={isFocusMode}
                 mentionEntries={mentionEntries}
                 searchRangeDecorations={searchRangeDecorations}
+                viewpointViolations={viewpointViolations}
+                scriptSceneInputs={scriptSceneInputs}
                 appearance={editorAppearance}
                 pomodoroEnabled={pomodoroEnabled}
                 typewriterScrollEnabled={typewriterScrollEnabled}

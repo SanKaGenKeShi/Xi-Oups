@@ -149,3 +149,31 @@
   border-color: #f87171;
   color: #991b1b;
 }
+
+.xi-duration-axis-panel__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 8px 10px;
+  border: 1px solid var(--xi-border, #e3e0d8);
+  border-radius: 6px;
+  font-size: var(--xi-font-size-compact);
+}
+
+.xi-duration-axis-panel__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--xi-font-size-compact);
+}
+
+.xi-duration-axis-panel__table th,
+.xi-duration-axis-panel__table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--xi-border, #e3e0d8);
+  text-align: left;
+}
+
+.xi-duration-axis-panel__table th {
+  color: var(--xi-text-muted, #6b7280);
+  font-weight: 600;
+}

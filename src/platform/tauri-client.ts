@@ -1,8 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { z } from 'zod';
 import {
   COMMAND_ARGS_SCHEMAS,
   COMMAND_RESULT_SCHEMAS,
+  EXTERNAL_SCENE_CHANGE_EVENT_NAME,
+  ExternalSceneChangeEventSchema,
+  type ExternalSceneChangeEvent,
   type PlatformCommandCall,
   type PlatformCommandName,
 } from './commands';
@@ -128,3 +132,14 @@ export const platformClient = {
   testProviderConnection: (args: PlatformCommandCall['test_provider_connection']['args']) =>
     invokePlatformCommand('test_provider_connection', args),
 };
+
+export async function listenExternalSceneChanges(
+  onEvent: (event: ExternalSceneChangeEvent) => void,
+): Promise<UnlistenFn> {
+  return listen(EXTERNAL_SCENE_CHANGE_EVENT_NAME, (incoming) => {
+    const parsed = ExternalSceneChangeEventSchema.safeParse(incoming.payload);
+    if (parsed.success) {
+      onEvent(parsed.data);
+    }
+  });
+}

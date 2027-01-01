@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -39,9 +39,29 @@ pub struct ExternalSceneChangeEvent {
 pub struct ExternalWatchHandle {
     stop_flag: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    expected_hashes: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl ExternalWatchHandle {
+    /// 应用自身保存后同步基线哈希，避免把自身写入误报为外部冲突。
+    pub fn update_expected_hash(&self, relative_path: &str, content_hash: String) {
+        self.expected_hashes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(relative_path.to_string(), content_hash);
+    }
+
+    pub fn remove_expected_hash(&self, relative_path: &str) {
+        self.expected_hashes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(relative_path);
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stop_flag.load(Ordering::Relaxed)
+    }
+
     /// Drop 也调用 stop，防止后台线程泄漏。
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
@@ -148,9 +168,15 @@ pub fn start_external_watch_with_interval(
 ) -> ExternalWatchHandle {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let worker_stop_flag = Arc::clone(&stop_flag);
+    let expected_hashes = Arc::new(Mutex::new(expected_hashes));
+    let worker_expected_hashes = Arc::clone(&expected_hashes);
     let worker = thread::spawn(move || {
         while !worker_stop_flag.load(Ordering::Relaxed) {
-            match poll_external_scene_changes(&project_directory, &expected_hashes) {
+            let baseline = worker_expected_hashes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            match poll_external_scene_changes(&project_directory, &baseline) {
                 Ok(events) => {
                     for event in events {
                         if worker_stop_flag.load(Ordering::Relaxed) {
@@ -169,6 +195,7 @@ pub fn start_external_watch_with_interval(
     ExternalWatchHandle {
         stop_flag,
         worker: Some(worker),
+        expected_hashes,
     }
 }
 
@@ -271,6 +298,46 @@ mod tests {
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].status, ExternalSceneChangeKind::Modified);
         assert_eq!(captured[0].relative_path, relative_path);
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn baseline_updates_suppress_self_writes_and_watch_handle_reports_stop() {
+        let (parent, project_directory) = initialize_test_project("baseline-update");
+        let relative_path = "scenes/0003-沈砚·夜谈.md";
+        let original = "第一版正文";
+        files::write_scene_text(&project_directory, relative_path, original).unwrap();
+        let mut expected_hashes = BTreeMap::new();
+        expected_hashes.insert(relative_path.to_string(), db::sha256_hex(original.as_bytes()));
+
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let observed_writer = Arc::clone(&observed);
+        let mut handle = start_external_watch_with_interval(
+            project_directory.clone(),
+            expected_hashes,
+            Duration::from_millis(20),
+            move |event| observed_writer.lock().unwrap().push(event),
+        );
+        assert!(!handle.is_stopped());
+
+        for revision in ["应用自身第一次保存", "应用自身第二次保存"] {
+            files::write_scene_text(&project_directory, relative_path, revision).unwrap();
+            handle.update_expected_hash(relative_path, db::sha256_hex(revision.as_bytes()));
+        }
+        thread::sleep(Duration::from_millis(120));
+        assert!(observed.lock().unwrap().is_empty(), "self writes must not emit events");
+
+        files::write_scene_text(&project_directory, relative_path, "外部编辑器改写").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if !observed.lock().unwrap().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        handle.stop();
+        assert!(handle.is_stopped());
+        assert_eq!(observed.lock().unwrap().len(), 1);
         fs::remove_dir_all(parent).unwrap();
     }
 }

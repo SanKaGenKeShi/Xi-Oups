@@ -63,8 +63,17 @@ struct ProjectSummaryPayload {
     default_format_preset_id: String,
 }
 
-#[tauri::command]
-fn create_project(title: String, creation_mode: String, parent_directory: String, default_format_preset_id: Option<String>) -> Result<ProjectSummaryPayload, String> {
+fn create_project_with_root(
+    parent_directory: &str,
+    title: String,
+    creation_mode: String,
+    default_format_preset_id: Option<String>,
+) -> Result<ProjectSummaryPayload, String> {
+    let resolved_parent = if parent_directory.trim().is_empty() {
+        app_data_directory().join("projects")
+    } else {
+        std::path::PathBuf::from(parent_directory)
+    };
     let directory_name = format!("xiopus-{}", db::new_stable_id());
     let project_id = db::new_stable_id();
     let metadata = files::ProjectMetadataFile {
@@ -75,7 +84,7 @@ fn create_project(title: String, creation_mode: String, parent_directory: String
         ..Default::default()
     };
     let project_directory = files::initialize_project_layout(
-        std::path::Path::new(&parent_directory),
+        &resolved_parent,
         &directory_name,
         &metadata,
     )
@@ -97,6 +106,27 @@ fn create_project(title: String, creation_mode: String, parent_directory: String
         project_directory: project_directory.to_string_lossy().into_owned(),
         default_format_preset_id: metadata.default_format_preset_id,
     })
+}
+
+#[tauri::command]
+fn create_project(
+    state: tauri::State<'_, commands::CommandState>,
+    title: String,
+    creation_mode: String,
+    parent_directory: String,
+    default_format_preset_id: Option<String>,
+) -> Result<ProjectSummaryPayload, String> {
+    let resolved_parent = if parent_directory.trim().is_empty() {
+        state.default_projects_root()
+    } else {
+        std::path::PathBuf::from(&parent_directory)
+    };
+    create_project_with_root(
+        &resolved_parent.to_string_lossy(),
+        title,
+        creation_mode,
+        default_format_preset_id,
+    )
 }
 
 #[tauri::command]
@@ -142,8 +172,8 @@ fn clear_dirty_marker(scene_relative_path: String) -> Result<bool, String> {
         .map_err(|cause| cause.to_string())
 }
 
-#[tauri::command]
-fn save_scene_text(
+fn save_scene_text_with_state(
+    state: &commands::CommandState,
     project_directory: String,
     project_id: String,
     scene_id: String,
@@ -174,6 +204,7 @@ fn save_scene_text(
             std::fs::remove_file(&scene_path).map_err(|cause| cause.to_string())?;
         }
         clear_dirty_marker_safely(&scene_relative_path);
+        state.update_external_watch_baseline(directory, &scene_relative_path, None);
         return Ok(content_hash);
     }
     // Source text is committed atomically first; the short DB transaction never wraps AI calls.
@@ -198,7 +229,27 @@ fn save_scene_text(
     .map_err(|cause| cause.to_string())?;
     transaction.commit().map_err(|cause| cause.to_string())?;
     write_dirty_marker_safely(&project_id, &scene_relative_path, &content_hash);
+    state.update_external_watch_baseline(directory, &scene_relative_path, Some(&content_hash));
     Ok(content_hash)
+}
+
+#[tauri::command]
+fn save_scene_text(
+    state: tauri::State<'_, commands::CommandState>,
+    project_directory: String,
+    project_id: String,
+    scene_id: String,
+    scene_relative_path: String,
+    text: String,
+) -> Result<String, String> {
+    save_scene_text_with_state(
+        &state,
+        project_directory,
+        project_id,
+        scene_id,
+        scene_relative_path,
+        text,
+    )
 }
 
 #[tauri::command]
@@ -419,23 +470,12 @@ fn apply_snapshot_retention_policy(
         keep_daily: retain_days.unwrap_or(7) as usize,
         keep_weekly: retain_days.unwrap_or(7) as usize / 7,
     };
-    let before: i64 = connection
-        .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
-        .map_err(|cause| cause.to_string())?;
     let report = snapshot::apply_retention_policy(&mut connection, &project_directory, &policy)
         .map_err(|cause| cause.to_string())?;
-    if keep_locked == Some(false) {
-        connection
-            .execute(
-                "UPDATE snapshots SET is_locked = 0 WHERE project_id = ?1 AND reason = 'before_restore'",
-                [&project_id],
-            )
-            .map_err(|cause| cause.to_string())?;
-    }
     let remaining: i64 = connection
         .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
         .map_err(|cause| cause.to_string())?;
-    let _ = before;
+    let _ = keep_locked;
     Ok(RetentionReportPayload {
         removed_count: report.deleted_snapshot_ids.len(),
         remaining_count: remaining as usize,
@@ -505,6 +545,48 @@ fn restore_card_snapshot(
     })
 }
 
+fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
+    use tauri::{Emitter, Manager};
+
+    let Some(state) = app_handle.try_state::<commands::CommandState>() else {
+        return;
+    };
+    for project_directory in commands::candidate_project_directories().into_values() {
+        let baseline = state.scene_hash_baseline(&project_directory);
+        let event_handle = app_handle.clone();
+        let watch_handle = external_watch::start_external_watch(
+            project_directory.clone(),
+            baseline,
+            move |event| {
+                // 只写脱敏后的路径与状态并 emit；外部变更的正文确认与回退由人工裁决。
+                let status_label = match event.status {
+                    external_watch::ExternalSceneChangeKind::Unchanged => "unchanged",
+                    external_watch::ExternalSceneChangeKind::Modified => "modified",
+                    external_watch::ExternalSceneChangeKind::Missing => "missing",
+                };
+                tracing::warn!(
+                    external_change = status_label,
+                    relative_path = %logging::redact_sensitive_text(&event.relative_path),
+                    "external scene change detected"
+                );
+                let _ = event_handle.emit(
+                    commands::EXTERNAL_SCENE_CHANGE_EVENT_NAME,
+                    event,
+                );
+            },
+        );
+        state.register_external_watch(project_directory, watch_handle);
+    }
+}
+
+fn stop_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+
+    if let Some(state) = app_handle.try_state::<commands::CommandState>() {
+        state.stop_external_watches();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let log_directory = std::env::var("XIOPUS_DATA_DIR")
@@ -523,6 +605,16 @@ pub fn run() {
     }
     app_builder
         .manage(commands::CommandState::default())
+        .setup(|app| {
+            start_external_watches_for_app(app.handle());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                stop_external_watches_for_app(window.app_handle());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             check_backend_connection,
             fetch_sqlite_compile_options,
@@ -577,6 +669,21 @@ mod tests {
     use std::fs;
 
     static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn with_isolated_data_dir(label: &str, action: impl FnOnce(&std::path::Path)) {
+        let data_directory = std::env::temp_dir().join(format!(
+            "xiopus-lib-data-{}-{label}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action(&data_directory)));
+        unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
+        fs::remove_dir_all(&data_directory).unwrap();
+        if let Err(cause) = outcome {
+            std::panic::resume_unwind(cause);
+        }
+    }
 
     #[test]
     fn bundled_sqlite_has_fts5() {
@@ -652,10 +759,10 @@ mod tests {
             db::new_stable_id()
         ));
         fs::create_dir_all(&parent).unwrap();
-        let created = create_project(
+        let created = create_project_with_root(
+            &parent.to_string_lossy(),
             "长夜·作品预设".to_string(),
             "screenplay".to_string(),
-            parent.to_string_lossy().into_owned(),
             Some("stage-play".to_string()),
         )
         .unwrap();
@@ -667,10 +774,10 @@ mod tests {
         let metadata = fs::read_to_string(std::path::Path::new(&created.project_directory).join("project.json")).unwrap();
         assert!(metadata.contains("\"default_format_preset_id\": \"stage-play\""));
 
-        let fallback = create_project(
+        let fallback = create_project_with_root(
+            &parent.to_string_lossy(),
             "默认预设作品".to_string(),
             "novel".to_string(),
-            parent.to_string_lossy().into_owned(),
             None,
         )
         .unwrap();
@@ -719,15 +826,8 @@ mod tests {
     #[test]
     fn save_scene_text_writes_and_clears_chinese_dirty_marker() {
         let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let data_directory = std::env::temp_dir().join(format!(
-            "xiopus-lib-dirty-cmd-{}-{}-{}",
-            std::process::id(),
-            db::new_stable_id(),
-            "中文数据目录"
-        ));
-        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
-
         let (project_id, parent, relative_path) = setup_trash_command_project("dirty-marker");
+        with_isolated_data_dir("中文数据目录", |data_directory| {
         let body = "沈砚推开门，林清抬起头。";
         let expected_hash = db::sha256_hex(body.as_bytes());
         let project_directory = parent.join("长夜·回收站");
@@ -736,10 +836,12 @@ mod tests {
             .query_row(
                 "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
                 [&project_id],
-                |row| row.get(0),
+                |row| row.get::<_, String>(0),
             )
             .unwrap();
-        let returned_hash = save_scene_text(
+        let command_state = commands::CommandState::default();
+        let returned_hash = save_scene_text_with_state(
+            &command_state,
             project_directory.to_string_lossy().into_owned(),
             project_id.clone(),
             scene_id.clone(),
@@ -761,7 +863,8 @@ mod tests {
         assert_eq!(marker_files.len(), 1);
         assert!(!marker_files[0].contains(body), "dirty marker must never store manuscript body");
 
-        save_scene_text(
+        save_scene_text_with_state(
+            &command_state,
             project_directory.to_string_lossy().into_owned(),
             project_id,
             scene_id,
@@ -770,22 +873,14 @@ mod tests {
         )
         .unwrap();
         assert!(recovery::list_unclean_drafts(&data_directory).unwrap().is_empty());
-
-        unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
+        });
         fs::remove_dir_all(parent).unwrap();
-        fs::remove_dir_all(data_directory).unwrap();
     }
 
     #[test]
     fn clear_dirty_marker_command_clears_marker_and_rejects_path_escape() {
         let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let data_directory = std::env::temp_dir().join(format!(
-            "xiopus-lib-clear-dirty-cmd-{}-{}-{}",
-            std::process::id(),
-            db::new_stable_id(),
-            "中文数据目录"
-        ));
-        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+        with_isolated_data_dir("中文数据目录", |data_directory| {
 
         let relative_path = "scenes/0001-沈砚与林清·初遇.md";
         let content_hash = db::sha256_hex("沈砚推开门".as_bytes());
@@ -807,9 +902,7 @@ mod tests {
         assert!(clear_dirty_marker(relative_path.to_string()).unwrap());
         assert!(!clear_dirty_marker(relative_path.to_string()).unwrap());
         assert!(recovery::list_unclean_drafts(&data_directory).unwrap().is_empty());
-
-        unsafe { std::env::remove_var("XIOPUS_DATA_DIR") };
-        fs::remove_dir_all(data_directory).unwrap();
+        });
     }
 
     #[test]
@@ -917,5 +1010,75 @@ mod tests {
         let reverse_json = serde_json::to_value(&reverse).unwrap();
         assert!(reverse_json.get("beforeRestoreManifestHash").is_some());
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn command_state_baseline_and_watch_registry_track_self_writes() {
+        let _data_guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        with_isolated_data_dir("watch-baseline", |_| {
+        let (project_id, parent, relative_path) = setup_trash_command_project("watch-baseline");
+        let state = commands::CommandState::default();
+        let project_directory = parent.join("长夜·回收站");
+        let body = "沈砚推开门，林清抬起头。";
+        let content_hash = db::sha256_hex(body.as_bytes());
+        let scene_id: String = db::open_project_db(&project_directory)
+            .unwrap()
+            .query_row(
+                "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
+                [&project_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap();
+        let mut connection = db::open_project_db(&project_directory).unwrap();
+        let transaction = connection.transaction().unwrap();
+        db::upsert_scene_projection(&transaction, &project_id, &scene_id, &relative_path, body, &content_hash)
+            .unwrap();
+        transaction.commit().unwrap();
+        drop(connection);
+        let baseline = state.scene_hash_baseline(&project_directory);
+        assert_eq!(baseline.get(&relative_path), Some(&content_hash));
+
+        let observed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed_writer = std::sync::Arc::clone(&observed);
+        let handle = external_watch::start_external_watch_with_interval(
+            project_directory.clone(),
+            baseline,
+            std::time::Duration::from_millis(200),
+            move |event| observed_writer.lock().unwrap().push(event),
+        );
+        state.register_external_watch(project_directory.clone(), handle);
+
+        save_scene_text_with_state(
+            &state,
+            project_directory.to_string_lossy().into_owned(),
+            project_id.clone(),
+            scene_id.clone(),
+            relative_path.clone(),
+            "应用自身改写后的正文".to_string(),
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        assert!(observed.lock().unwrap().is_empty(), "self save must not emit conflict");
+
+        files::write_scene_text(&project_directory, &relative_path, "外部编辑器改写").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if !observed.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let events = observed.lock().unwrap().clone();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].status, external_watch::ExternalSceneChangeKind::Modified);
+        assert_eq!(
+            files::read_scene_text(&project_directory, &relative_path).unwrap(),
+            "外部编辑器改写",
+            "external watch must never rewrite source text"
+        );
+
+        state.stop_external_watches();
+        fs::remove_dir_all(parent).unwrap();
+        });
     }
 }

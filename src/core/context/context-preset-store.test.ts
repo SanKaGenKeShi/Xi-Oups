@@ -4,6 +4,9 @@ import {
   ContextPresetSchema,
   createEmptyContextPresetStore,
   deleteContextPreset,
+  loadContextPresetStore,
+  saveContextPresetStore,
+  selectContextPresetByName,
   upsertContextPreset,
 } from "./context-preset-store";
 import type { ContextSegment } from "./context-snapshot";
@@ -100,5 +103,44 @@ describe("applyContextPresetToSegments", () => {
       snapshot.includedSegments.find((segment) => segment.segmentId === "viewpoint-full-card")
         ?.indivisible,
     ).toBe(true);
+  });
+
+  it("已保存预设经 load/save 往返后仍作用于固定段与排除段", () => {
+    let persisted: unknown = createEmptyContextPresetStore();
+    const persistence = {
+      load: () => persisted as ReturnType<typeof createEmptyContextPresetStore>,
+      save: (store: ReturnType<typeof createEmptyContextPresetStore>) => {
+        persisted = store;
+      },
+    };
+    const created = upsertContextPreset(loadContextPresetStore(persistence), createPreset());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(saveContextPresetStore(persistence, created.store).ok).toBe(true);
+
+    const reloaded = loadContextPresetStore(persistence);
+    const selected = selectContextPresetByName(reloaded, "沈砚视点全卡优先");
+    expect(selected?.fixedSegmentIds).toEqual(["viewpoint-full-card"]);
+    expect(selected?.excludedSegmentIds).toEqual(["surrounding-context"]);
+
+    const snapshot = applyContextPresetToSegments({
+      snapshotId: "snapshot-preset-002",
+      modelId: "gpt-test",
+      tokenBudget: 2000,
+      reservedOutputTokens: 100,
+      segments: SEGMENTS,
+      preset: selected!,
+    });
+    expect(snapshot.includedSegments.map((segment) => segment.segmentId)).toContain("viewpoint-full-card");
+    expect(snapshot.excludedSegmentIds).toContain("surrounding-context");
+  });
+
+  it("非法持久化内容与非法仓库均被拒绝或回退空仓库", () => {
+    expect(loadContextPresetStore({ load: () => ({ presets: [{ name: "缺字段" }] }) as never })).toEqual(
+      createEmptyContextPresetStore(),
+    );
+    expect(
+      saveContextPresetStore({ save: () => undefined }, { presets: [{ name: "坏数据" }] } as never).ok,
+    ).toBe(false);
   });
 });

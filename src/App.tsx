@@ -24,14 +24,15 @@ import type { IncrementalFact } from './core/consistency/incremental-fact-valida
 import { appendOperationHistory, buildRetryOperationParams, queryOperationHistory, type OperationHistoryEntry } from './core/ai/operation-history';
 import { generateInitialStructureTree } from './core/workspace/project-templates';
 import type { ProjectWizardConfig } from './core/workspace/project-wizard';
-import { buildGlobalRenamePlan, findUtf16Occurrences, previewGlobalRename, type GlobalRenameInputs } from './core/character/global-rename';
+import { prepareGlobalRenameTransaction } from './features/characters/global-rename-transaction';
 import { AutomationRuleSchema, type AutomationRule } from './core/ai/automation-rule';
 import { StateEventSchema, type StateEvent, type StateEventStream } from './core/character/state-event-stream';
 import { assembleSevenLayerContext } from './core/context/context-assembler';
 import { buildAddressContextForPrompt } from './core/character/address-context';
 import {
+  buildSummaryTaskPrompt,
   formatSummarySuggestions,
-  SummaryModelOutputSchema,
+  parseSummaryModelOutputs,
   type SummaryRequest,
 } from './core/ai/summary-suggestions';
 import { ExtractionResultSchema, mapExtractionResultsToPendingQueue } from './core/ai/card-extraction-queue';
@@ -56,6 +57,8 @@ import { exportDocx } from './core/export/docx-exporter';
 import { exportEpub } from './core/export/epub-exporter';
 import { buildPrintableDocument } from './core/export/pdf-print-flow';
 import { ItemCardSchema, type ItemCard } from './core/item/item-card';
+import { ScrapbookEntrySchema, type ScrapbookEntry } from './core/world/scrapbook-capture';
+import { locationCardToExistingAlias } from './features/world/world-draft-ui';
 import { PossessionEventSchema, type PossessionEvent } from './core/item/possession-stream';
 import { assertValidFormatPreset, type FormatPreset } from './core/manuscript/format-preset';
 import { ActBlueprintSchema, SceneCardSchema, type ActBlueprint, type SceneCard } from './core/outline/scene-card';
@@ -94,8 +97,10 @@ import { ProjectWizardPanel } from './features/workspace/ProjectWizardPanel';
 import { MentionHoverCard } from './features/interaction/mention-hover-card';
 import { buildMentionLookup, createMentionRegex, findMentionsInRanges } from './features/editor-infra/mention-decoration';
 import { REASON_LABELS, type SnapshotListItem, type SnapshotReasonLabel } from './features/history/snapshot-ui';
+import { OperationHistoryTimeline } from './features/history/operation-history-timeline';
 import type { DailyWritingRecord, WordCountBreakdown } from './features/stats';
 import { formatLocalIsoDate } from './features/stats/check-in-stats';
+import { CheckInMilestonesPanel, CheckInStreakPanel, YearHeatmapPanel } from './features/stats/check-in-advanced';
 import { DEFAULT_EXPORT_LAYOUT_OPTIONS, ExportPanel, ProductionOutputsPanel, type ExportFormatId, type ExportLayoutOptions } from './features/export';
 import { DEFAULT_WEB_NOVEL_EXPORT_OPTIONS, type WebNovelExportOptions } from './features/export/ExportPanel';
 import { computeWordCountMetrics, type WordCountMetrics, type WordCountReport } from './features/stats/StatsPanel';
@@ -109,7 +114,7 @@ import { formatReplaceUndoStatus, resolveSearchNarrativeRange } from './features
 import { EditorPanel } from './features/editor';
 import type { EditorWritingMode } from './features/editor';
 import type { DecorationSet } from '@codemirror/view';
-import { platformClient, startAiStream, type AiStreamHandle } from './platform';
+import { platformClient, startAiStream, listenExternalSceneChanges, type AiStreamHandle } from './platform';
 import type {
   AiStreamCompletion,
   TrashEntryPayload,
@@ -204,6 +209,7 @@ interface CardBundle {
   readonly plotLines: readonly PlotLine[];
   readonly annotations: readonly InlineAnnotation[];
   readonly relationEvents: readonly RelationshipChangeEvent[];
+  readonly scrapbookEntries: readonly ScrapbookEntry[];
   readonly suppressedReviewKeys: readonly string[];
   readonly promptTemplates?: readonly PromptTemplate[];
   readonly automationRules?: readonly AutomationRule[];
@@ -251,6 +257,7 @@ const EMPTY_CARD_BUNDLE: CardBundle = {
   plotLines: [],
   annotations: [],
   relationEvents: [],
+  scrapbookEntries: [],
   suppressedReviewKeys: [],
 };
 
@@ -387,6 +394,7 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
   const plotLines: PlotLine[] = [];
   const annotations: InlineAnnotation[] = [];
   const relationEvents: RelationshipChangeEvent[] = [];
+  const scrapbookEntries: ScrapbookEntry[] = [];
   const promptTemplates: PromptTemplate[] = [];
   const automationRules: AutomationRule[] = [];
   const stateEvents: StateEvent[] = [];
@@ -480,6 +488,12 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
         else invalidCount += 1;
         break;
       }
+      case 'scrapbook': {
+        const parsed = ScrapbookEntrySchema.safeParse(content);
+        if (parsed.success) scrapbookEntries.push(parsed.data);
+        else invalidCount += 1;
+        break;
+      }
       case 'faction': {
         const parsed = FactionCardSchema.safeParse(content);
         if (parsed.success) factionCards.push(parsed.data);
@@ -549,6 +563,7 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
       plotLines,
       annotations,
       relationEvents,
+      scrapbookEntries,
       suppressedReviewKeys,
       promptTemplates,
       automationRules,
@@ -1236,6 +1251,7 @@ function App() {
       ...bundle.plotLines.map((card) => ({ cardType: 'plot_line', card: card as unknown as Record<string, unknown> })),
       ...bundle.annotations.map((card) => ({ cardType: 'annotation', card: card as unknown as Record<string, unknown> })),
       ...bundle.relationEvents.map((event) => ({ cardType: 'relation_event', card: event as unknown as Record<string, unknown> })),
+      ...bundle.scrapbookEntries.map((entry) => ({ cardType: 'scrapbook', card: entry as unknown as Record<string, unknown> })),
       { cardType: 'state_events', card: { events: bundle.stateEvents } as unknown as Record<string, unknown> },
       { cardType: 'possession_events', card: { events: bundle.possessionEvents } as unknown as Record<string, unknown> },
       { cardType: 'review_suppressions', card: { suppressedKeys: bundle.suppressedReviewKeys } as unknown as Record<string, unknown> },
@@ -1328,6 +1344,27 @@ function App() {
     }).catch((error: unknown) => {
       setExportStatusText(`网文分段导出失败：${String(error)}`);
     });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listenExternalSceneChanges((event) => {
+      if (!active) return;
+      const currentProject = projectRef.current;
+      if (currentProject === null || event.projectDirectory !== currentProject.projectDirectory) return;
+      if (event.status === 'unchanged') return;
+      setExternalConflictText(
+        `后台监听发现场景被外部${event.status === 'missing' ? '删除' : '修改'}：${event.relativePath}；请核对磁盘文件后由人工裁决`,
+      );
+    }).then((release) => {
+      if (active) unlisten = release;
+      else release();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
   const checkExternalChanges = useCallback((beforeSave: boolean) => {
@@ -1899,23 +1936,17 @@ function App() {
     const currentCard = cardBundleRef.current.characterCards.find((card) => card.id === characterId);
     if (nextCanonicalName !== undefined && currentCard !== undefined && nextCanonicalName !== currentCard.canonicalName) {
       const currentProject = projectRef.current;
-      const inputs: GlobalRenameInputs = {
-        characterId,
-        oldName: currentCard.canonicalName,
+      const snapshotLabel = `全局改名：${currentCard.canonicalName} → ${nextCanonicalName}`;
+      const outcome = prepareGlobalRenameTransaction({
+        card: currentCard,
+        allCards: cardBundleRef.current.characterCards,
         newName: nextCanonicalName,
-        versionBefore: currentCard.version,
         scenes: nodes
           .filter((node) => node.levelKind === 'scene')
           .map((node) => ({ sceneId: node.nodeId, text: sceneTextByNodeRef.current[node.nodeId] ?? '' })),
         outlineCards: Object.values(cardBundleRef.current.sceneCards).map((card) => ({
           cardId: card.cardId,
           text: [card.summary, card.goal, card.conflict, card.turningPoint, card.hook, card.emotionalTone].join('\n'),
-        })),
-        cards: cardBundleRef.current.characterCards.map((card) => ({
-          cardId: card.id,
-          canonicalName: card.canonicalName,
-          displayName: card.displayName,
-          aliasTable: card.aliasTable,
         })),
         relations: cardBundleRef.current.characterCards.flatMap((card) =>
           card.relationLayer.map((relation) => ({
@@ -1926,46 +1957,106 @@ function App() {
           })),
         ),
         tags: [],
-      };
-      const preview = previewGlobalRename(inputs);
-      const undoGroupId = uuidv7();
-      const plan = buildGlobalRenamePlan(inputs, undoGroupId);
-      setCardBundle((previous) => ({
-        ...previous,
-        characterCards: previous.characterCards.map((card) => {
-          if (card.id !== characterId) return card;
-          return {
-            ...card,
-            ...change.patch,
-            aliasTable: plan.retiredOldNameToAlias
-              ? [...card.aliasTable, { id: undoGroupId, text: currentCard.canonicalName, type: 'nickname' as const, usagePeriod: { startStoryTimeKeyId: null, endStoryTimeKeyId: null, description: '' }, userScope: { characterIds: [], includesNarrator: true, description: '' }, tone: '' }]
-              : card.aliasTable,
-            version: card.version + 1,
-          };
-        }),
-      }));
+        retiredOldNameToAlias: change.includeOldNameAsAlias ?? true,
+        snapshotLabel,
+      });
+      if (!outcome.ok) {
+        setSlotStatusText(`全局改名未执行：${outcome.reason}`);
+        return;
+      }
+      const { transaction } = outcome;
+      const undoGroupId = transaction.undoMarker.eventLogUndoGroupId;
       const updatedTexts: Record<string, string> = { ...sceneTextByNodeRef.current };
-      for (const item of plan.items) {
-        if (item.targetKind !== 'manuscript-scene') continue;
-        const beforeText = updatedTexts[item.targetId] ?? '';
-        updatedTexts[item.targetId] = findUtf16Occurrences(beforeText, currentCard.canonicalName)
-          .reverse()
-          .reduce((text, offset) => text.slice(0, offset) + nextCanonicalName + text.slice(offset + currentCard.canonicalName.length), beforeText);
+      for (const textPair of transaction.textPairs) {
+        if (textPair.targetKind !== 'manuscript-scene') continue;
+        updatedTexts[textPair.targetId] = textPair.afterText;
       }
+      const nextBundle: CardBundle = {
+        ...cardBundleRef.current,
+        characterCards: cardBundleRef.current.characterCards.map((card) =>
+          card.id === characterId
+            ? {
+                ...transaction.renamedCard,
+                ...(change.patch.displayName === undefined ? {} : { displayName: change.patch.displayName }),
+              }
+            : card
+        ),
+        sceneCards: Object.fromEntries(Object.entries(cardBundleRef.current.sceneCards).map(([cardId, card]) => {
+          const textPair = transaction.textPairs.find((entry) =>
+            entry.targetKind === 'outline-card' && entry.targetId === cardId
+          );
+          return [cardId, textPair === undefined ? card : { ...card, summary: textPair.afterText }];
+        })),
+      };
+      let renamedCards: readonly CharacterCard[] = nextBundle.characterCards;
+      for (const textPair of transaction.textPairs) {
+        if (textPair.targetKind === 'character-card') {
+          renamedCards = renamedCards.map((card) =>
+            card.id === textPair.targetId
+              ? {
+                  ...card,
+                  canonicalName: textPair.fieldPath === 'canonicalName' ? textPair.afterText : card.canonicalName,
+                  displayName: textPair.fieldPath === 'displayName' ? textPair.afterText : card.displayName,
+                  aliasTable: textPair.fieldPath.startsWith('aliasTable[')
+                    ? card.aliasTable.map((alias, index) =>
+                        textPair.fieldPath === `aliasTable[${index}].text`
+                          ? { ...alias, text: textPair.afterText }
+                          : alias,
+                      )
+                    : card.aliasTable,
+                }
+              : card,
+          );
+        }
+        if (textPair.targetKind === 'character-relation') {
+          renamedCards = renamedCards.map((card) => ({
+            ...card,
+            relationLayer: card.relationLayer.map((relation) =>
+              relation.id === textPair.targetId
+                ? {
+                    ...relation,
+                    publicAttitude: textPair.fieldPath === 'publicAttitude' ? textPair.afterText : relation.publicAttitude,
+                    trueAttitude: textPair.fieldPath === 'trueAttitude' ? textPair.afterText : relation.trueAttitude,
+                  }
+                : relation,
+            ),
+          }));
+        }
+      }
+      const finalBundle: CardBundle = { ...nextBundle, characterCards: [...renamedCards] };
+      setCardBundle(finalBundle);
       setSceneTextByNode(updatedTexts);
-      for (const [sceneId, textToSave] of Object.entries(updatedTexts)) {
-        if (currentProject === null) continue;
-        const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
-        void platformClient.saveSceneText({
-          projectDirectory: currentProject.projectDirectory,
-          projectId: currentProject.projectId,
-          sceneId,
-          sceneRelativePath: sceneRelativePathForNode(node, sceneId),
-          text: textToSave,
-        });
-      }
-      setSlotStatusText(`全局改名 ${preview.oldName} → ${preview.newName}：${preview.totalOccurrences} 处影响，撤销组 ${undoGroupId}`);
-      markCardsChanged();
+      const saveRename = async (): Promise<void> => {
+        if (currentProject === null) return;
+        const firstSceneId = transaction.plan.items.find((item) => item.targetKind === 'manuscript-scene')?.targetId
+          ?? nodes.find((node) => node.levelKind === 'scene')?.nodeId;
+        if (firstSceneId !== undefined) {
+          await platformClient.createSnapshot({
+            projectDirectory: currentProject.projectDirectory,
+            projectId: currentProject.projectId,
+            sceneId: firstSceneId,
+            label: transaction.snapshotLabel,
+            reason: 'before_ai_acceptance',
+          });
+        }
+        await persistCardBundle(finalBundle, currentProject.projectId);
+        for (const [sceneId, textToSave] of Object.entries(updatedTexts)) {
+          const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
+          await platformClient.saveSceneText({
+            projectDirectory: currentProject.projectDirectory,
+            projectId: currentProject.projectId,
+            sceneId,
+            sceneRelativePath: sceneRelativePathForNode(node, sceneId),
+            text: textToSave,
+          });
+        }
+      };
+      void saveRename().then(() => {
+        setSnapshotStatusText(`全局改名已留快照「${transaction.snapshotLabel}」，撤销组 ${undoGroupId}`);
+        setSlotStatusText(`全局改名 ${transaction.preview.oldName} → ${transaction.preview.newName}：${transaction.preview.totalOccurrences} 处影响，卡片/大纲/正文已落盘`);
+      }).catch((error: unknown) => {
+        setSlotStatusText(`全局改名落盘失败：${String(error)}`);
+      });
       return;
     }
     setCardBundle((previous) => ({
@@ -1975,7 +2066,7 @@ function App() {
       )),
     }));
     markCardsChanged();
-  }, [markCardsChanged, nodes]);
+  }, [markCardsChanged, nodes, persistCardBundle]);
 
   const handleAddStateEvent = useCallback((event: StateEvent) => {
     setCardBundle((previous) => ({ ...previous, stateEvents: [...previous.stateEvents, event] }));
@@ -2138,12 +2229,14 @@ function App() {
         setAiErrorText('未选择场景，无法构造摘要建议');
         return;
       }
-      const parsedOutput = SummaryModelOutputSchema.safeParse(parsedJson);
-      if (!parsedOutput.success) {
+      let summaryOutputs;
+      try {
+        summaryOutputs = parseSummaryModelOutputs(rawOutput, summaryRequest.candidateCount);
+      } catch {
         setAiErrorText('摘要输出未通过 schema 校验，未生成建议');
         return;
       }
-      const bundle = formatSummarySuggestions(summaryRequest, [parsedOutput.data]);
+      const bundle = formatSummarySuggestions(summaryRequest, summaryOutputs);
       setPendingSummarySuggestions(bundle.candidates.flatMap((candidate) => candidate.titleSuggestions));
       setSlotStatusText(`摘要建议 ${bundle.candidates.length} 条已入待确认队列，未改动正文真源`);
       return;
@@ -2884,11 +2977,15 @@ function App() {
       );
       systemPrompt = `${rendered.systemPrompt}\n${generationBundle.systemPrompt}`;
     }
-    const prompt = [
-      ...contextSnapshot.includedSegments.map((segment) => `[${segment.sourceLabel}]\n${segment.text}`),
-      systemPrompt,
-      generationBundle.wrappedManuscript,
-    ].join('\n');
+    const summaryRequest = slotId === 'summary-extraction' ? buildSummaryRequest(uuidv7()) : null;
+    const summaryPrompt = summaryRequest === null ? null : buildSummaryTaskPrompt(summaryRequest);
+    const prompt = summaryPrompt === null
+      ? [
+          ...contextSnapshot.includedSegments.map((segment) => `[${segment.sourceLabel}]\n${segment.text}`),
+          systemPrompt,
+          generationBundle.wrappedManuscript,
+        ].join('\n')
+      : [summaryPrompt.systemPrompt, summaryPrompt.wrappedManuscript].join('\n');
     const operationId = uuidv7();
     streamedDraftRef.current = '';
     void (async () => {
@@ -3266,18 +3363,21 @@ function App() {
     }
   }, [markCardsChanged, persistCardBundle]);
 
+  const [snapshotRetentionPolicy, setSnapshotRetentionPolicy] = useState(DEFAULT_SNAPSHOT_RETENTION_POLICY);
   const handleApplyRetentionPolicy = useCallback((_snapshotIds: readonly string[]) => {
     const currentProject = projectRef.current;
     if (currentProject === null) return;
     void platformClient.applySnapshotRetentionPolicy({
       projectId: currentProject.projectId,
-      ...DEFAULT_SNAPSHOT_RETENTION_POLICY,
+      maxCountPerScene: snapshotRetentionPolicy.maxCountPerScene,
+      retainDays: snapshotRetentionPolicy.retainDays,
+      keepLocked: snapshotRetentionPolicy.keepLocked,
     }).then((result) => {
       const removed = new Set(result.removedSnapshotIds);
       setSnapshots((previous) => previous.filter((entry) => !removed.has(entry.snapshotId)));
       setSnapshotStatusText(`已按保留策略清理 ${result.removedCount} 条快照，剩余 ${result.remainingCount} 条`);
     }).catch((error: unknown) => setSnapshotStatusText(`保留策略执行失败：${String(error)}`));
-  }, []);
+  }, [snapshotRetentionPolicy]);
 
   const handleToggleSnapshotLock = useCallback((snapshotId: string, locked: boolean) => {
     const currentProject = projectRef.current;
@@ -3385,6 +3485,13 @@ function App() {
       handleUpdateCard(characterId, {
         patch: { canonicalName: nextCanonicalName },
         summary: `全局改名：${nextCanonicalName}`,
+      });
+    },
+    onRequestGlobalRenameWithAlias: (characterId, nextCanonicalName, includeOldNameAsAlias) => {
+      handleUpdateCard(characterId, {
+        patch: { canonicalName: nextCanonicalName },
+        summary: `全局改名：${nextCanonicalName}`,
+        includeOldNameAsAlias,
       });
     },
     onDeleteScene: handleSoftDeleteScene,
@@ -3685,6 +3792,26 @@ function App() {
       items: cardBundle.itemCards,
       possessionEvents: cardBundle.possessionEvents,
       locations: cardBundle.locationCards,
+      locationCards: cardBundle.locationCards,
+      locationDraftContext: { locationId: uuidv7(), existingLocations: cardBundle.locationCards.map(locationCardToExistingAlias) },
+      onCreateLocationFromDraft: (card) => {
+        const nextBundle: CardBundle = { ...cardBundleRef.current, locationCards: [...cardBundleRef.current.locationCards, card] };
+        setCardBundle(nextBundle);
+        setSelectedLocationId(card.locationId);
+        markCardsChanged();
+        const currentProject = projectRef.current;
+        if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
+        setSlotStatusText(`已新建地点卡「${card.canonicalName}」并落盘`);
+      },
+      onCaptureScrapbookEntry: (entry) => {
+        const nextBundle: CardBundle = { ...cardBundleRef.current, scrapbookEntries: [...cardBundleRef.current.scrapbookEntries, entry] };
+        setCardBundle(nextBundle);
+        markCardsChanged();
+        const currentProject = projectRef.current;
+        if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
+        setSlotStatusText(`素材箱条目已落盘（${entry.tags.length} 个标签）`);
+      },
+      scrapbookCaptureContext: { sourceSceneId: activeSceneId, sourceScenePath: activeSceneId === null ? null : sceneRelativePathForNode(selectedNode, activeSceneId) },
       factions: cardBundle.factionCards,
       worldRules: cardBundle.worldRules,
       termCards: cardBundle.termCards,
@@ -3770,6 +3897,11 @@ function App() {
         ...pendingSummarySuggestions.map((title, index) => ({
           itemId: `summary-suggestion-${index}`,
           riskLevel: 'low' as const,
+          candidateKind: 'act-title' as const,
+          actTitleCandidate: {
+            actId: `summary-suggestion-${index}`,
+            title,
+          },
           reviewNote: `摘要标题待确认建议：${title}（未改动真源）`,
         })),
       ],
@@ -3827,6 +3959,29 @@ function App() {
         });
       },
       onRejectFact: (fact) => setSlotStatusText(`已拒绝待确认增量事实 ${fact.factId}`),
+      onAcceptActTitle: (candidate) => {
+        const currentProject = projectRef.current;
+        if (currentProject === null || activeSceneId === null) return;
+        void platformClient.createSnapshot({
+          projectDirectory: currentProject.projectDirectory,
+          projectId: currentProject.projectId,
+          sceneId: activeSceneId,
+          label: `采纳标题候选前快照 · ${candidate.title}`,
+          reason: 'before_ai_acceptance',
+        }).then(() => {
+          const node = nodes.find((entry) => entry.nodeId === activeSceneId);
+          if (node === undefined) return;
+          persistNodes([...nodes.map((entry) =>
+            entry.nodeId === activeSceneId ? { ...entry, displayTitle: candidate.title } : entry,
+          )], nodes);
+          setPendingSummarySuggestions((previous) => previous.filter((title) => title !== candidate.title));
+          setSlotStatusText(`标题候选「${candidate.title}」经人工确认写入结构树，采纳前已留快照`);
+        }).catch((error: unknown) => setAiErrorText(`标题候选采纳失败：${String(error)}`));
+      },
+      onRejectActTitle: (candidate) => {
+        setPendingSummarySuggestions((previous) => previous.filter((title) => title !== candidate.title));
+        setSlotStatusText(`已拒绝标题候选「${candidate.title}」，正文真源未改动`);
+      },
       onBatchApproveLowRisk: (itemIds) => setSlotStatusText(`低风险批量确认 ${itemIds.length} 项需逐条人工裁决，未静默写卡`),
       reviewReport,
       dialoguePolishTask: dialogueContext?.task,
@@ -4210,6 +4365,8 @@ function App() {
             onCompareSnapshot={(snapshotId) => setSnapshotStatusText(`已选择对比快照 ${snapshotId}`)}
             onBeforeRestoreBackup={(snapshotId) => setSnapshotStatusText(`回退前为快照 ${snapshotId} 留档`)}
             onRestoreSnapshot={handleRestoreSnapshot}
+            retentionPolicy={snapshotRetentionPolicy}
+            onRetentionPolicyChange={setSnapshotRetentionPolicy}
             onApplyRetentionPolicy={handleApplyRetentionPolicy}
             onToggleSnapshotLock={handleToggleSnapshotLock}
             onArchiveCardSnapshot={() => {
@@ -4230,6 +4387,11 @@ function App() {
                 })
                 .catch((error: unknown) => setSnapshotStatusText(`卡片快照回退失败：${String(error)}`));
             }}
+          />
+          <OperationHistoryTimeline
+            operationHistory={operationHistory}
+            sourceFilter="all"
+            showOperationHistory
           />
           <section className="xi-feature-panel" aria-label="回收站">
             <header className="xi-feature-panel__header">
@@ -4338,13 +4500,18 @@ function App() {
         </div>
       ),
       stats: (
-        <section className="xi-feature-panel" aria-label="主进程字数统计">
-          <div className="xi-feature-toolbar">
-            <button className="app-shell__button" type="button" onClick={handleFetchWordCount}>
-              从主进程统计字数
-            </button>
-          </div>
-        </section>
+        <div className="xiopus-tool-stack">
+          <CheckInStreakPanel dailyRecords={dailyRecords} dailyGoalWords={dailyGoalWords} />
+          <YearHeatmapPanel dailyRecords={dailyRecords} dailyGoalWords={dailyGoalWords} />
+          <CheckInMilestonesPanel dailyRecords={dailyRecords} dailyGoalWords={dailyGoalWords} />
+          <section className="xi-feature-panel" aria-label="主进程字数统计">
+            <div className="xi-feature-toolbar">
+              <button className="app-shell__button" type="button" onClick={handleFetchWordCount}>
+                从主进程统计字数
+              </button>
+            </div>
+          </section>
+        </div>
       ),
       export: (
         <div className="xiopus-tool-stack">
@@ -4537,6 +4704,10 @@ function App() {
           sceneId={activeSceneId ?? undefined}
           sceneTitle={shellProps.currentSceneTitle ?? '未选择场景'}
           viewpointCharacter={viewpointCharacter ?? undefined}
+          viewpointViolations={viewpointViolations}
+          scriptSceneInputs={nodes
+            .filter((node) => node.levelKind === 'scene')
+            .map((node) => ({ sceneId: node.nodeId, text: sceneTextByNode[node.nodeId] ?? '' }))}
           sceneText={activeSceneText}
           writingMode={activeWritingMode}
           formatPreset={activeFormatPreset}

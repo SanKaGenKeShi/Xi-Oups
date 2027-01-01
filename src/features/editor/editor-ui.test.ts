@@ -7,6 +7,8 @@ import {
   describeKeymapConflicts,
   formatDurationSummary,
   formatHeadingIssueMessages,
+  formatScriptDurationSummary,
+  formatViewpointViolationNotice,
   formatReplaceUndoStatus,
   resolveSearchNarrativeRange,
   saveStatusLabel,
@@ -96,6 +98,24 @@ describe('场景标题提醒与时长摘要展示', () => {
 
   it('时长摘要包含页数、分钟数与预设依据', () => {
     expect(formatDurationSummary(1.25, 1.25, '电影长片')).toBe('估算 1.25 页 / 1.25 分钟 · 电影长片');
+  });
+
+  it('剧本总时长摘要并列展示当前场景与全剧本分钟数', () => {
+    expect(formatScriptDurationSummary(1.5, 12.25, '电影长片')).toBe(
+      '当前场景 1.50 分钟 / 剧本总时长 12.25 分钟 · 电影长片',
+    );
+  });
+
+  it('视角越界提示带行号与诊断文案', () => {
+    expect(formatViewpointViolationNotice({
+      code: 'forbidden_knowledge',
+      severity: 'warning',
+      message: '视点人物不可能知情或持有错误认知：「密库」',
+      lineNumber: 3,
+      from: 4,
+      to: 6,
+      matchedText: '密库',
+    })).toBe('第 3 行：视点人物不可能知情或持有错误认知：「密库」');
   });
 });
 

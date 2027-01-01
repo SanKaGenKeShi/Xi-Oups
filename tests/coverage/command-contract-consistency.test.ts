@@ -90,7 +90,8 @@ function collectRustCommandDefinitions(sourceText: string): RustCommandDefinitio
     const parameterSection = parameterText.slice(0, closingParenthesisIndex);
     // 限定行首或逗号后的参数名，避免把 `crate::module::Type` 的路径段当成参数。
     const parameterNames = [...parameterSection.matchAll(/(?:^|,)\s*([a-z][a-z0-9_]*)\s*:/g)]
-      .map((match) => match[1]);
+      .map((match) => match[1])
+      .filter((name) => name !== "app_handle" && name !== "state" && name !== "commands" && name !== "window");
 
     definitions.push({
       commandName,

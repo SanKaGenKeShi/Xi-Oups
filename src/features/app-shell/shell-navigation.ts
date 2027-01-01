@@ -21,6 +21,7 @@ import type { NodeStatus, StructureNode } from '../../core/workspace/project-mod
 import type { FactionCard } from '../../core/world/faction-card';
 import type { LocationCard } from '../../core/world/location-card';
 import type { TermCard } from '../../core/world/term-card';
+import type { ScrapbookCaptureDraft, ScrapbookEntry } from '../../core/world/scrapbook-capture';
 import type { WorldRule } from '../../core/world/world-rules';
 import type { KeymapBindingView } from '../editor/editor-ui';
 import type { ExportFormatId, ExportLayoutOptions, WebNovelExportOptions } from '../export/ExportPanel';
@@ -47,10 +48,19 @@ import type {
   TimelineEventInput,
 } from '../visualization';
 import type { SettingNetworkEntity, SettingNetworkReference } from '../visualization/setting-network-graph';
-import type { WorldEntrySummary } from '../world/WorldPanel';
+import type {
+  WorldEntrySummary,
+  WorldPanelLocationDraftContext,
+  WorldPanelScrapbookCaptureContext,
+} from '../world/WorldPanel';
 import type { ThemeName } from '../app-state/store-types';
 import type { ContrastMode } from '../theme/contrast-mode';
 import type { ReviewQueueItem } from '../interaction';
+import type {
+  ReviewQueueActTitleCandidate,
+  ReviewQueueIdentityFactCandidate,
+  ReviewQueueSummaryCandidate,
+} from '../interaction/review-queue';
 
 export type ShellViewId =
   | 'writing'
@@ -151,6 +161,12 @@ export interface ShellWorldData {
   readonly onCreateTerm?: (card: TermCard) => void;
   readonly onUpdateTerm?: (card: TermCard) => void;
   readonly onDeleteTerm?: (termId: string) => void;
+  readonly locationCards?: readonly LocationCard[];
+  readonly onCreateLocationFromDraft?: (card: LocationCard) => void;
+  readonly locationDraftContext?: WorldPanelLocationDraftContext;
+  readonly onCaptureScrapbookEntry?: (entry: ScrapbookEntry) => void;
+  readonly scrapbookCaptureContext?: WorldPanelScrapbookCaptureContext;
+  readonly onScrapbookDraftChange?: (draft: ScrapbookCaptureDraft) => void;
 }
 
 export interface ShellReviewData {
@@ -164,6 +180,12 @@ export interface ShellReviewData {
   readonly onAcceptFact?: (fact: import('../../core/consistency/incremental-fact-validator').IncrementalFact) => void;
   readonly onRejectFact?: (fact: import('../../core/consistency/incremental-fact-validator').IncrementalFact) => void;
   readonly onBatchApproveLowRisk?: (itemIds: readonly string[]) => void;
+  readonly onAcceptSummary?: (candidate: ReviewQueueSummaryCandidate) => void;
+  readonly onRejectSummary?: (candidate: ReviewQueueSummaryCandidate) => void;
+  readonly onAcceptActTitle?: (candidate: ReviewQueueActTitleCandidate) => void;
+  readonly onRejectActTitle?: (candidate: ReviewQueueActTitleCandidate) => void;
+  readonly onAcceptIdentityFact?: (candidate: ReviewQueueIdentityFactCandidate) => void;
+  readonly onRejectIdentityFact?: (candidate: ReviewQueueIdentityFactCandidate) => void;
   readonly reviewReport?: ReviewReport | null;
   readonly onIssueToSuggestion?: (suggestion: SuggestionBlock) => void;
   readonly onLocateReviewIssue?: (issue: ReviewIssue) => void;

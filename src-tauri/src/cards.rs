@@ -33,6 +33,7 @@ const CARD_DIRECTORIES: &[(&str, &str)] = &[
     ("act_blueprint", "outline/cards"),
     ("annotation", "annotations"),
     ("relation_event", "relation_events"),
+    ("scrapbook", "settings/scrapbook"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,13 +110,14 @@ fn validate_card_id(card_id: &str) -> Result<(), String> {
 fn extract_card_id(content: &Value) -> Result<String, String> {
     for field in [
         "cardId", "id", "locationId", "factionId", "ruleId", "entityId", "annotationId", "eventId",
+        "entryId",
     ] {
         if let Some(candidate) = content.get(field).and_then(Value::as_str) {
             validate_card_id(candidate)?;
             return Ok(candidate.to_string());
         }
     }
-    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId, ruleId, entityId, annotationId or eventId)".to_string())
+    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId, ruleId, entityId, annotationId, eventId or entryId)".to_string())
 }
 
 fn card_relative_path(card_type: &str, card_id: &str) -> Result<String, String> {
@@ -711,6 +713,59 @@ mod tests {
         };
         assert_eq!(versions, vec![1, 2]);
         drop(connection);
+
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn scrapbook_card_roundtrip_and_illegal_entry_id_rejection() {
+        let (parent, project_id) = create_test_project("素材箱作品", "素材箱测试");
+        let entry_id = db::new_stable_id();
+        let scrapbook_card = serde_json::json!({
+            "entryId": entry_id,
+            "text": "旧宅门环上有青苔",
+            "tags": ["氛围", "细节"],
+            "sourceSceneId": db::new_stable_id()
+        });
+
+        let saved = save_world_card(
+            project_id.clone(),
+            "scrapbook".to_string(),
+            scrapbook_card.clone(),
+        )
+        .unwrap();
+        assert_eq!(saved.card_type, "scrapbook");
+        assert_eq!(saved.card_id, entry_id);
+        assert_eq!(saved.relative_path, format!("settings/scrapbook/{entry_id}.json"));
+        assert_eq!(saved.version, 1);
+
+        let loaded = load_project_cards(project_id.clone()).unwrap();
+        assert_eq!(loaded.cards.len(), 1);
+        assert_eq!(loaded.cards[0].card_type, "scrapbook");
+        assert_eq!(loaded.cards[0].card_id, entry_id);
+        assert_eq!(loaded.cards[0].relative_path, saved.relative_path);
+        assert_eq!(loaded.cards[0].content, scrapbook_card);
+
+        for illegal_id in ["../outside", "..\\outside", "a/b", ".", "..", "CON", ""] {
+            let payload = serde_json::json!({ "entryId": illegal_id, "text": "非法素材" });
+            assert!(
+                save_world_card(project_id.clone(), "scrapbook".to_string(), payload).is_err(),
+                "scrapbook entry id must be rejected: {illegal_id}"
+            );
+            assert!(
+                delete_card(project_id.clone(), "scrapbook".to_string(), illegal_id.to_string()).is_err(),
+                "scrapbook delete id must be rejected: {illegal_id}"
+            );
+        }
+        assert!(
+            save_world_card(
+                project_id.clone(),
+                "../settings/scrapbook".to_string(),
+                serde_json::json!({ "entryId": db::new_stable_id() }),
+            )
+            .is_err()
+        );
+        assert_eq!(load_project_cards(project_id.clone()).unwrap().cards.len(), 1);
 
         fs::remove_dir_all(parent).unwrap();
     }

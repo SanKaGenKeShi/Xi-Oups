@@ -184,4 +184,17 @@ describe('AppShell 主导航与派生数据', () => {
       expect(characterCardPanelSource, propName).toContain(propName);
     }
   });
+
+  it('面板折叠由受控 props 与回调驱动，不再持有本地折叠 state，并保留 aria-label 与 data 属性', () => {
+    const appShellSource = readFileSync(resolve(process.cwd(), 'src/features/app-shell/AppShell.tsx'), 'utf8');
+    expect(appShellSource).not.toMatch(/const \[isLeftCollapsed,\s*setIsLeftCollapsed\]/);
+    expect(appShellSource).not.toMatch(/const \[isRightCollapsed,\s*setIsRightCollapsed\]/);
+    expect(appShellSource).toContain('leftCollapsed');
+    expect(appShellSource).toContain('rightCollapsed');
+    expect(appShellSource).toContain('onTogglePanelCollapsed');
+    expect(appShellSource).toContain("aria-label={isLeftCollapsed ? '展开结构树' : '折叠结构树'}");
+    expect(appShellSource).toContain("aria-label={isRightCollapsed ? '展开侧栏' : '折叠侧栏'}");
+    expect(appShellSource).toContain('data-left-collapsed={isLeftCollapsed}');
+    expect(appShellSource).toContain('data-right-collapsed={isRightCollapsed}');
+  });
 });

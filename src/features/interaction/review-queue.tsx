@@ -8,25 +8,63 @@ import { SuggestionReviewPane } from "./suggestion-review";
 
 export type ReviewRiskLevel = "high" | "low";
 
+export type ReviewQueueCandidateKind =
+  | "suggestion"
+  | "incremental-fact"
+  | "summary"
+  | "act-title"
+  | "identity-fact";
+
+export interface ReviewQueueSummaryCandidate {
+  readonly summaryId: string;
+  readonly text: string;
+  readonly sourceSceneTitle?: string;
+}
+
+export interface ReviewQueueActTitleCandidate {
+  readonly actId: string;
+  readonly title: string;
+  readonly previousTitle?: string;
+}
+
+export interface ReviewQueueIdentityFactCandidate {
+  readonly candidateId: string;
+  readonly characterId: string;
+  readonly claim: string;
+  readonly anchorSceneTitle?: string;
+  readonly incrementalFact?: IncrementalFact;
+}
+
 export interface ReviewQueueItem {
   readonly itemId: string;
   readonly riskLevel: ReviewRiskLevel;
+  readonly candidateKind?: ReviewQueueCandidateKind;
   readonly sourceSceneTitle?: string;
+  readonly sourceActTitle?: string;
   readonly suggestion?: SuggestionBlock;
   readonly incrementalFact?: IncrementalFact;
+  readonly summaryCandidate?: ReviewQueueSummaryCandidate;
+  readonly actTitleCandidate?: ReviewQueueActTitleCandidate;
+  readonly identityFactCandidate?: ReviewQueueIdentityFactCandidate;
   readonly reviewNote?: string;
 }
 
 export interface ReviewQueueActions {
-  readonly onAcceptSuggestion: (suggestion: SuggestionBlock, acceptedText: string) => void;
-  readonly onRejectSuggestion: (suggestion: SuggestionBlock) => void;
-  readonly onPartialAcceptSuggestion: (
+  readonly onAcceptSuggestion?: (suggestion: SuggestionBlock, acceptedText: string) => void;
+  readonly onRejectSuggestion?: (suggestion: SuggestionBlock) => void;
+  readonly onPartialAcceptSuggestion?: (
     suggestion: SuggestionBlock,
     acceptance: PartialAcceptance,
   ) => void;
-  readonly onAcceptFact: (fact: IncrementalFact) => void;
-  readonly onRejectFact: (fact: IncrementalFact) => void;
-  readonly onBatchApproveLowRisk: (itemIds: readonly string[]) => void;
+  readonly onAcceptFact?: (fact: IncrementalFact) => void;
+  readonly onRejectFact?: (fact: IncrementalFact) => void;
+  readonly onAcceptSummary?: (candidate: ReviewQueueSummaryCandidate) => void;
+  readonly onRejectSummary?: (candidate: ReviewQueueSummaryCandidate) => void;
+  readonly onAcceptActTitle?: (candidate: ReviewQueueActTitleCandidate) => void;
+  readonly onRejectActTitle?: (candidate: ReviewQueueActTitleCandidate) => void;
+  readonly onAcceptIdentityFact?: (candidate: ReviewQueueIdentityFactCandidate) => void;
+  readonly onRejectIdentityFact?: (candidate: ReviewQueueIdentityFactCandidate) => void;
+  readonly onBatchApproveLowRisk?: (itemIds: readonly string[]) => void;
 }
 
 export interface ReviewQueuePaneProps extends ReviewQueueActions {
@@ -48,6 +86,18 @@ function describeItem(item: ReviewQueueItem): string {
     const kindLabel = FACT_KIND_LABELS[item.incrementalFact.kind] ?? item.incrementalFact.kind;
     return `卡片增量事实（${kindLabel}）：${item.incrementalFact.claim}`;
   }
+  if (item.summaryCandidate !== undefined) {
+    return `摘要候选：${item.summaryCandidate.text}`;
+  }
+  if (item.actTitleCandidate !== undefined) {
+    const previous = item.actTitleCandidate.previousTitle;
+    return previous === undefined
+      ? `卷名候选：${item.actTitleCandidate.title}`
+      : `卷名候选：${previous} → ${item.actTitleCandidate.title}`;
+  }
+  if (item.identityFactCandidate !== undefined) {
+    return `身份事实候选：${item.identityFactCandidate.claim}`;
+  }
   return item.reviewNote ?? "待确认条目";
 }
 
@@ -59,6 +109,12 @@ export function ReviewQueuePane({
   onPartialAcceptSuggestion,
   onAcceptFact,
   onRejectFact,
+  onAcceptSummary,
+  onRejectSummary,
+  onAcceptActTitle,
+  onRejectActTitle,
+  onAcceptIdentityFact,
+  onRejectIdentityFact,
   onBatchApproveLowRisk,
 }: ReviewQueuePaneProps) {
   const [selectedLowRiskIds, setSelectedLowRiskIds] = useState<readonly string[]>([]);
@@ -84,7 +140,7 @@ export function ReviewQueuePane({
     if (approvedIds.length === 0) {
       return;
     }
-    onBatchApproveLowRisk(approvedIds);
+    onBatchApproveLowRisk?.(approvedIds);
     setSelectedLowRiskIds((previous) => previous.filter((itemId) => !approvedIds.includes(itemId)));
   };
 
@@ -98,17 +154,88 @@ export function ReviewQueuePane({
         <div className="interaction-pane__actions">
           <button
             type="button"
-            disabled={disabled || decision.status === "reject"}
-            onClick={() => onAcceptFact(fact)}
+            disabled={disabled || decision.status === "reject" || onAcceptFact === undefined}
+            onClick={() => onAcceptFact?.(fact)}
           >
             确认回写角色卡
           </button>
-          <button type="button" disabled={disabled} onClick={() => onRejectFact(fact)}>
+          <button
+            type="button"
+            disabled={disabled || onRejectFact === undefined}
+            onClick={() => onRejectFact?.(fact)}
+          >
             拒绝
           </button>
         </div>
       </div>
     );
+  };
+
+  const renderCandidateActions = (item: ReviewQueueItem) => {
+    if (item.summaryCandidate !== undefined) {
+      const candidate = item.summaryCandidate;
+      return (
+        <div className="interaction-pane__actions">
+          <button
+            type="button"
+            disabled={disabled || onAcceptSummary === undefined}
+            onClick={() => onAcceptSummary?.(candidate)}
+          >
+            确认摘要
+          </button>
+          <button
+            type="button"
+            disabled={disabled || onRejectSummary === undefined}
+            onClick={() => onRejectSummary?.(candidate)}
+          >
+            拒绝
+          </button>
+        </div>
+      );
+    }
+    if (item.actTitleCandidate !== undefined) {
+      const candidate = item.actTitleCandidate;
+      return (
+        <div className="interaction-pane__actions">
+          <button
+            type="button"
+            disabled={disabled || onAcceptActTitle === undefined}
+            onClick={() => onAcceptActTitle?.(candidate)}
+          >
+            确认卷名
+          </button>
+          <button
+            type="button"
+            disabled={disabled || onRejectActTitle === undefined}
+            onClick={() => onRejectActTitle?.(candidate)}
+          >
+            拒绝
+          </button>
+        </div>
+      );
+    }
+    if (item.identityFactCandidate !== undefined) {
+      const candidate = item.identityFactCandidate;
+      return (
+        <div className="interaction-pane__actions">
+          <button
+            type="button"
+            disabled={disabled || onAcceptIdentityFact === undefined}
+            onClick={() => onAcceptIdentityFact?.(candidate)}
+          >
+            确认身份事实
+          </button>
+          <button
+            type="button"
+            disabled={disabled || onRejectIdentityFact === undefined}
+            onClick={() => onRejectIdentityFact?.(candidate)}
+          >
+            拒绝
+          </button>
+        </div>
+      );
+    }
+    return null;
   };
 
   return (
@@ -134,6 +261,7 @@ export function ReviewQueuePane({
             {highRiskItems.map((item) => (
               <li key={item.itemId}>
                 <p>
+                  {item.sourceActTitle !== undefined && <strong>{item.sourceActTitle} · </strong>}
                   {item.sourceSceneTitle !== undefined && <strong>{item.sourceSceneTitle}：</strong>}
                   {describeItem(item)}
                 </p>
@@ -152,30 +280,31 @@ export function ReviewQueuePane({
                     </button>
                     <button
                       type="button"
-                      disabled={disabled}
+                      disabled={disabled || onAcceptSuggestion === undefined}
                       onClick={() =>
-                        onAcceptSuggestion(item.suggestion!, item.suggestion!.suggestedText)
+                        onAcceptSuggestion?.(item.suggestion!, item.suggestion!.suggestedText)
                       }
                     >
                       确认采纳
                     </button>
                     <button
                       type="button"
-                      disabled={disabled}
-                      onClick={() => onRejectSuggestion(item.suggestion!)}
+                      disabled={disabled || onRejectSuggestion === undefined}
+                      onClick={() => onRejectSuggestion?.(item.suggestion!)}
                     >
                       拒绝
                     </button>
                   </div>
                 )}
                 {item.incrementalFact !== undefined && renderFactActions(item.incrementalFact)}
+                {renderCandidateActions(item)}
                 {item.suggestion !== undefined && expandedItemId === item.itemId && (
                   <SuggestionReviewPane
                     suggestion={item.suggestion}
                     disabled={disabled}
-                    onAccept={onAcceptSuggestion}
-                    onReject={onRejectSuggestion}
-                    onPartialAccept={onPartialAcceptSuggestion}
+                    onAccept={onAcceptSuggestion ?? (() => undefined)}
+                    onReject={onRejectSuggestion ?? (() => undefined)}
+                    onPartialAccept={onPartialAcceptSuggestion ?? (() => undefined)}
                   />
                 )}
               </li>
@@ -219,7 +348,10 @@ export function ReviewQueuePane({
                         disabled={disabled}
                         onChange={() => toggleLowRiskSelection(item.itemId)}
                       />
-                      <span>{describeItem(item)}</span>
+                      <span>
+                        {item.sourceActTitle !== undefined && <strong>{item.sourceActTitle} · </strong>}
+                        {describeItem(item)}
+                      </span>
                     </label>
                   </li>
                 ))}

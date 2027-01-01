@@ -355,6 +355,7 @@ export const AiStatusEventSchema = z.discriminatedUnion('status', [
 export type AiStatusEvent = z.infer<typeof AiStatusEventSchema>;
 
 export const AI_STATUS_EVENT_NAME = 'xiopus://ai/status';
+export const EXTERNAL_SCENE_CHANGE_EVENT_NAME = 'xiopus://external-scene-change';
 
 
 export const CardFileRecordSchema = z.strictObject({

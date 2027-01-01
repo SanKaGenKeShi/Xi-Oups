@@ -15,11 +15,13 @@ use crate::ai::{
 };
 use crate::db::{self, FileToIndexConsistencyCheck};
 use crate::events::{self, AdoptionStatus, EventLogInput, EventSource};
+use crate::external_watch::ExternalWatchHandle;
 use crate::files;
 use crate::snapshot::{self, SnapshotReason};
 use crate::usage::{self, UsageRecord};
 
 pub const AI_STATUS_EVENT_NAME: &str = "xiopus://ai/status";
+pub const EXTERNAL_SCENE_CHANGE_EVENT_NAME: &str = "xiopus://external-scene-change";
 
 const MAX_SEARCH_HITS: usize = 200;
 const MAX_REMEMBERED_SEARCHES: usize = 8;
@@ -437,6 +439,7 @@ pub struct CommandState {
     registry: Arc<OperationRegistry>,
     http_client: reqwest::Client,
     hit_store: Mutex<HitStore>,
+    external_watches: Mutex<BTreeMap<String, ExternalWatchHandle>>,
 }
 
 impl Default for CommandState {
@@ -445,7 +448,81 @@ impl Default for CommandState {
             registry: Arc::new(OperationRegistry::new()),
             http_client: reqwest::Client::new(),
             hit_store: Mutex::new(HitStore::default()),
+            external_watches: Mutex::new(BTreeMap::new()),
         }
+    }
+}
+
+impl CommandState {
+    pub(crate) fn scene_hash_baseline(&self, project_directory: &Path) -> BTreeMap<String, String> {
+        let Ok(connection) = db::open_project_db(project_directory) else {
+            return BTreeMap::new();
+        };
+        let mut baseline = BTreeMap::new();
+        let Ok(project_id) = connection.query_row(
+            "SELECT project_id FROM projects WHERE project_directory = ?1",
+            [project_directory.to_string_lossy().as_ref()],
+            |row| row.get::<_, String>(0),
+        ) else {
+            return baseline;
+        };
+        let Ok(mut statement) = connection.prepare(
+            "SELECT f.content_sha256, n.scene_file_relative_path
+             FROM scene_fts f
+             INNER JOIN structure_nodes n ON n.node_id = f.scene_id
+             WHERE f.project_id = ?1 AND n.scene_file_relative_path IS NOT NULL",
+        ) else {
+            return baseline;
+        };
+        let Ok(iterated) = statement.query_map([&project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) else {
+            return baseline;
+        };
+        for row in iterated.flatten() {
+            baseline.insert(row.1, row.0);
+        }
+        baseline
+    }
+
+    pub(crate) fn register_external_watch(&self, project_directory: PathBuf, handle: ExternalWatchHandle) {
+        self.external_watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(project_directory.to_string_lossy().into_owned(), handle);
+    }
+
+    pub(crate) fn update_external_watch_baseline(
+        &self,
+        project_directory: &Path,
+        relative_path: &str,
+        content_hash: Option<&str>,
+    ) {
+        let watches = self.external_watches.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(handle) = watches.get(&project_directory.to_string_lossy().into_owned()) {
+            match content_hash {
+                Some(hash) => handle.update_expected_hash(relative_path, hash.to_string()),
+                None => handle.remove_expected_hash(relative_path),
+            }
+        }
+    }
+
+    pub(crate) fn stop_external_watches(&self) {
+        let mut watches = self.external_watches.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (_, handle) in watches.iter_mut() {
+            handle.stop();
+        }
+        watches.clear();
+    }
+
+    pub(crate) fn default_projects_root(&self) -> PathBuf {
+        let local_data = std::env::var_os("LOCALAPPDATA")
+            .map(|local| PathBuf::from(local).join("XiOpus").join("projects"))
+            .or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|home| PathBuf::from(home).join("XiOpus").join("projects")));
+        if let Some(root) = local_data {
+            return root;
+        }
+        std::env::temp_dir().join("xiopus-logs").join("projects")
     }
 }
 
@@ -2167,6 +2244,7 @@ pub async fn start_ai_operation<R: Runtime>(
         registry: Arc::clone(&state.registry),
         http_client: state.http_client.clone(),
         hit_store: Mutex::new(HitStore::default()),
+        external_watches: Mutex::new(BTreeMap::new()),
     };
     if let Ok((mut connection, _)) = open_project_by_id(&project_id) {
         let event_autonomy_level = resolve_ai_autonomy_level(&connection, autonomy_level.as_deref());

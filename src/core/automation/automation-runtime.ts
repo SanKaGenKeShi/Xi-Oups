@@ -1,9 +1,17 @@
+import { z } from "zod";
 import {
   AUTONOMY_LEVEL_ORDER,
   canRunAutonomousTask,
   type AutonomyLevel,
   type AutonomousTask,
 } from "./autonomy-policy";
+import {
+  AutomationEventTypeSchema,
+  buildAutomationIdempotencyKey,
+  validateAutomationRule,
+  type AutomationEventType,
+  type AutomationRule as ConfiguredAutomationRule,
+} from "../ai/automation-rule";
 import {
   advanceChain,
   createPipelineChain,
@@ -15,6 +23,12 @@ import {
   type PipelineStepState,
   type RuleState,
 } from "./rule-state-machine";
+import {
+  evaluateEventTriggerRuntime,
+  type AutomationActionCandidate,
+  type AutomationSkipRecord,
+  type AutomationWriteGate,
+} from "./event-trigger-runtime";
 
 export type AutonomyGateDecision = "allow" | "deny";
 
@@ -29,6 +43,36 @@ export interface AutomationPlan {
   readonly pendingChain: PipelineChainState | null;
   readonly actionableStep: PipelineStepState | null;
   readonly reason: string;
+}
+
+export const AutomationTriggerStateSchema = z.object({
+  version: z.literal(1),
+  seenIdempotencyKeys: z.array(z.string().min(1)).default([]),
+  pendingDebounceByKey: z.record(z.string().min(1), z.number().int().nonnegative()).default({}),
+});
+export type AutomationTriggerState = z.infer<typeof AutomationTriggerStateSchema>;
+
+export const AutomationTriggerRequestSchema = z.object({
+  eventId: z.string().min(1),
+  projectId: z.string().min(1),
+  eventType: AutomationEventTypeSchema,
+  occurredAtMs: z.number().int().nonnegative(),
+  nowMs: z.number().int().nonnegative(),
+  autonomyLevel: z.enum(["L0", "L1", "L2", "L3", "L4"]),
+  rules: z.array(z.unknown()),
+  state: AutomationTriggerStateSchema,
+});
+export type AutomationTriggerRequest = z.infer<typeof AutomationTriggerRequestSchema>;
+
+export interface AutomationTriggerEvaluation {
+  readonly state: AutomationTriggerState;
+  readonly candidates: readonly AutomationActionCandidate[];
+  readonly writeGates: readonly AutomationWriteGate[];
+  readonly skipped: readonly AutomationSkipRecord[];
+}
+
+export function createAutomationTriggerState(): AutomationTriggerState {
+  return AutomationTriggerStateSchema.parse({ version: 1 });
 }
 
 /**
@@ -106,5 +150,45 @@ export function planAutomationForEvent(
     pendingChain,
     actionableStep,
     reason: "已生成串行任务链，第一步为一致性检查",
+  };
+}
+
+/**
+ * App 持久化状态的统一入口：把去抖时间窗与已触发幂等键收拢为可 JSON 序列化的单一对象，
+ * 复用 rule-trigger-runtime 的规则校验与幂等键构造，再由 event-trigger-runtime 求值候选动作。
+ */
+export function evaluateAutomationTrigger(
+  request: AutomationTriggerRequest,
+  rules: readonly ConfiguredAutomationRule[],
+): AutomationTriggerEvaluation {
+  const parsedRequest = AutomationTriggerRequestSchema.parse(request);
+  const eventInput = {
+    eventId: parsedRequest.eventId,
+    projectId: parsedRequest.projectId,
+    eventType: parsedRequest.eventType as AutomationEventType,
+    occurredAtMs: parsedRequest.occurredAtMs,
+    nowMs: parsedRequest.nowMs,
+    autonomyLevel: parsedRequest.autonomyLevel as AutonomyLevel,
+    rules,
+    seenIdempotencyKeys: parsedRequest.state.seenIdempotencyKeys,
+    pendingDebounceByKey: parsedRequest.state.pendingDebounceByKey,
+  };
+  const result = evaluateEventTriggerRuntime(eventInput);
+  const nextState = AutomationTriggerStateSchema.parse({
+    version: 1,
+    seenIdempotencyKeys: result.seenIdempotencyKeys,
+    pendingDebounceByKey: result.pendingDebounceByKey,
+  });
+
+  for (const rule of rules) {
+    validateAutomationRule(rule, eventInput.autonomyLevel);
+    buildAutomationIdempotencyKey(rule.projectId, rule.ruleId, eventInput.eventId);
+  }
+
+  return {
+    state: nextState,
+    candidates: result.candidates,
+    writeGates: result.writeGates,
+    skipped: result.skipped,
   };
 }

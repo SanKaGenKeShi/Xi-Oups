@@ -1,5 +1,13 @@
 import { useState } from "react";
 import { v7 as uuidv7 } from "uuid";
+import type { LocationCard } from "../../core/world/location-card";
+import {
+  defaultLocationDraft,
+  parseLocationCardDraft,
+  type ExistingLocationAlias,
+  type LocationCardDraft,
+} from "../../core/world/location-card-drafts";
+import type { ScrapbookCaptureDraft, ScrapbookEntry } from "../../core/world/scrapbook-capture";
 import type { TermCard } from "../../core/world/term-card";
 import type { WorldRule, WorldRuleVisibilityLevel } from "../../core/world/world-rules";
 import { TermCardPanel } from "./TermCardPanel";
@@ -9,6 +17,12 @@ import {
   RULE_VISIBILITY_LABELS,
   RULE_VISIBILITY_ORDER,
 } from "./world-card-ui";
+import {
+  buildScrapbookCaptureFromForm,
+  locationDraftToFormFields,
+  validateLocationDraftForm,
+  type LocationDraftFormFields,
+} from "./world-draft-ui";
 import '../editor/feature-ui.css';
 
 export type WorldEntryType =
@@ -69,12 +83,24 @@ export interface WorldRuleDraft {
   readonly visibility: WorldRuleVisibilityLevel;
 }
 
+export interface WorldPanelLocationDraftContext {
+  readonly locationId: string;
+  readonly version?: number;
+  readonly existingLocations?: readonly ExistingLocationAlias[];
+}
+
+export interface WorldPanelScrapbookCaptureContext {
+  readonly sourceSceneId?: string | null;
+  readonly sourceScenePath?: string | null;
+}
+
 export interface WorldPanelProps {
   readonly entries: readonly WorldEntrySummary[];
   readonly activeEntryType?: WorldEntryType;
   readonly ruleVisibility?: WorldRuleVisibility;
   readonly worldRules?: readonly WorldRule[];
   readonly termCards?: readonly TermCard[];
+  readonly locationCards?: readonly LocationCard[];
   readonly selectedRuleId?: string | null;
   readonly disabled?: boolean;
   readonly onEntryTypeSelect: (entryType: WorldEntryType) => void;
@@ -91,6 +117,11 @@ export interface WorldPanelProps {
   readonly onCreateTerm?: (card: TermCard) => void;
   readonly onUpdateTerm?: (card: TermCard) => void;
   readonly onDeleteTerm?: (termId: string) => void;
+  readonly onCreateLocationFromDraft?: (card: LocationCard) => void;
+  readonly locationDraftContext?: WorldPanelLocationDraftContext;
+  readonly onCaptureScrapbookEntry?: (entry: ScrapbookEntry) => void;
+  readonly scrapbookCaptureContext?: WorldPanelScrapbookCaptureContext;
+  readonly onScrapbookDraftChange?: (draft: ScrapbookCaptureDraft) => void;
 }
 
 function emptyRuleDraft(): WorldRuleDraft {
@@ -109,6 +140,7 @@ export function WorldPanel({
   ruleVisibility = 'all',
   worldRules = [],
   termCards = [],
+  locationCards = [],
   selectedRuleId = null,
   disabled = false,
   onEntryTypeSelect,
@@ -125,11 +157,21 @@ export function WorldPanel({
   onCreateTerm,
   onUpdateTerm,
   onDeleteTerm,
+  onCreateLocationFromDraft,
+  locationDraftContext,
+  onCaptureScrapbookEntry,
+  scrapbookCaptureContext,
+  onScrapbookDraftChange,
 }: WorldPanelProps) {
   const [showRuleEditor, setShowRuleEditor] = useState(false);
   const [ruleDraft, setRuleDraft] = useState<WorldRuleDraft>(emptyRuleDraft);
   const [scrapbookText, setScrapbookText] = useState('');
+  const [scrapbookTags, setScrapbookTags] = useState('');
   const [ruleError, setRuleError] = useState<string | null>(null);
+  const [showLocationDraftEditor, setShowLocationDraftEditor] = useState(false);
+  const [locationDraftBase, setLocationDraftBase] = useState<LocationCardDraft | null>(null);
+  const [locationFields, setLocationFields] = useState<LocationDraftFormFields | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   const visibleEntries = activeEntryType === undefined
     ? entries
@@ -197,6 +239,89 @@ export function WorldPanel({
     activeEntryType === 'glossary' &&
     (termCards.length > 0 || onCreateTerm !== undefined || onUpdateTerm !== undefined);
 
+  const existingLocations: readonly ExistingLocationAlias[] = locationDraftContext?.existingLocations
+    ?? locationCards.map((card) => ({
+      locationId: card.locationId,
+      canonicalName: card.canonicalName,
+      aliases: card.aliases,
+    }));
+  const locationDraftId = locationDraftContext?.locationId ?? uuidv7();
+  const locationDraftValidation = locationFields === null || locationDraftBase === null
+    ? null
+    : validateLocationDraftForm(locationFields, locationDraftBase, existingLocations, {
+      locationId: locationDraftId,
+      version: locationDraftContext?.version,
+    });
+
+  function beginLocationDraft() {
+    const base = defaultLocationDraft('茶寮', 'commercial');
+    setLocationDraftBase(base);
+    setLocationFields(locationDraftToFormFields(base));
+    setLocationError(null);
+    setShowLocationDraftEditor(true);
+  }
+
+  function saveLocationDraft() {
+    if (locationDraftValidation === null || onCreateLocationFromDraft === undefined) {
+      return;
+    }
+    const result = validateLocationDraftForm(
+      locationFields as LocationDraftFormFields,
+      locationDraftBase as LocationCardDraft,
+      existingLocations,
+      { locationId: locationDraftId, version: locationDraftContext?.version },
+    );
+    if (result.issues.length > 0) {
+      setLocationError(result.issues.join('；'));
+      return;
+    }
+    const parsed = parseLocationCardDraft(result.draft, {
+      locationId: locationDraftId,
+      version: locationDraftContext?.version,
+    });
+    if (!parsed.ok) {
+      setLocationError(parsed.issues.join('；'));
+      return;
+    }
+    setLocationError(null);
+    setShowLocationDraftEditor(false);
+    onCreateLocationFromDraft(parsed.card);
+  }
+
+  function captureScrapbook() {
+    if (onCreateScrapbook === undefined && onCaptureScrapbookEntry === undefined) {
+      return;
+    }
+    const result = buildScrapbookCaptureFromForm(
+      {
+        text: scrapbookText,
+        tags: scrapbookTags,
+        sourceSceneId: scrapbookCaptureContext?.sourceSceneId ?? null,
+        sourceScenePath: scrapbookCaptureContext?.sourceScenePath ?? null,
+      },
+      { entryId: uuidv7() },
+    );
+    if (result.issues.length > 0 || result.entry === null) {
+      setRuleError(result.issues.join('；'));
+      return;
+    }
+    onScrapbookDraftChange?.({
+      text: result.normalization.text,
+      tags: result.normalization.tags,
+      sourceSceneId: result.normalization.sourceSceneId,
+      sourceScenePath: result.normalization.sourceScenePath,
+      createdAt: result.normalization.createdAt,
+    });
+    if (onCaptureScrapbookEntry !== undefined) {
+      onCaptureScrapbookEntry(result.entry);
+    } else {
+      onCreateScrapbook?.(result.normalization.text);
+    }
+    setScrapbookText('');
+    setScrapbookTags('');
+    setRuleError(null);
+  }
+
   return (
     <section className="xi-feature-panel" aria-label="世界设定库">
       <header className="xi-feature-panel__header">
@@ -240,6 +365,16 @@ export function WorldPanel({
                 >
                   快速捕获
                 </button>
+                {category.type === 'location' && onCreateLocationFromDraft !== undefined && !disabled && (
+                  <button
+                    className="xi-feature-button"
+                    type="button"
+                    aria-label="新建地点卡草稿"
+                    onClick={beginLocationDraft}
+                  >
+                    新建地点卡
+                  </button>
+                )}
                 {category.type === 'faction' && onCreateFaction !== undefined && (
                   <button
                     className="xi-feature-button"
@@ -250,19 +385,12 @@ export function WorldPanel({
                     新建势力卡
                   </button>
                 )}
-                {category.type === 'scrapbook' && onCreateScrapbook !== undefined && (
+                {category.type === 'scrapbook' && (onCreateScrapbook !== undefined || onCaptureScrapbookEntry !== undefined) && (
                   <button
                     className="xi-feature-button"
                     type="button"
                     aria-label="捕获素材"
-                    onClick={() => {
-                      const text = scrapbookText.trim();
-                      if (text.length === 0) {
-                        return;
-                      }
-                      onCreateScrapbook(text);
-                      setScrapbookText('');
-                    }}
+                    onClick={captureScrapbook}
                   >
                     捕获素材
                   </button>
@@ -280,7 +408,7 @@ export function WorldPanel({
         })}
       </div>
 
-      {activeEntryType === 'scrapbook' && onCreateScrapbook !== undefined && !disabled && (
+      {activeEntryType === 'scrapbook' && (onCreateScrapbook !== undefined || onCaptureScrapbookEntry !== undefined) && !disabled && (
         <section className="xi-feature-section" aria-label="素材捕获">
           <h3 className="xi-feature-section__title">素材捕获</h3>
           <div className="xi-feature-toolbar">
@@ -291,7 +419,94 @@ export function WorldPanel({
               placeholder="记录灵感、备用桥段或摘录，不改变正文真源"
               onChange={(event) => setScrapbookText(event.target.value)}
             />
+            <input
+              className="xi-feature-input"
+              aria-label="素材标签"
+              value={scrapbookTags}
+              placeholder="标签（顿号或逗号分隔）"
+              onChange={(event) => setScrapbookTags(event.target.value)}
+            />
+            <button className="xi-feature-button" type="button" onClick={captureScrapbook}>
+              规范化捕获
+            </button>
           </div>
+          {ruleError !== null && (
+            <p className="xi-feature-alert" role="alert">
+              {ruleError}
+            </p>
+          )}
+        </section>
+      )}
+
+      {showLocationDraftEditor && locationFields !== null && locationDraftValidation !== null && !disabled && (
+        <section className="xi-feature-section" aria-label="地点卡草稿">
+          <h3 className="xi-feature-section__title">新建地点卡草稿</h3>
+          <div className="xi-feature-toolbar">
+            <input
+              className="xi-feature-input"
+              aria-label="地点规范名"
+              value={locationFields.canonicalName}
+              placeholder="规范名（支持 2 字中文地点名）"
+              onChange={(event) => setLocationFields({ ...locationFields, canonicalName: event.target.value })}
+            />
+            <input
+              className="xi-feature-input"
+              aria-label="地点别名"
+              value={locationFields.aliases}
+              placeholder="别名（顿号或逗号分隔）"
+              onChange={(event) => setLocationFields({ ...locationFields, aliases: event.target.value })}
+            />
+            <select
+              className="xi-feature-select"
+              aria-label="地点类型"
+              value={locationFields.locationType}
+              onChange={(event) =>
+                setLocationFields({ ...locationFields, locationType: event.target.value as LocationCard['locationType'] })
+              }
+            >
+              <option value="residence">居所</option>
+              <option value="publicVenue">公共场所</option>
+              <option value="commercial">商铺</option>
+              <option value="wilderness">荒野</option>
+              <option value="sacred">禁地</option>
+              <option value="underground">地下场所</option>
+              <option value="fortified">据点</option>
+              <option value="other">其他</option>
+            </select>
+            <input
+              className="xi-feature-input"
+              aria-label="地理位置"
+              value={locationFields.geography}
+              placeholder="地理位置"
+              onChange={(event) => setLocationFields({ ...locationFields, geography: event.target.value })}
+            />
+            <button className="xi-feature-button" type="button" onClick={saveLocationDraft}>
+              按草稿创建地点卡
+            </button>
+            <button
+              className="xi-feature-button"
+              type="button"
+              onClick={() => {
+                setShowLocationDraftEditor(false);
+                setLocationError(null);
+              }}
+            >
+              取消
+            </button>
+          </div>
+          {(locationDraftValidation.localConflicts.length > 0 || locationDraftValidation.crossConflicts.length > 0) && (
+            <p className="xi-feature-alert" role="status">
+              {[
+                ...locationDraftValidation.localConflicts.map((conflict) => conflict.reason),
+                ...locationDraftValidation.crossConflicts.map((conflict) => conflict.reason),
+              ].join('；')}
+            </p>
+          )}
+          {locationError !== null && (
+            <p className="xi-feature-alert" role="alert">
+              {locationError}
+            </p>
+          )}
         </section>
       )}
 

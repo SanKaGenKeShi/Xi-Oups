@@ -1,6 +1,17 @@
 import type { LayerTextInput } from '../../core/context/context-assembler';
 import type { ContextLayer } from '../../core/context/context-assembler';
 import type { ContextSegment } from '../../core/context/context-snapshot';
+import {
+  loadContextPresetStore,
+  saveContextPresetStore,
+  selectContextPresetByName,
+  upsertContextPreset,
+  deleteContextPreset,
+  type ContextPreset,
+  type ContextPresetPersistence,
+  type ContextPresetStore,
+  type ContextPresetStoreResult,
+} from '../../core/context/context-preset-store';
 
 export interface ContextPresetSettings {
   readonly selectedPresetName: string | null;
@@ -47,8 +58,10 @@ export function applyContextPresetToLayerTexts(
 
   for (const entry of layerTexts) {
     const segmentId = `layer-${entry.layer}`;
+    // 已保存预设记录的是裸 segmentId（如 surrounding-context），而 layerTexts 使用 layer- 前缀。
+    const presetIdMatches = excludedIdSet.has(segmentId) || excludedIdSet.has(entry.layer);
     if (isSegmentExcludable(entry.layer, entry.fixed ?? false) &&
-      (excludedIdSet.has(segmentId) || excludedLabelSet.has(segmentId))) {
+      (presetIdMatches || excludedLabelSet.has(segmentId))) {
       appliedExclusions.push(segmentId);
       continue;
     }
@@ -77,4 +90,71 @@ export function filterManualSegmentsByPreset(
   return manualSegments.filter(
     (segment) => !excludedIdSet.has(segment.segmentId) && !excludedLabelSet.has(segment.sourceLabel),
   );
+}
+
+export interface SavedContextPresetSettings {
+  readonly selectedPresetName: string | null;
+  readonly fixedSegmentIds: readonly string[];
+  readonly excludedSegmentIds: readonly string[];
+  readonly tokenBudget: number | null;
+}
+
+export function settingsFromSavedPreset(
+  preset: ContextPreset,
+): SavedContextPresetSettings {
+  return {
+    selectedPresetName: preset.name,
+    fixedSegmentIds: preset.fixedSegmentIds,
+    excludedSegmentIds: preset.excludedSegmentIds,
+    tokenBudget: preset.tokenBudget,
+  };
+}
+
+/** 已保存预设的排除项叠加上手动排除项，固定段仍受 PROTECTED_LAYERS 保护。 */
+export function resolveSavedPresetSettings(
+  store: ContextPresetStore,
+  presetName: string | null,
+  extraExcludedSegmentIds: readonly string[] = [],
+): SavedContextPresetSettings {
+  const preset = presetName === null ? undefined : selectContextPresetByName(store, presetName);
+  return {
+    selectedPresetName: preset?.name ?? null,
+    fixedSegmentIds: preset?.fixedSegmentIds ?? [],
+    excludedSegmentIds: [...new Set([...(preset?.excludedSegmentIds ?? []), ...extraExcludedSegmentIds])],
+    tokenBudget: preset?.tokenBudget ?? null,
+  };
+}
+
+export function loadSavedContextPresetStore(
+  persistence: Pick<ContextPresetPersistence, "load">,
+): ContextPresetStore {
+  return loadContextPresetStore(persistence);
+}
+
+export function persistContextPresetStore(
+  persistence: Pick<ContextPresetPersistence, "save">,
+  store: ContextPresetStore,
+): ContextPresetStoreResult {
+  return saveContextPresetStore(persistence, store);
+}
+
+export function upsertSavedContextPreset(
+  store: ContextPresetStore,
+  preset: ContextPreset,
+): ContextPresetStoreResult {
+  return upsertContextPreset(store, preset);
+}
+
+export function removeSavedContextPreset(
+  store: ContextPresetStore,
+  presetId: string,
+): ContextPresetStoreResult {
+  return deleteContextPreset(store, presetId);
+}
+
+export function findSavedContextPreset(
+  store: ContextPresetStore,
+  presetName: string,
+): ContextPreset | undefined {
+  return selectContextPresetByName(store, presetName);
 }

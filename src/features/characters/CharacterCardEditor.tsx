@@ -33,6 +33,7 @@ import { VoiceSampleEditor } from "./VoiceSampleEditor";
 export interface CharacterCardChange {
   readonly patch: Partial<CharacterCard>;
   readonly summary: string;
+  readonly includeOldNameAsAlias?: boolean;
 }
 
 export interface CharacterCardEditorProps {
@@ -43,6 +44,11 @@ export interface CharacterCardEditorProps {
   /** 改名影响预览所需的正文/大纲/标签文本，由父层提供；界面不读真源。 */
   readonly globalRenameTexts?: readonly { readonly label: string; readonly text: string }[];
   readonly onRequestGlobalRename?: (characterId: string, nextCanonicalName: string) => void;
+  readonly onRequestGlobalRenameWithAlias?: (
+    characterId: string,
+    nextCanonicalName: string,
+    includeOldNameAsAlias: boolean,
+  ) => void;
   /** 关系变化事件编辑区；未提供事件与回调时不显示，保持向后兼容。 */
   readonly relationEvents?: readonly RelationshipChangeEvent[];
   readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
@@ -166,6 +172,7 @@ export function CharacterCardEditor({
   currentNarrativeOrder,
   globalRenameTexts = [],
   onRequestGlobalRename,
+  onRequestGlobalRenameWithAlias,
   relationEvents,
   onAddRelationEvent,
   onDeleteRelationEvent,
@@ -1242,7 +1249,15 @@ export function CharacterCardEditor({
                   if (renamePlan === null) {
                     return;
                   }
-                  onRequestGlobalRename(card.id, renamePlan.newName);
+                  if (onRequestGlobalRenameWithAlias !== undefined) {
+                    onRequestGlobalRenameWithAlias(
+                      card.id,
+                      renamePlan.newName,
+                      globalRenameDraft.includeOldNameAsAlias,
+                    );
+                  } else {
+                    onRequestGlobalRename?.(card.id, renamePlan.newName);
+                  }
                   setGlobalRenameDraft(INITIAL_GLOBAL_RENAME_DRAFT);
                 }}
               >

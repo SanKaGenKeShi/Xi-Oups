@@ -3,8 +3,10 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { v7 as uuidv7 } from 'uuid';
 import {
   AI_STATUS_EVENT_NAME,
+  EXTERNAL_SCENE_CHANGE_EVENT_NAME,
   PLATFORM_COMMAND_NAMES,
   type AiStreamCompletion,
+  type ExternalSceneChangeEvent,
   type PlatformCommandName,
 } from './commands';
 import {
@@ -15,6 +17,7 @@ import {
 } from './ai-stream';
 import {
   invokePlatformCommand,
+  listenExternalSceneChanges,
   platformClient,
   PlatformCommandValidationError,
 } from './tauri-client';
@@ -1446,5 +1449,26 @@ describe('AI 流式通道与显式取消', () => {
 
     await expect(cancelOperation('invalid-id')).rejects.toBeInstanceOf(PlatformCommandValidationError);
     expect(recordedCalls).toHaveLength(0);
+  });
+
+  it('外部场景变更事件按契约解析并过滤非法载荷', async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const { emit } = await import('@tauri-apps/api/event');
+    const received: ExternalSceneChangeEvent[] = [];
+    const unlisten = await listenExternalSceneChanges((event) => received.push(event));
+    const payload = {
+      projectDirectory,
+      relativePath: sceneRelativePath,
+      expectedContentHash: contentHash,
+      observedContentHash: null,
+      status: 'modified',
+    };
+
+    await emit(EXTERNAL_SCENE_CHANGE_EVENT_NAME, payload);
+    await emit(EXTERNAL_SCENE_CHANGE_EVENT_NAME, { ...payload, status: 'unknown' });
+    await emit(EXTERNAL_SCENE_CHANGE_EVENT_NAME, { ...payload, relativePath: '../escape.md' });
+
+    expect(received).toEqual([payload]);
+    unlisten();
   });
 });

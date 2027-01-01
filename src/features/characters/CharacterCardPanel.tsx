@@ -30,6 +30,11 @@ export interface CharacterCardPanelProps {
   readonly globalRenameTexts?: readonly { readonly label: string; readonly text: string }[];
   /** 全局改名走影响预览与单事务计划，不直接覆盖规范名。 */
   readonly onRequestGlobalRename?: (characterId: string, nextCanonicalName: string) => void;
+  readonly onRequestGlobalRenameWithAlias?: (
+    characterId: string,
+    nextCanonicalName: string,
+    includeOldNameAsAlias: boolean,
+  ) => void;
   readonly onCreateFromTemplate?: (
     templateKind: CharacterTemplateKind,
     displayName: string,
@@ -53,6 +58,7 @@ export function CharacterCardPanel({
   currentNarrativeOrder,
   globalRenameTexts = [],
   onRequestGlobalRename,
+  onRequestGlobalRenameWithAlias,
   onCreateFromTemplate,
   onDeriveCharacter,
   appearanceRowsByCharacter = {},
@@ -339,6 +345,7 @@ export function CharacterCardPanel({
                   currentNarrativeOrder={resolvedNarrativeOrder}
                   globalRenameTexts={globalRenameTexts}
                   onRequestGlobalRename={onRequestGlobalRename}
+                  onRequestGlobalRenameWithAlias={onRequestGlobalRenameWithAlias}
                   disabled={disabled}
                   onChange={(change) => onUpdateCard(selectedCard.id, change)}
                   onAddStateEvent={onAddStateEvent}

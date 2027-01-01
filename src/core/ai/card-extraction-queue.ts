@@ -2,8 +2,12 @@ import { z } from "zod";
 import {
   IncrementalFactKindSchema,
   validateIncrementalFact,
-  type IncrementalFactKind,
 } from "../consistency/incremental-fact-validator";
+import {
+  IncrementalFactProposalSchema,
+  buildIncrementalFactFromProposal,
+  validateIncrementalFactProposal,
+} from "../character/incremental-fact-proposals";
 
 export const ExtractionQueueEntityKindSchema = z.enum([
   "character_card",
@@ -18,6 +22,12 @@ export type ExtractionQueueEntityKind = z.infer<typeof ExtractionQueueEntityKind
 export const ExtractionQueueEntryStatusSchema = z.literal("pending_confirmation");
 export type ExtractionQueueEntryStatus = z.infer<typeof ExtractionQueueEntryStatusSchema>;
 
+export const ExtractionNarrativeAnchorSchema = z.strictObject({
+  sceneId: z.string().min(1),
+  narrativeOrder: z.number().int().nonnegative(),
+});
+export type ExtractionNarrativeAnchor = z.infer<typeof ExtractionNarrativeAnchorSchema>;
+
 export const ExtractionClaimSchema = z.strictObject({
   claimId: z.string().min(1),
   entityKind: ExtractionQueueEntityKindSchema,
@@ -25,13 +35,8 @@ export const ExtractionClaimSchema = z.strictObject({
   entityName: z.string().min(1),
   characterId: z.string().min(1).nullable(),
   claim: z.string().min(1),
-  factKind: z.string().min(1),
-  narrativeAnchor: z
-    .strictObject({
-      sceneId: z.string().min(1),
-      narrativeOrder: z.number().int().nonnegative(),
-    })
-    .nullable(),
+  factKind: IncrementalFactKindSchema,
+  narrativeAnchor: ExtractionNarrativeAnchorSchema.nullable(),
 });
 export type ExtractionClaim = z.infer<typeof ExtractionClaimSchema>;
 
@@ -51,7 +56,7 @@ export const PendingQueueEntrySchema = z.strictObject({
   entityName: z.string().min(1),
   claimText: z.string().min(1),
   factKind: IncrementalFactKindSchema,
-  narrativeAnchor: ExtractionClaimSchema.shape.narrativeAnchor,
+  narrativeAnchor: ExtractionNarrativeAnchorSchema,
   status: ExtractionQueueEntryStatusSchema,
   canWriteSourceOfTruth: z.literal(false),
 });
@@ -72,17 +77,97 @@ export const ExtractionQueueMappingSchema = z.strictObject({
 });
 export type ExtractionQueueMapping = z.infer<typeof ExtractionQueueMappingSchema>;
 
+export const ExtractionProposalBatchSchema = z.strictObject({
+  operationId: z.string().min(1),
+  snapshotId: z.string().min(1),
+  proposals: z.array(IncrementalFactProposalSchema),
+});
+export type ExtractionProposalBatch = z.infer<typeof ExtractionProposalBatchSchema>;
+
+function describeProposalText(proposal: unknown): string {
+  if (typeof proposal !== "object" || proposal === null) {
+    return "未通过校验的增量事实提案";
+  }
+  if ("description" in proposal && typeof proposal.description === "string") {
+    return proposal.description;
+  }
+  const characterCard = "character_card" in proposal ? proposal.character_card : undefined;
+  if (typeof characterCard !== "object" || characterCard === null) {
+    return "未通过校验的增量事实提案";
+  }
+  if ("proposedValue" in characterCard && typeof characterCard.proposedValue === "string") {
+    return characterCard.proposedValue;
+  }
+  if ("contradictingEvidence" in characterCard && typeof characterCard.contradictingEvidence === "string") {
+    return characterCard.contradictingEvidence;
+  }
+  return "未通过校验的增量事实提案";
+}
+
 /**
- * 角色卡相关抽取复用 F2.12 闸门；场景卡、道具卡、地点卡、伏笔与时间线事件也必须带叙事锚点，
- * 且同样禁止性格与台词样本归纳；所有通过条目只进待确认队列，不直接改真源。
+ * 角色卡相关抽取复用 F2.12 闸门；其余实体也必须带叙事锚点并禁止性格与台词样本归纳；
+ * 所有通过条目只进待确认队列，不直接改真源。
  */
 export function mapExtractionResultsToPendingQueue(
-  result: ExtractionResult,
+  rawResult: ExtractionResult | ExtractionProposalBatch,
 ): ExtractionQueueMapping {
-  const validated = ExtractionResultSchema.parse(result);
   const pendingEntries: PendingQueueEntry[] = [];
   const rejectedClaims: RejectedExtraction[] = [];
 
+  if ("proposals" in rawResult) {
+    const batch = ExtractionProposalBatchSchema.parse(rawResult);
+    for (const rawProposal of batch.proposals) {
+      const decision = validateIncrementalFactProposal(rawProposal);
+      if (!decision.accepted) {
+        const claimId =
+          typeof rawProposal === "object" && rawProposal !== null && "proposalId" in rawProposal
+            ? String(rawProposal.proposalId)
+            : "invalid-proposal";
+        rejectedClaims.push(
+          RejectedExtractionSchema.parse({
+            claimId,
+            entityKind: "character_card",
+            claimText: describeProposalText(rawProposal),
+            reasonCode: decision.reasonCode,
+            reason: decision.reason,
+          }),
+        );
+        continue;
+      }
+      const proposal = decision.proposal;
+      const fact = buildIncrementalFactFromProposal(proposal);
+      if (fact.narrativeAnchor === undefined) {
+        rejectedClaims.push(
+          RejectedExtractionSchema.parse({
+            claimId: proposal.proposalId,
+            entityKind: proposal.entityKind,
+            claimText: fact.claim,
+            reasonCode: "missing-narrative-anchor",
+            reason: "增量事实提案必须携带可用于待确认队列定位的叙事锚点",
+          }),
+        );
+        continue;
+      }
+      pendingEntries.push(
+        PendingQueueEntrySchema.parse({
+          entryId: proposal.proposalId,
+          operationId: batch.operationId,
+          snapshotId: batch.snapshotId,
+          entityKind: proposal.entityKind,
+          entityId: proposal.characterId,
+          entityName: proposal.characterId,
+          claimText: fact.claim,
+          factKind: fact.kind,
+          narrativeAnchor: fact.narrativeAnchor,
+          status: "pending_confirmation",
+          canWriteSourceOfTruth: false,
+        }),
+      );
+    }
+    return ExtractionQueueMappingSchema.parse({ pendingEntries, rejectedClaims });
+  }
+
+  const validated = ExtractionResultSchema.parse(rawResult);
   for (const claim of validated.claims) {
     const factDecision = validateIncrementalFact({
       factId: claim.claimId,
@@ -104,7 +189,12 @@ export function mapExtractionResultsToPendingQueue(
       continue;
     }
 
-    if (claim.entityKind !== "character_card" && claim.narrativeAnchor === null) {
+    const fallbackAnchor: ExtractionNarrativeAnchor =
+      claim.narrativeAnchor ?? {
+        sceneId: claim.entityId ?? claim.entityName,
+        narrativeOrder: 0,
+      };
+    if (claim.narrativeAnchor === null && claim.entityKind !== "character_card") {
       rejectedClaims.push(
         RejectedExtractionSchema.parse({
           claimId: claim.claimId,
@@ -117,6 +207,8 @@ export function mapExtractionResultsToPendingQueue(
       continue;
     }
 
+    const anchor: ExtractionNarrativeAnchor = fallbackAnchor;
+
     pendingEntries.push(
       PendingQueueEntrySchema.parse({
         entryId: claim.claimId,
@@ -126,8 +218,8 @@ export function mapExtractionResultsToPendingQueue(
         entityId: claim.entityId,
         entityName: claim.entityName,
         claimText: claim.claim,
-        factKind: factDecision.kind as IncrementalFactKind,
-        narrativeAnchor: claim.narrativeAnchor,
+        factKind: factDecision.kind,
+        narrativeAnchor: anchor,
         status: "pending_confirmation",
         canWriteSourceOfTruth: false,
       }),

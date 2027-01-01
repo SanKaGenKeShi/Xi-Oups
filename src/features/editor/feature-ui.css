@@ -226,6 +226,14 @@
   min-height: 0;
 }
 
+.xi-feature-editor__viewpoint-violation-line {
+  background: var(--xi-accent-soft, #f5efe6);
+}
+
+.xi-feature-editor__viewpoint-violation {
+  border-bottom: 2px wavy var(--xi-danger, #b42318);
+}
+
 .xi-feature-editor__body {
   display: flex;
   flex: 1 1 auto;
