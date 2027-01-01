@@ -109,6 +109,14 @@ export const platformClient = {
     invokePlatformCommand('restore_card_snapshot', args),
   listProjectEventLog: (args: PlatformCommandCall['list_project_event_log']['args']) =>
     invokePlatformCommand('list_project_event_log', args),
+  getScheduledCheckpointPolicy: (args: PlatformCommandCall['get_scheduled_checkpoint_policy']['args']) =>
+    invokePlatformCommand('get_scheduled_checkpoint_policy', args),
+  setScheduledCheckpointPolicy: (args: PlatformCommandCall['set_scheduled_checkpoint_policy']['args']) =>
+    invokePlatformCommand('set_scheduled_checkpoint_policy', args),
+  savePrintableHtmlPayload: (args: PlatformCommandCall['save_printable_html_payload']['args']) =>
+    invokePlatformCommand('save_printable_html_payload', args),
+  printPrintableHtml: (args: PlatformCommandCall['print_printable_html']['args']) =>
+    invokePlatformCommand('print_printable_html', args),
   archiveProjectBackup: (args: PlatformCommandCall['archive_project_backup']['args']) =>
     invokePlatformCommand('archive_project_backup', args),
   checkIndexIntegrity: (args: PlatformCommandCall['check_index_integrity']['args']) =>

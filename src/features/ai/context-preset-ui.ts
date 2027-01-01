@@ -190,7 +190,10 @@ export function resolvePresetLayerFilters(
     ...(preset?.excludedSegmentIds ?? []),
     ...extraExcludedSegmentIds,
   ].map(toLayerSegmentId);
-  const excludedLayerIds = [...new Set(candidates)].filter((id) => !protectedLayerIds.has(id));
+  const fixedLayerIdSet = new Set((preset?.fixedSegmentIds ?? []).map(toLayerSegmentId));
+  const excludedLayerIds = [...new Set(candidates)].filter(
+    (id) => !protectedLayerIds.has(id) && !fixedLayerIdSet.has(id),
+  );
   const fixedLayerIds = [...new Set(
     (preset?.fixedSegmentIds ?? []).map(toLayerSegmentId),
   )];
@@ -211,14 +214,15 @@ export function resolvePresetLayerFilters(
 /** 把固定层标记应用到 layerTexts：预设固定段不可裁，受保护固定层保持不变。 */
 export function applyFixedLayersToLayerTexts(
   layerTexts: readonly LayerTextInput[],
-  fixedLayerIds: readonly string[],
+  fixedLayerIdsInput: readonly string[],
 ): readonly LayerTextInput[] {
-  const fixedIdSet = new Set(fixedLayerIds);
   const protectedLayers = new Set(
     DEFAULT_CONTEXT_LAYERS.filter((config) => config.fixed).map((config) => config.layer),
   );
+  const fixedLayerIds = new Set(fixedLayerIdsInput.map(toLayerSegmentId));
   return layerTexts.map((entry) => ({
     ...entry,
-    indivisible: entry.indivisible ?? (protectedLayers.has(entry.layer) || fixedIdSet.has(toLayerSegmentId(entry.layer))),
+    fixed: protectedLayers.has(entry.layer) || fixedLayerIds.has(toLayerSegmentId(entry.layer)),
+    indivisible: entry.indivisible ?? true,
   }));
 }

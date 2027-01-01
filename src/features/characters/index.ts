@@ -1,3 +1,5 @@
+export { CharacterGroupPanel } from './CharacterGroupPanel';
+export type { CharacterGroupPanelProps } from './CharacterGroupPanel';
 export { CharacterCardPanel } from './CharacterCardPanel';
 export type { CharacterCardPanelProps } from './CharacterCardPanel';
 export { CharacterCardEditor } from './CharacterCardEditor';

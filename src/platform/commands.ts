@@ -809,6 +809,52 @@ export type ListProjectEventLogArgs = z.infer<typeof ListProjectEventLogArgsSche
 export const ListProjectEventLogResultSchema = z.array(EventLogEntrySchema);
 export type ListProjectEventLogResult = z.infer<typeof ListProjectEventLogResultSchema>;
 
+export const ScheduledCheckpointPolicySchema = z.strictObject({
+  enabled: z.boolean(),
+  intervalMinutes: z.number().int().min(1).max(1440),
+  onlyWhenSceneDirty: z.boolean(),
+  excludeLockedSnapshots: z.boolean(),
+});
+export type ScheduledCheckpointPolicy = z.infer<typeof ScheduledCheckpointPolicySchema>;
+
+export const GetScheduledCheckpointPolicyArgsSchema = z.strictObject({});
+export type GetScheduledCheckpointPolicyArgs = z.infer<typeof GetScheduledCheckpointPolicyArgsSchema>;
+
+export const GetScheduledCheckpointPolicyResultSchema = ScheduledCheckpointPolicySchema;
+export type GetScheduledCheckpointPolicyResult = z.infer<typeof GetScheduledCheckpointPolicyResultSchema>;
+
+export const SetScheduledCheckpointPolicyArgsSchema = z.strictObject({
+  enabled: z.boolean(),
+  intervalMinutes: z.number().int().min(1).max(1440),
+  onlyWhenSceneDirty: z.boolean().optional(),
+  excludeLockedSnapshots: z.boolean().optional(),
+});
+export type SetScheduledCheckpointPolicyArgs = z.infer<typeof SetScheduledCheckpointPolicyArgsSchema>;
+
+export const SetScheduledCheckpointPolicyResultSchema = ScheduledCheckpointPolicySchema;
+export type SetScheduledCheckpointPolicyResult = z.infer<typeof SetScheduledCheckpointPolicyResultSchema>;
+
+export const SavePrintableHtmlPayloadArgsSchema = z.strictObject({
+  html: z.string().min(1),
+  outputPath: z.string().min(1),
+});
+export type SavePrintableHtmlPayloadArgs = z.infer<typeof SavePrintableHtmlPayloadArgsSchema>;
+
+export const SavePrintableHtmlPayloadResultSchema = z.strictObject({
+  outputPath: z.string().min(1),
+  htmlBytes: z.number().int().nonnegative(),
+  producedPdf: z.literal(false),
+});
+export type SavePrintableHtmlPayloadResult = z.infer<typeof SavePrintableHtmlPayloadResultSchema>;
+
+export const PrintPrintableHtmlArgsSchema = z.strictObject({
+  html: z.string().min(1),
+});
+export type PrintPrintableHtmlArgs = z.infer<typeof PrintPrintableHtmlArgsSchema>;
+
+export const PrintPrintableHtmlResultSchema = z.literal(true);
+export type PrintPrintableHtmlResult = z.infer<typeof PrintPrintableHtmlResultSchema>;
+
 export interface PlatformCommandContract {
   check_backend_connection: {
     args: CheckBackendConnectionArgs;
@@ -982,6 +1028,22 @@ export interface PlatformCommandContract {
     args: ListProjectEventLogArgs;
     result: ListProjectEventLogResult;
   };
+  get_scheduled_checkpoint_policy: {
+    args: GetScheduledCheckpointPolicyArgs;
+    result: GetScheduledCheckpointPolicyResult;
+  };
+  set_scheduled_checkpoint_policy: {
+    args: SetScheduledCheckpointPolicyArgs;
+    result: SetScheduledCheckpointPolicyResult;
+  };
+  save_printable_html_payload: {
+    args: SavePrintableHtmlPayloadArgs;
+    result: SavePrintableHtmlPayloadResult;
+  };
+  print_printable_html: {
+    args: PrintPrintableHtmlArgs;
+    result: PrintPrintableHtmlResult;
+  };
 }
 
 export type PlatformCommandName = keyof PlatformCommandContract;
@@ -1025,6 +1087,8 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'create_card_snapshot',
   'restore_card_snapshot',
   'list_project_event_log',
+  'get_scheduled_checkpoint_policy',
+  'set_scheduled_checkpoint_policy',
   'archive_project_backup',
   'check_index_integrity',
   'set_provider_secret',
@@ -1037,6 +1101,8 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'purge_expired_trash',
   'check_external_scene_changes',
   'test_provider_connection',
+  'save_printable_html_payload',
+  'print_printable_html',
 ];
 
 type ArgsSchemas = {
@@ -1079,6 +1145,8 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   create_card_snapshot: CreateCardSnapshotArgsSchema,
   restore_card_snapshot: RestoreCardSnapshotArgsSchema,
   list_project_event_log: ListProjectEventLogArgsSchema,
+  get_scheduled_checkpoint_policy: GetScheduledCheckpointPolicyArgsSchema,
+  set_scheduled_checkpoint_policy: SetScheduledCheckpointPolicyArgsSchema,
   archive_project_backup: ArchiveProjectBackupArgsSchema,
   check_index_integrity: CheckIndexIntegrityArgsSchema,
   set_provider_secret: SetProviderSecretArgsSchema,
@@ -1091,6 +1159,8 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   purge_expired_trash: PurgeExpiredTrashArgsSchema,
   check_external_scene_changes: CheckExternalSceneChangesArgsSchema,
   test_provider_connection: TestProviderConnectionArgsSchema,
+  save_printable_html_payload: SavePrintableHtmlPayloadArgsSchema,
+  print_printable_html: PrintPrintableHtmlArgsSchema,
 };
 
 export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
@@ -1125,6 +1195,8 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   create_card_snapshot: CreateCardSnapshotResultSchema,
   restore_card_snapshot: RestoreCardSnapshotResultSchema,
   list_project_event_log: ListProjectEventLogResultSchema,
+  get_scheduled_checkpoint_policy: GetScheduledCheckpointPolicyResultSchema,
+  set_scheduled_checkpoint_policy: SetScheduledCheckpointPolicyResultSchema,
   archive_project_backup: ArchiveProjectBackupResultSchema,
   check_index_integrity: CheckIndexIntegrityResultSchema,
   set_provider_secret: SetProviderSecretResultSchema,
@@ -1137,4 +1209,6 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   purge_expired_trash: PurgeExpiredTrashResultSchema,
   check_external_scene_changes: CheckExternalSceneChangesResultSchema,
   test_provider_connection: TestProviderConnectionResultSchema,
+  save_printable_html_payload: SavePrintableHtmlPayloadResultSchema,
+  print_printable_html: PrintPrintableHtmlResultSchema,
 };

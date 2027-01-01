@@ -432,7 +432,7 @@ pub fn create_snapshot_for_project(
         body,
         label,
         reason,
-        label.is_some(),
+        label.is_some() || reason == SnapshotReason::BeforeAutosave,
     )?;
     let transaction = connection.transaction()?;
     let digest = sha256_hex(body.as_bytes());

@@ -4,8 +4,30 @@ import {
   canAdoptDiskText,
   draftRecoveryCandidateKey,
   summarizeDraftRecoveryCandidate,
+  type DraftRecoveryCandidatePayload,
   type DraftRecoveryReviewProps,
 } from './draft-recovery-types';
+
+/** 候选目录来自主进程真实数据目录的 list_draft_recovery_candidates，父层不得传 '.' 作为目录。 */
+export const DRAFT_RECOVERY_DIRECTORY_NOTE =
+  '候选目录来自主进程真实数据目录的 list_draft_recovery_candidates，不以 "." 代替项目数据目录。';
+
+export function isPlaceholderDataDirectory(dataDirectory: string): boolean {
+  return dataDirectory.trim() === '.' || dataDirectory.trim() === './';
+}
+
+export function summarizeCandidateContent(
+  candidate: DraftRecoveryCandidatePayload,
+  contentSummaries: Readonly<Record<string, string>> = {},
+  dataDirectory?: string,
+): string {
+  const summary = summarizeDraftRecoveryCandidate(candidate, contentSummaries);
+  const directoryHint =
+    dataDirectory !== undefined && !isPlaceholderDataDirectory(dataDirectory)
+      ? `数据目录：${dataDirectory}`
+      : '数据目录：主进程真实数据目录';
+  return `${directoryHint} · ${summary}`;
+}
 
 export function DraftRecoveryReviewPanel({
   candidates,
@@ -27,6 +49,7 @@ export function DraftRecoveryReviewPanel({
           {notice ?? `检测到 <span className="xi-numeric">${candidates.length}</span> 条未正常关闭的场景草稿标记`}
         </span>
       </header>
+      <p className="interaction-pane__hint">{DRAFT_RECOVERY_DIRECTORY_NOTE}</p>
 
       {candidates.length === 0 ? (
         <p className="interaction-pane__hint">暂无待核对的草稿恢复候选</p>
@@ -73,7 +96,7 @@ export function DraftRecoveryReviewPanel({
                       <span className="xi-numeric">{candidate.markerHash}</span>
                     </p>
                     <p className="interaction-pane__hint">
-                      核对正文摘要：{summarizeDraftRecoveryCandidate(candidate, contentSummaries)}
+                      核对正文摘要：{summarizeCandidateContent(candidate, contentSummaries)}
                     </p>
                     <div className="interaction-pane__actions">
                       <button

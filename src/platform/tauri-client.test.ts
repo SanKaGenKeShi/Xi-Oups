@@ -198,6 +198,24 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
       summary: '保存场景正文',
     },
   ],
+  get_scheduled_checkpoint_policy: {
+    enabled: false,
+    intervalMinutes: 15,
+    onlyWhenSceneDirty: true,
+    excludeLockedSnapshots: true,
+  },
+  set_scheduled_checkpoint_policy: {
+    enabled: true,
+    intervalMinutes: 10,
+    onlyWhenSceneDirty: true,
+    excludeLockedSnapshots: false,
+  },
+  save_printable_html_payload: {
+    outputPath: 'D:/导出/长夜录.html',
+    htmlBytes: 128,
+    producedPdf: false,
+  },
+  print_printable_html: true,
   archive_project_backup: 'D:/备份/长夜录.zip',
   check_index_integrity: { consistent: true, discrepancyCount: 0, detail: '索引与正文一致' },
   set_provider_secret: { providerId: 'deepseek', status: 'configured' },
@@ -294,7 +312,7 @@ afterEach(() => {
 
 describe('IPC 命令契约与入参校验', () => {
   it('全部声明命令均有入参与返回 schema', () => {
-    expect(PLATFORM_COMMAND_NAMES).toHaveLength(43);
+    expect(PLATFORM_COMMAND_NAMES).toHaveLength(47);
   });
 
   it('按命令名发送参数并返回经校验的结果', async () => {
@@ -483,6 +501,8 @@ describe('IPC 命令契约与入参校验', () => {
     await platformClient.createCardSnapshot({ projectId });
     await platformClient.restoreCardSnapshot({ projectId, manifestHash });
     await platformClient.listProjectEventLog({ projectId, limit: 10 });
+    await platformClient.getScheduledCheckpointPolicy({});
+    await platformClient.setScheduledCheckpointPolicy({ enabled: true, intervalMinutes: 10 });
     await platformClient.archiveProjectBackup({
       projectId,
       targetPath: 'D:/备份/长夜录.zip',
@@ -527,6 +547,8 @@ describe('IPC 命令契约与入参校验', () => {
       'create_card_snapshot',
       'restore_card_snapshot',
       'list_project_event_log',
+      'get_scheduled_checkpoint_policy',
+      'set_scheduled_checkpoint_policy',
       'archive_project_backup',
       'check_index_integrity',
       'set_provider_secret',
@@ -1243,6 +1265,66 @@ describe('草稿恢复候选、快照保留策略与锁定', () => {
     await expect(platformClient.listProjectEventLog({ projectId, limit: 0 }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     await expect(platformClient.listProjectEventLog({ projectId, limit: 1000 }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(2);
+  });
+
+  it('定时打点策略命令校验间隔并返回 camelCase 策略', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    expect(await platformClient.getScheduledCheckpointPolicy({})).toEqual({
+      enabled: false,
+      intervalMinutes: 15,
+      onlyWhenSceneDirty: true,
+      excludeLockedSnapshots: true,
+    });
+    expect(await platformClient.setScheduledCheckpointPolicy({
+      enabled: true,
+      intervalMinutes: 10,
+      excludeLockedSnapshots: false,
+    })).toEqual({
+      enabled: true,
+      intervalMinutes: 10,
+      onlyWhenSceneDirty: true,
+      excludeLockedSnapshots: false,
+    });
+    expect(recordedCalls[1]).toEqual({
+      command: 'set_scheduled_checkpoint_policy',
+      args: { enabled: true, intervalMinutes: 10, excludeLockedSnapshots: false },
+    });
+    await expect(platformClient.setScheduledCheckpointPolicy({ enabled: true, intervalMinutes: 0 }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.setScheduledCheckpointPolicy({ enabled: true, intervalMinutes: 1441 }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.setScheduledCheckpointPolicy({ enabled: true, intervalMinutes: 5, unknown: true } as never))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(2);
+  });
+
+  it('可打印 HTML 载荷落盘与系统打印对话框命令保留 producedPdf=false 契约', async () => {
+    const { recordedCalls } = installCommandRecorder();
+    const html = '<html><body><p>沈砚</p></body></html>';
+
+    expect(await platformClient.savePrintableHtmlPayload({
+      html,
+      outputPath: 'D:/导出/长夜录.html',
+    })).toEqual({
+      outputPath: 'D:/导出/长夜录.html',
+      htmlBytes: 128,
+      producedPdf: false,
+    });
+    expect(recordedCalls[0]).toEqual({
+      command: 'save_printable_html_payload',
+      args: { html, outputPath: 'D:/导出/长夜录.html' },
+    });
+    expect(await platformClient.printPrintableHtml({ html })).toBe(true);
+    expect(recordedCalls[1]).toEqual({
+      command: 'print_printable_html',
+      args: { html },
+    });
+    await expect(platformClient.savePrintableHtmlPayload({ html: '', outputPath: 'D:/导出/长夜录.html' }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.printPrintableHtml({ html: '' }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     expect(recordedCalls).toHaveLength(2);
   });

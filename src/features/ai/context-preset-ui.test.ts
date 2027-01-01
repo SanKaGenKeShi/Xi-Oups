@@ -213,4 +213,57 @@ describe('上下文预设与排除段落入装配', () => {
     expect(filters.fixedLayerIds).toEqual([]);
     expect(filters.tokenBudget).toBeNull();
   });
+
+  it('集成测试：固定段即使出现在排除列表也不会被排除段覆盖', () => {
+    const preset = ContextPresetSchema.parse({
+      presetId: '01900000-0000-7000-8000-000000000203',
+      name: '固定段保护预设',
+      fixedSegmentIds: ['scene-card'],
+      excludedSegmentIds: ['surrounding-context'],
+      tokenBudget: 4096,
+    });
+    const stored = upsertSavedContextPreset(createEmptyContextPresetStore(), preset);
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+
+    const filters = resolvePresetLayerFilters(
+      stored.store,
+      '固定段保护预设',
+      ['project-setting', 'relation-state', 'layer-blueprint', 'scene-card'],
+    );
+    expect(filters.fixedLayerIds).toEqual(['layer-scene-card']);
+    expect(filters.excludedLayerIds).not.toContain('layer-scene-card');
+    expect(filters.excludedLayerIds).not.toContain('layer-project-setting');
+    expect(filters.excludedLayerIds).not.toContain('layer-relation-state');
+
+    const extendedLayerTexts: LayerTextInput[] = [
+      ...layerTexts,
+      { layer: 'scene-card', text: '场景卡：雨夜叩门，目标是拿到卷宗。', fixed: false },
+      { layer: 'viewpoint-full-card', text: '沈砚，长安旧吏，正在追查三年前旧案。', fixed: false },
+    ];
+    const fixedLayerTexts = applyFixedLayersToLayerTexts(extendedLayerTexts, filters.fixedLayerIds);
+    const filtered = applyContextPresetToLayerTexts(fixedLayerTexts, filters.settings);
+    const snapshot = assembleSevenLayerContext({
+      snapshotId: 'snapshot-fixed-protection',
+      modelId: 'test-model',
+      tokenBudget: 1024,
+      reservedOutputTokens: 100,
+      layerTexts: filtered.layerTexts,
+      viewpointStateEvents: emptyStateEvents,
+      narrativeOrder: 0,
+    });
+
+    const includedLayerIds = new Set(snapshot.layeredSegments.map((segment) => segment.layer));
+    expect(includedLayerIds.has('project-setting')).toBe(true);
+    expect(includedLayerIds.has('viewpoint-full-card')).toBe(true);
+    expect(includedLayerIds.has('relation-state')).toBe(true);
+    expect(includedLayerIds.has('scene-card')).toBe(true);
+    expect(includedLayerIds.has('surrounding-context')).toBe(false);
+    expect(includedLayerIds.has('blueprint')).toBe(false);
+    const sceneCard = snapshot.layeredSegments.find((segment) => segment.layer === 'scene-card');
+    expect(sceneCard?.fixed).toBe(true);
+    expect(sceneCard?.indivisible).toBe(true);
+    expect(fixedLayerTexts.find((entry) => entry.layer === 'scene-card')?.fixed).toBe(true);
+    expect(fixedLayerTexts.find((entry) => entry.layer === 'surrounding-context')?.fixed).toBe(false);
+  });
 });

@@ -25,6 +25,7 @@ import { appendOperationHistory, buildRetryOperationParams, queryOperationHistor
 import { generateInitialStructureTree } from './core/workspace/project-templates';
 import type { ProjectWizardConfig } from './core/workspace/project-wizard';
 import { prepareGlobalRenameTransaction } from './features/characters/global-rename-transaction';
+import { buildGlobalRenameUndoPlan, type GlobalRenameUndoPlan } from './core/character/global-rename';
 import { AutomationRuleSchema, type AutomationRule } from './core/ai/automation-rule';
 import { StateEventSchema, type StateEvent, type StateEventStream } from './core/character/state-event-stream';
 import { assembleSevenLayerContext } from './core/context/context-assembler';
@@ -93,6 +94,15 @@ import { detectRelationConflicts } from './core/character/relation-conflicts';
 import { buildOutlineGenerationPlan } from './core/outline/outline-generation-plan';
 import { planImportStructureRefresh } from './core/workspace/import-structure-refresh';
 import { KeymapCheatSheet } from './features/interaction/KeymapCheatSheet';
+import {
+  applyFixedLayersToLayerTexts,
+  loadSavedContextPresetStore,
+  persistContextPresetStore,
+  resolvePresetLayerFilters,
+  upsertSavedContextPreset,
+} from './features/ai/context-preset-ui';
+import { createEmptyContextPresetStore, type ContextPresetStore } from './core/context/context-preset-store';
+import { buildScrapbookHotkeyCapturePlan, type ScrapbookCaptureDraft } from './core/world/scrapbook-capture';
 import { ImportRefreshPreview } from './features/outline/ImportRefreshPreview';
 import { ScheduledCheckpointPanel } from './features/history/ScheduledCheckpointPanel';
 import { createDefaultScheduledCheckpointPolicyDocument, type ScheduledCheckpointPolicy, type ScheduledCheckpointPolicyDocument } from './core/workspace/scheduled-checkpoint';
@@ -127,7 +137,10 @@ import type { WorldEntrySummary } from './features/world';
 import type { CharacterCardChange } from './features/characters';
 import { createMentionEntriesFromCardBundle, createSearchRangeDecorations, type EditorAppearanceSettings, type MentionEntry } from './features/editor-infra';
 import { formatReplaceUndoStatus, resolveSearchNarrativeRange } from './features/editor/editor-ui';
-import { EditorPanel } from './features/editor';
+import { EditorPanel, ParallelDraftPanel } from './features/editor';
+import { CharacterGroupPanel } from './features/characters/CharacterGroupPanel';
+import type { CharacterGroupBatchSettingPlan } from './core/character/character-group';
+import type { ParallelDraftPreviewPlan } from './core/manuscript/parallel-draft';
 import type { EditorWritingMode } from './features/editor';
 import type { DecorationSet } from '@codemirror/view';
 import { platformClient, startAiStream, listenExternalSceneChanges, type AiStreamHandle } from './platform';
@@ -302,6 +315,7 @@ const EMPTY_IMPORT_STATE: ExternalImportState = {
 };
 
 const KEYMAP_STORAGE_KEY = 'xiopus.keymap.bindings.v1';
+const CONTEXT_PRESET_STORAGE_KEY = 'xiopus.context.presets.v1';
 
 const DEFAULT_KEYMAP_BINDINGS = [
   { commandId: 'save-scene', label: '保存当前场景', hotkey: 'Mod+S', enabled: true },
@@ -364,6 +378,7 @@ function buildSnapshot(
   presetSettings: ContextPresetSettings,
   presetLayerTexts: readonly LayerTextInput[] | null = null,
   addressConstraintSegment: ContextSegment | null = null,
+  presetFixedLayerIds: readonly string[] = [],
 ): LayeredContextSnapshot {
   const baseLayerTexts: LayerTextInput[] = [
     ...manualSegments.map((segment) => ({ layer: 'task-instruction' as ContextLayer, text: segment.text, priority: segment.priority, indivisible: segment.indivisible, fixed: true })),
@@ -376,12 +391,13 @@ function buildSnapshot(
   ];
   // 排除段与预设必须同时作用于预览快照与生成 prompt，避免预览与真调用脱节。
   const effective = resolveEffectiveLayerTexts(baseLayerTexts, presetLayerTexts, presetSettings);
+  const withFixedLayers = applyFixedLayersToLayerTexts(effective.layerTexts, presetFixedLayerIds);
   return assembleSevenLayerContext({
     snapshotId: `xiopus-context-${presetSettings.selectedPresetName ?? 'default'}`,
     modelId: presetSettings.selectedPresetName ?? '当前上下文配置',
     tokenBudget: CONTEXT_TOKEN_BUDGET,
     reservedOutputTokens: CONTEXT_RESERVED_OUTPUT_TOKENS,
-    layerTexts: effective.layerTexts,
+    layerTexts: withFixedLayers,
     viewpointStateEvents: stateEvents,
     narrativeOrder,
   });
@@ -786,6 +802,13 @@ function App() {
   const [activeSuggestion, setActiveSuggestion] = useState<SuggestionBlock | null>(null);
   const [draftSuggestion, setDraftSuggestion] = useState<SuggestionBlock | null>(null);
   const [lastAcceptedSuggestion, setLastAcceptedSuggestion] = useState<{ suggestion: SuggestionBlock; beforeText: string } | null>(null);
+  const [lastRenameUndoPlan, setLastRenameUndoPlan] = useState<GlobalRenameUndoPlan | null>(null);
+  const [pendingGroupBatchPlan, setPendingGroupBatchPlan] = useState<CharacterGroupBatchSettingPlan | null>(null);
+  const [pendingParallelDraftAdoption, setPendingParallelDraftAdoption] = useState<{
+    readonly branchId: string;
+    readonly preview: ParallelDraftPreviewPlan;
+    readonly snapshotId: string | null;
+  } | null>(null);
   const [saveErrorText, setSaveErrorText] = useState<string | null>(null);
   const [statusFilterText, setStatusFilterText] = useState<string | null>(null);
   const [slotStatusText, setSlotStatusText] = useState<string | null>(null);
@@ -795,6 +818,14 @@ function App() {
   );
   const [contrastMode, setContrastMode] = useState<ContrastMode>('normal');
   const [contextPresetSettings, setContextPresetSettings] = useState<ContextPresetSettings>(DEFAULT_CONTEXT_PRESET_SETTINGS);
+  const [contextPresetStore, setContextPresetStore] = useState<ContextPresetStore>(() => {
+    try {
+      const raw = window.localStorage.getItem(CONTEXT_PRESET_STORAGE_KEY);
+      return loadSavedContextPresetStore({ load: () => raw === null ? createEmptyContextPresetStore() : JSON.parse(raw) });
+    } catch {
+      return createEmptyContextPresetStore();
+    }
+  });
   const [bookScanIssues, setBookScanIssues] = useState<readonly ConsistencyIssue[]>([]);
   const [bookScanSuppressionKeys, setBookScanSuppressionKeys] = useState<readonly string[]>([]);
   const [automationQueueItems, setAutomationQueueItems] = useState<readonly ReviewQueueItem[]>([]);
@@ -827,6 +858,7 @@ function App() {
   const [editorPaperApplied, setEditorPaperApplied] = useState<EditorPaperSettings>(workspaceStore.editorPaper);
   const [exportLayoutOptions, setExportLayoutOptions] = useState<ExportLayoutOptions>(DEFAULT_EXPORT_LAYOUT_OPTIONS);
   const [exportStatusText, setExportStatusText] = useState<string | null>(null);
+  const [callSheetShootDays, setCallSheetShootDays] = useState<Readonly<Record<string, string>>>({});
   const [editorPaper, setEditorPaper] = useState<EditorPaperSettings>(workspaceStore.editorPaper);
   const [exportTargetPath, setExportTargetPath] = useState('');
   const [backupTargetPath, setBackupTargetPath] = useState('');
@@ -855,6 +887,7 @@ function App() {
   const keymapRuntimeRef = useRef<KeymapRuntime>(createKeymapRuntime(keymapBindings));
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [quickCaptureText, setQuickCaptureText] = useState('');
+
   const quickCaptureInputRef = useRef<HTMLInputElement | null>(null);
   const [customBaseUrlByProvider, setCustomBaseUrlByProvider] = useState<Record<string, string>>({});
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -936,19 +969,25 @@ function App() {
       return null;
     }
   }, [activeSceneCard, cardBundle.characterCards]);
+  const presetLayerFilters = useMemo(
+    () => resolvePresetLayerFilters(contextPresetStore, contextPresetSettings.selectedPresetName, contextPresetSettings.excludedSegmentIds),
+    [contextPresetSettings.excludedSegmentIds, contextPresetSettings.selectedPresetName, contextPresetStore],
+  );
+  const effectiveContextPresetSettings = presetLayerFilters.settings;
   const contextSnapshot = useMemo(
     () => buildSnapshot(
       activeSceneText,
       cardBundle.characterCards,
-      filterManualSegmentsByPreset(manualContextSegments, contextPresetSettings),
+      filterManualSegmentsByPreset(manualContextSegments, effectiveContextPresetSettings),
       cardBundle.stateEvents,
       selectedNode?.narrativeOrder ?? 0,
       cardBundle.worldRules,
-      contextPresetSettings,
+      effectiveContextPresetSettings,
       null,
       addressConstraintSegment,
+      presetLayerFilters.fixedLayerIds,
     ),
-    [activeSceneText, addressConstraintSegment, cardBundle.characterCards, cardBundle.stateEvents, cardBundle.worldRules, contextPresetSettings, manualContextSegments, selectedNode?.narrativeOrder],
+    [activeSceneText, addressConstraintSegment, cardBundle.characterCards, cardBundle.stateEvents, cardBundle.worldRules, effectiveContextPresetSettings, manualContextSegments, presetLayerFilters.fixedLayerIds, selectedNode?.narrativeOrder],
   );
   const mentionEntries: readonly MentionEntry[] = useMemo(
     () => createMentionEntriesFromCardBundle({
@@ -1290,7 +1329,8 @@ function App() {
   }, [workspaceStore]);
 
   const loadUncleanDrafts = useCallback(() => {
-    void platformClient.listUncleanDrafts({ dataDirectory: projectRef.current?.projectDirectory ?? '.' })
+    // 脏标记由主进程写在 app_data_directory()，项目目录不是标记目录；传 '.' 由主进程解析到真实数据目录。
+    void platformClient.listUncleanDrafts({ dataDirectory: '.' })
       .then((drafts) => {
         if (drafts.length > 0) {
           setUncleanDraftNotice(`检测到 ${drafts.length} 条未正常关闭的场景草稿标记，请核对正文真源`);
@@ -1655,6 +1695,25 @@ function App() {
         }
       })
       .catch(() => {});
+    // 定时打点策略由主进程持有；启动时读取真实策略，避免面板只显示本地默认值。
+    platformClient
+      .getScheduledCheckpointPolicy({})
+      .then((backendPolicy) => {
+        if (!isMounted) return;
+        setScheduledCheckpointEnabled(backendPolicy.enabled);
+        setScheduledCheckpointDocument((previous) => ({
+          ...previous,
+          policy: {
+            intervalMinutes: backendPolicy.intervalMinutes,
+            onlyWhenSceneDirty: backendPolicy.onlyWhenSceneDirty,
+            excludeLockedSnapshots: backendPolicy.excludeLockedSnapshots,
+          },
+        }));
+        setSnapshotStatusText(`定时打点策略：${backendPolicy.enabled ? '已启用' : '已停用'} · 每 ${backendPolicy.intervalMinutes} 分钟`);
+      })
+      .catch((error: unknown) => {
+        if (isMounted) setSnapshotStatusText(`定时打点策略读取失败：${String(error)}`);
+      });
     platformClient
       .checkBackendConnection()
       .then((result) => {
@@ -1956,6 +2015,30 @@ function App() {
     emitAutomationEvent('card_updated');
   }, [emitAutomationEvent, workspaceStore]);
 
+  const captureScrapbookFromQuickInput = useCallback((rawText: string) => {
+    const draft: ScrapbookCaptureDraft = {
+      text: rawText,
+      tags: [],
+      sourceSceneId: activeSceneId,
+      sourceScenePath: activeSceneId === null ? null : sceneRelativePathForNode(selectedNode, activeSceneId),
+    };
+    const outcome = buildScrapbookHotkeyCapturePlan(draft, { entryId: uuidv7() });
+    if (!outcome.ok) {
+      setSlotStatusText(`素材箱捕获失败：${outcome.issues.join('；')}`);
+      return;
+    }
+    const entry = outcome.plan.entry;
+    const nextBundle: CardBundle = {
+      ...cardBundleRef.current,
+      scrapbookEntries: [...cardBundleRef.current.scrapbookEntries, entry],
+    };
+    setCardBundle(nextBundle);
+    markCardsChanged();
+    const currentProject = projectRef.current;
+    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
+    setSlotStatusText(`素材箱条目已规范化落盘（${entry.tags.length} 个标签）`);
+  }, [activeSceneId, markCardsChanged, persistCardBundle, selectedNode]);
+
   const handleUpdateCard = useCallback((characterId: string, change: CharacterCardChange) => {
     const nextCanonicalName = change.patch.canonicalName;
     const currentCard = cardBundleRef.current.characterCards.find((card) => card.id === characterId);
@@ -1991,6 +2074,12 @@ function App() {
       }
       const { transaction } = outcome;
       const undoGroupId = transaction.undoMarker.eventLogUndoGroupId;
+      const undoPlan = buildGlobalRenameUndoPlan({
+        plan: transaction.plan,
+        textPairs: transaction.textPairs.map((pair) => ({ ...pair, utf16Offsets: [...pair.utf16Offsets] })),
+        undoPlanId: uuidv7(),
+      });
+      setLastRenameUndoPlan(undoPlan);
       const updatedTexts: Record<string, string> = { ...sceneTextByNodeRef.current };
       for (const textPair of transaction.textPairs) {
         if (textPair.targetKind !== 'manuscript-scene') continue;
@@ -2423,6 +2512,22 @@ function App() {
       return;
     }
     flushPendingSaveRefCallback();
+    const previewPlan = planImportStructureRefresh({
+      currentNodes: nodes,
+      previewNodes: importState.preview.nodes.map((node, index) => ({
+        previewId: `${importState.preview?.importPreviewId ?? 'preview'}-${index}`,
+        parentPreviewId: null,
+        levelKind: node.levelKind,
+        displayTitle: node.displayTitle,
+        summary: '',
+        status: 'concept' as const,
+        storyTimeKey: null,
+        tags: [],
+        sceneFileRelativePath: node.sourcePathHint ?? null,
+      })),
+      provideNewNodeId: () => uuidv7(),
+    });
+    const blockingCount = previewPlan.issues.length;
     void platformClient.importExternalManuscript({
       projectId: project.projectId,
       sourcePath: importState.sourcePath.trim(),
@@ -2434,7 +2539,7 @@ function App() {
       setImportState((previous) => ({
         ...previous,
         preview: null,
-        statusText: `已应用导入 ${result.nodes.length} 个场景节点；请从结构树刷新或重新打开作品`,
+        statusText: `已应用导入 ${result.nodes.length} 个场景节点，结构树已自动刷新${blockingCount > 0 ? `；差异预览仍有 ${blockingCount} 条 blocking issues 须人工核对` : ''}`,
       }));
       void openProject(project).catch((error: unknown) => {
         setSaveErrorText(`导入后刷新作品失败：${String(error)}`);
@@ -2442,7 +2547,7 @@ function App() {
     }).catch((error: unknown) => {
       setImportState((previous) => ({ ...previous, statusText: `应用导入失败：${String(error)}` }));
     });
-  }, [flushPendingSaveRefCallback, importState, openProject, project]);
+  }, [flushPendingSaveRefCallback, importState, nodes, openProject, project]);
 
   const handleFetchWordCount = useCallback(() => {
     if (project === null) {
@@ -2925,6 +3030,138 @@ function App() {
     });
   }, [lastAcceptedSuggestion, nodes, project]);
 
+  const handleUndoGlobalRename = useCallback(() => {
+    if (lastRenameUndoPlan === null || project === null) {
+      setSlotStatusText('没有可单事务撤销的全局改名');
+      return;
+    }
+    flushPendingSaveRefCallback();
+    const undoPlan = lastRenameUndoPlan;
+    const commit = async (): Promise<void> => {
+      const firstSceneId = undoPlan.fieldReverts.find((revert) => revert.targetKind === 'manuscript-scene')?.targetId
+        ?? nodes.find((node) => node.levelKind === 'scene')?.nodeId;
+      if (firstSceneId !== undefined) {
+        await platformClient.createSnapshot({
+          projectDirectory: project.projectDirectory,
+          projectId: project.projectId,
+          sceneId: firstSceneId,
+          label: undoPlan.undoMarker.snapshotLabel,
+          reason: 'before_restore',
+        });
+      }
+      const restoredTexts: Record<string, string> = {};
+      let restoredBundle: CardBundle = { ...cardBundleRef.current };
+      for (const revert of undoPlan.fieldReverts) {
+        if (revert.targetKind === 'manuscript-scene') {
+          restoredTexts[revert.targetId] = revert.restoredText;
+          continue;
+        }
+        if (revert.targetKind === 'outline-card') {
+          const card = restoredBundle.sceneCards[revert.targetId];
+          if (card !== undefined) {
+            restoredBundle = {
+              ...restoredBundle,
+              sceneCards: {
+                ...restoredBundle.sceneCards,
+                [revert.targetId]: { ...card, summary: revert.restoredText },
+              },
+            };
+          }
+          continue;
+        }
+        if (revert.targetKind === 'character-card') {
+          restoredBundle = {
+            ...restoredBundle,
+            characterCards: restoredBundle.characterCards.map((card) => {
+              if (card.id !== revert.targetId) return card;
+              if (revert.fieldPath === 'canonicalName') {
+                return { ...card, canonicalName: revert.restoredText, version: undoPlan.restoredVersion };
+              }
+              if (revert.fieldPath === 'displayName') {
+                return { ...card, displayName: revert.restoredText, version: undoPlan.restoredVersion };
+              }
+              const aliasMatch = /^aliasTable\[(\d+)\]\.text$/.exec(revert.fieldPath);
+              if (aliasMatch !== null) {
+                const aliasIndex = Number(aliasMatch[1]);
+                const hasAlias = card.aliasTable.some((_alias, index) => index === aliasIndex);
+                if (!hasAlias && undoPlan.retiredOldNameAliasId !== null) {
+                  return {
+                    ...card,
+                    version: undoPlan.restoredVersion,
+                    aliasTable: [
+                      ...card.aliasTable,
+                      {
+                        id: undoPlan.retiredOldNameAliasId,
+                        text: revert.restoredText,
+                        type: 'nickname' as const,
+                        usagePeriod: { startStoryTimeKeyId: null, endStoryTimeKeyId: null, description: '' },
+                        userScope: { characterIds: [], includesNarrator: true, description: '' },
+                        tone: '',
+                      },
+                    ],
+                  };
+                }
+                return {
+                  ...card,
+                  version: undoPlan.restoredVersion,
+                  aliasTable: card.aliasTable.map((alias, index) =>
+                    index === aliasIndex ? { ...alias, text: revert.restoredText } : alias,
+                  ),
+                };
+              }
+              return card;
+            }),
+          };
+          continue;
+        }
+        if (revert.targetKind === 'character-relation') {
+          restoredBundle = {
+            ...restoredBundle,
+            characterCards: restoredBundle.characterCards.map((card) => ({
+              ...card,
+              relationLayer: card.relationLayer.map((relation) =>
+                relation.id === revert.targetId
+                  ? {
+                      ...relation,
+                      publicAttitude: revert.fieldPath === 'publicAttitude' ? revert.restoredText : relation.publicAttitude,
+                      trueAttitude: revert.fieldPath === 'trueAttitude' ? revert.restoredText : relation.trueAttitude,
+                    }
+                  : relation,
+              ),
+            })),
+          };
+          continue;
+        }
+        if (revert.targetKind === 'tag') {
+          restoredBundle = {
+            ...restoredBundle,
+            characterCards: restoredBundle.characterCards.map((card) => ({ ...card, version: undoPlan.restoredVersion })),
+          };
+        }
+      }
+      await persistCardBundle(restoredBundle, project.projectId);
+      for (const [sceneId, textToSave] of Object.entries(restoredTexts)) {
+        const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
+        await platformClient.saveSceneText({
+          projectDirectory: project.projectDirectory,
+          projectId: project.projectId,
+          sceneId,
+          sceneRelativePath: sceneRelativePathForNode(node, sceneId),
+          text: textToSave,
+        });
+      }
+      setCardBundle(restoredBundle);
+      setSceneTextByNode((previous) => ({ ...previous, ...restoredTexts }));
+    };
+    void commit().then(() => {
+      setLastRenameUndoPlan(null);
+      setSnapshotStatusText(`全局改名撤销已留快照「${undoPlan.undoMarker.snapshotLabel}」，撤销组 ${undoPlan.undoMarker.eventLogUndoGroupId}`);
+      setSlotStatusText(`全局改名 ${undoPlan.newName} → ${undoPlan.oldName} 已单事务撤销并落盘（${undoPlan.totalOccurrences} 处影响）`);
+    }).catch((error: unknown) => {
+      setSlotStatusText(`全局改名撤销失败：${String(error)}`);
+    });
+  }, [flushPendingSaveRefCallback, lastRenameUndoPlan, nodes, persistCardBundle, project]);
+
   const handleRejectSuggestion = useCallback((suggestion: SuggestionBlock) => {
     setActiveSuggestion(null);
     setDraftSuggestion(null);
@@ -3205,6 +3442,12 @@ function App() {
     aiErrorText,
     statusFilterText,
     slotStatusText,
+    pendingGroupBatchPlan !== null
+      ? `分组批量设置待确认：${pendingGroupBatchPlan.groupId}（${pendingGroupBatchPlan.memberIds.length} 名成员，未写真源）`
+      : null,
+    pendingParallelDraftAdoption !== null
+      ? `平行草稿分支待确认：${pendingParallelDraftAdoption.branchId}${pendingParallelDraftAdoption.snapshotId === null ? '（采纳前快照未生成）' : `（采纳前快照 ${pendingParallelDraftAdoption.snapshotId}）`}`
+      : null,
     cardsPersisted ? '设定已从项目目录还原' : '项目目录暂无设定卡',
     `审稿问题 ${reviewIssueCounts(reviewSummary).error} 错误 / ${reviewIssueCounts(reviewSummary).warning} 警告`,
     bookScanStatusText,
@@ -3702,7 +3945,23 @@ function App() {
         setSlotStatusText('请输入预设名称后再保存');
         return;
       }
-      const settings: ContextPresetSettings = { ...contextPresetSettings, selectedPresetName: normalized };
+      const settings: ContextPresetSettings = { ...effectiveContextPresetSettings, selectedPresetName: normalized };
+      const presetResult = upsertSavedContextPreset(contextPresetStore, {
+        presetId: uuidv7(),
+        name: normalized,
+        fixedSegmentIds: [...presetLayerFilters.fixedLayerIds],
+        excludedSegmentIds: [...settings.excludedSegmentIds],
+        tokenBudget: CONTEXT_TOKEN_BUDGET,
+        reservedOutputTokens: CONTEXT_RESERVED_OUTPUT_TOKENS,
+      });
+      if (!presetResult.ok) {
+        setSlotStatusText(`上下文预设保存失败：${presetResult.reason}`);
+        return;
+      }
+      setContextPresetStore(presetResult.store);
+      persistContextPresetStore({
+        save: (store) => window.localStorage.setItem(CONTEXT_PRESET_STORAGE_KEY, JSON.stringify(store)),
+      }, presetResult.store);
       setSavedContextPresets((previous) => [
         ...previous.filter((record) => record.presetName !== normalized),
         { presetName: normalized, settings },
@@ -4366,6 +4625,48 @@ function App() {
       onContrastModeChange: setContrastMode,
     },
     viewContent: {
+      characters: (
+        <div className="xiopus-tool-stack">
+          <CharacterGroupPanel
+            groups={[]}
+            cards={cardBundle.characterCards}
+            focusedCharacterId={selectedCharacterId}
+            onConfirmGroupBatchPlan={(plan) => {
+              setPendingGroupBatchPlan(plan);
+              setSlotStatusText(`分组批量设置计划 ${plan.groupId} 已入待确认提示，未改写角色卡真源`);
+            }}
+            onSelectFocusedCharacter={setSelectedCharacterId}
+          />
+        </div>
+      ),
+      review: (
+        <div className="xiopus-tool-stack">
+          <ParallelDraftPanel
+            workspace={undefined}
+            baseContent={activeSceneText}
+            onAdoptDraft={(branchId, preview) => {
+              if (project === null) {
+                setSlotStatusText(`平行草稿分支 ${branchId} 已采纳为待确认提示，但作品尚未落盘，无法生成采纳前快照`);
+                setPendingParallelDraftAdoption({ branchId, preview, snapshotId: null });
+                return;
+              }
+              void platformClient.createSnapshot({
+                projectDirectory: project.projectDirectory,
+                projectId: project.projectId,
+                sceneId: preview.sceneId,
+                label: `平行草稿采纳前快照 · ${branchId}`,
+                reason: 'before_ai_acceptance',
+              }).then((result) => {
+                setPendingParallelDraftAdoption({ branchId, preview, snapshotId: result.snapshot_id });
+                setSnapshotStatusText(`平行草稿分支 ${branchId} 已留采纳前快照 ${result.snapshot_id}，待人工裁决`);
+              }).catch((error: unknown) => {
+                setPendingParallelDraftAdoption({ branchId, preview, snapshotId: null });
+                setSlotStatusText(`平行草稿采纳前快照失败：${String(error)}；分支仅作待确认提示，未覆写正文真源`);
+              });
+            }}
+          />
+        </div>
+      ),
       outline: (
         <div className="xiopus-tool-stack">
           <ForeshadowBoard
@@ -4637,10 +4938,35 @@ function App() {
             sceneDirty={workspaceStore.saveStatus === 'unsaved' || workspaceStore.saveStatus === 'saving'}
             lockedCount={snapshots.filter((snapshot) => snapshot.isLocked).length}
             enabled={scheduledCheckpointEnabled}
-            onPolicyChange={(policy: ScheduledCheckpointPolicy) =>
-              setScheduledCheckpointDocument((previous) => ({ ...previous, policy }))
-            }
-            onEnabledChange={setScheduledCheckpointEnabled}
+            onPolicyChange={(policy: ScheduledCheckpointPolicy) => {
+              setScheduledCheckpointDocument((previous) => ({ ...previous, policy }));
+              void platformClient.setScheduledCheckpointPolicy({
+                enabled: scheduledCheckpointEnabled,
+                intervalMinutes: policy.intervalMinutes,
+                onlyWhenSceneDirty: policy.onlyWhenSceneDirty,
+                excludeLockedSnapshots: policy.excludeLockedSnapshots,
+              }).then((updated) => {
+                setScheduledCheckpointEnabled(updated.enabled);
+                setSnapshotStatusText(`定时打点策略已更新：每 ${updated.intervalMinutes} 分钟${updated.onlyWhenSceneDirty ? '（仅场景脏时）' : ''}`);
+              }).catch((error: unknown) => {
+                setSnapshotStatusText(`定时打点策略更新失败：${String(error)}`);
+              });
+            }}
+            onEnabledChange={(enabled) => {
+              setScheduledCheckpointEnabled(enabled);
+              void platformClient.setScheduledCheckpointPolicy({
+                enabled,
+                intervalMinutes: scheduledCheckpointDocument.policy.intervalMinutes,
+                onlyWhenSceneDirty: scheduledCheckpointDocument.policy.onlyWhenSceneDirty,
+                excludeLockedSnapshots: scheduledCheckpointDocument.policy.excludeLockedSnapshots,
+              }).then((updated) => {
+                setScheduledCheckpointEnabled(updated.enabled);
+                setSnapshotStatusText(`定时打点策略：${updated.enabled ? '已启用' : '已停用'} · 每 ${updated.intervalMinutes} 分钟`);
+              }).catch((error: unknown) => {
+                setScheduledCheckpointEnabled(!enabled);
+                setSnapshotStatusText(`定时打点策略更新失败：${String(error)}`);
+              });
+            }}
           />
           {draftRecoveryCandidates.length > 0 && (
             <DraftRecoveryReviewPanel
@@ -4845,8 +5171,13 @@ function App() {
                   viewpoint: cardBundle.characterCards.find((card) => card.id === cardBundle.sceneCards[node.nodeId]?.viewpointCharacterId)?.canonicalName,
                   status: node.status,
                   narrativeOrder: index + 1,
+                  ...(callSheetShootDays[node.nodeId] === undefined ? {} : { shootDay: callSheetShootDays[node.nodeId] }),
                 }])),
               sceneOrder: nodes.filter((node) => node.levelKind === 'scene').map((node) => node.nodeId),
+            }}
+            onCallSheetShootDayChange={(sceneId, shootDay) => {
+              setCallSheetShootDays((previous) => ({ ...previous, [sceneId]: shootDay }));
+              setExportStatusText(`拍摄日排期预览：${sceneId} → ${shootDay}（仅预览态，未改正文真源）`);
             }}
             onExportPlainText={(fileName, content) => {
               if (project === null) return;
@@ -4992,6 +5323,9 @@ function App() {
         <button className="app-shell__button" type="button" disabled={lastAcceptedSuggestion === null} onClick={handleUndoAcceptedSuggestion}>
           撤销上次采纳
         </button>
+        <button className="app-shell__button" type="button" disabled={lastRenameUndoPlan === null} onClick={handleUndoGlobalRename}>
+          撤销上次全局改名
+        </button>
       </div>
       {draftSuggestion !== null && (
         <div className="xiopus-editor-meta" role="status">待审阅建议块草稿：{draftSuggestion.id}（人工裁决后才写入正文）</div>
@@ -5113,7 +5447,7 @@ function App() {
               if (event.key !== 'Enter') return;
               const text = quickCaptureText.trim();
               if (text.length === 0) return;
-              handleCreateItem(text);
+              captureScrapbookFromQuickInput(text);
               setQuickCaptureText('');
               setQuickCaptureOpen(false);
             }}
@@ -5123,7 +5457,7 @@ function App() {
             type="button"
             disabled={quickCaptureText.trim().length === 0}
             onClick={() => {
-              handleCreateItem(quickCaptureText);
+              captureScrapbookFromQuickInput(quickCaptureText);
               setQuickCaptureText('');
               setQuickCaptureOpen(false);
             }}

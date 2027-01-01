@@ -110,7 +110,7 @@ fn create_project_with_root(
 
 #[tauri::command]
 fn create_project(
-    state: tauri::State<'_, commands::CommandState>,
+    state: tauri::State<'_, std::sync::Arc<commands::CommandState>>,
     title: String,
     creation_mode: String,
     parent_directory: String,
@@ -139,6 +139,15 @@ fn app_data_directory() -> std::path::PathBuf {
     std::env::var("XIOPUS_DATA_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir().join("xiopus-logs"))
+}
+
+fn resolve_recovery_data_directory(data_directory: &str) -> std::path::PathBuf {
+    let trimmed = data_directory.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == "./" || trimmed == ".\\" {
+        app_data_directory()
+    } else {
+        std::path::PathBuf::from(trimmed)
+    }
 }
 
 fn write_dirty_marker_safely(project_id: &str, scene_relative_path: &str, content_hash: &str) {
@@ -235,7 +244,7 @@ fn save_scene_text_with_state(
 
 #[tauri::command]
 fn save_scene_text(
-    state: tauri::State<'_, commands::CommandState>,
+    state: tauri::State<'_, std::sync::Arc<commands::CommandState>>,
     project_directory: String,
     project_id: String,
     scene_id: String,
@@ -388,6 +397,74 @@ fn export_manuscript_file_bytes(
     Ok(target.to_string_lossy().into_owned())
 }
 
+// 仅落盘 HTML 载荷，不生成 PDF 二进制；PDF 由系统打印对话框另存，避免伪造导出结果。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintableHtmlPayloadResult {
+    output_path: String,
+    html_bytes: usize,
+    produced_pdf: bool,
+}
+
+#[tauri::command]
+fn save_printable_html_payload(
+    html: String,
+    output_path: String,
+) -> Result<PrintableHtmlPayloadResult, String> {
+    let trimmed_html = html.trim();
+    if trimmed_html.is_empty() {
+        return Err("empty printable html payload".to_string());
+    }
+    if !trimmed_html.to_ascii_lowercase().contains("<html") {
+        return Err("printable html payload must be an html document".to_string());
+    }
+    let target = std::path::Path::new(&output_path);
+    if output_path.is_empty()
+        || output_path.contains('\0')
+        || output_path.contains("..")
+        || target.is_dir()
+        || target.file_name().is_none()
+        || !matches!(
+            target.extension().and_then(|extension| extension.to_str()),
+            Some("html" | "htm")
+        )
+    {
+        return Err("invalid printable html target path".to_string());
+    }
+    files::write_atomic_text(target, &html).map_err(|cause| cause.to_string())?;
+    Ok(PrintableHtmlPayloadResult {
+        output_path: target.to_string_lossy().into_owned(),
+        html_bytes: html.len(),
+        produced_pdf: false,
+    })
+}
+
+fn printable_html_script(html: &str) -> Result<String, String> {
+    if html.trim().is_empty() {
+        return Err("empty printable html payload".to_string());
+    }
+    let escaped = serde_json::to_string(html).map_err(|cause| cause.to_string())?;
+    Ok(format!(
+        "(() => {{ const printable = document.createElement('iframe'); \
+         printable.style.position = 'fixed'; printable.style.right = '0'; \
+         printable.style.bottom = '0'; printable.style.width = '0'; \
+         printable.style.height = '0'; printable.style.border = '0'; \
+         printable.srcdoc = {escaped}; \
+         printable.onload = () => {{ printable.contentWindow.focus(); \
+         printable.contentWindow.print(); printable.remove(); }}; \
+         document.body.appendChild(printable); return true; }})()"
+    ))
+}
+
+#[tauri::command]
+fn print_printable_html(window: tauri::WebviewWindow, html: String) -> Result<bool, String> {
+    let script = printable_html_script(&html)?;
+    window
+        .eval(&script)
+        .map_err(|cause| cause.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn test_provider_connection(
     provider_id: String,
@@ -430,7 +507,9 @@ struct DraftRecoveryCandidatePayload {
 fn list_draft_recovery_candidates(
     data_directory: String,
 ) -> Result<Vec<DraftRecoveryCandidatePayload>, String> {
-    let candidates = draft_recovery::collect_draft_recovery_candidates(std::path::Path::new(&data_directory))?;
+    let candidates = draft_recovery::collect_draft_recovery_candidates(
+        &resolve_recovery_data_directory(&data_directory),
+    )?;
     Ok(candidates
         .into_iter()
         .map(|candidate| DraftRecoveryCandidatePayload {
@@ -556,10 +635,80 @@ fn list_project_event_log(
         .map_err(|cause| cause.to_string())
 }
 
+fn get_scheduled_checkpoint_policy_with_state(
+    state: &commands::CommandState,
+) -> commands::ScheduledCheckpointPolicy {
+    state.scheduled_checkpoint_policy()
+}
+
+fn set_scheduled_checkpoint_policy_with_state(
+    state: &commands::CommandState,
+    enabled: bool,
+    interval_minutes: u32,
+    only_when_scene_dirty: Option<bool>,
+    exclude_locked_snapshots: Option<bool>,
+) -> Result<commands::ScheduledCheckpointPolicy, String> {
+    if interval_minutes == 0 || interval_minutes > 1440 {
+        return Err("invalid scheduled checkpoint interval: expected 1..=1440 minutes".to_string());
+    }
+    let policy = commands::ScheduledCheckpointPolicy {
+        enabled,
+        interval_minutes,
+        only_when_scene_dirty: only_when_scene_dirty.unwrap_or(true),
+        exclude_locked_snapshots: exclude_locked_snapshots.unwrap_or(true),
+    };
+    state.set_scheduled_checkpoint_policy(policy);
+    Ok(policy)
+}
+
+#[tauri::command]
+fn get_scheduled_checkpoint_policy(
+    state: tauri::State<'_, std::sync::Arc<commands::CommandState>>,
+) -> commands::ScheduledCheckpointPolicy {
+    get_scheduled_checkpoint_policy_with_state(&state)
+}
+
+#[tauri::command]
+fn set_scheduled_checkpoint_policy(
+    state: tauri::State<'_, std::sync::Arc<commands::CommandState>>,
+    enabled: bool,
+    interval_minutes: u32,
+    only_when_scene_dirty: Option<bool>,
+    exclude_locked_snapshots: Option<bool>,
+) -> Result<commands::ScheduledCheckpointPolicy, String> {
+    set_scheduled_checkpoint_policy_with_state(
+        &state,
+        enabled,
+        interval_minutes,
+        only_when_scene_dirty,
+        exclude_locked_snapshots,
+    )
+}
+
+fn start_scheduled_checkpoint_worker<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+
+    let worker_state = app_handle
+        .try_state::<std::sync::Arc<commands::CommandState>>()
+        .map(|shared| std::sync::Arc::clone(shared.inner()));
+    let Some(worker_state) = worker_state else {
+        return;
+    };
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop_flag = std::sync::Arc::clone(&stop_flag);
+    std::thread::spawn(move || {
+        while !worker_stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            commands::run_scheduled_checkpoint_pass(&worker_state);
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+    });
+    app_handle.manage(commands::ScheduledCheckpointWorkerHandle { stop_flag });
+}
+
 fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
     use tauri::{Emitter, Manager};
 
-    let Some(state) = app_handle.try_state::<commands::CommandState>() else {
+    let Some(state) = app_handle.try_state::<std::sync::Arc<commands::CommandState>>() else {
         return;
     };
     for project_directory in commands::candidate_project_directories().into_values() {
@@ -593,7 +742,7 @@ fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHand
 fn stop_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
     use tauri::Manager;
 
-    if let Some(state) = app_handle.try_state::<commands::CommandState>() {
+    if let Some(state) = app_handle.try_state::<std::sync::Arc<commands::CommandState>>() {
         state.stop_external_watches();
     }
 }
@@ -615,9 +764,10 @@ pub fn run() {
             .plugin(tauri_plugin_wdio_webdriver::init());
     }
     app_builder
-        .manage(commands::CommandState::default())
+        .manage(std::sync::Arc::new(commands::CommandState::default()))
         .setup(|app| {
             start_external_watches_for_app(app.handle());
+            start_scheduled_checkpoint_worker(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -669,7 +819,11 @@ pub fn run() {
             clear_dirty_marker,
             create_card_snapshot,
             restore_card_snapshot,
-            list_project_event_log
+            list_project_event_log,
+            get_scheduled_checkpoint_policy,
+            set_scheduled_checkpoint_policy,
+            save_printable_html_payload,
+            print_printable_html
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1069,7 +1223,7 @@ mod tests {
             "应用自身改写后的正文".to_string(),
         )
         .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(450));
+        std::thread::sleep(std::time::Duration::from_millis(900));
         assert!(observed.lock().unwrap().is_empty(), "self save must not emit conflict");
 
         files::write_scene_text(&project_directory, &relative_path, "外部编辑器改写").unwrap();
@@ -1136,6 +1290,143 @@ mod tests {
         assert_eq!(limited[0].event_id, all[0].event_id);
         assert_eq!(list_project_event_log(project_id.clone(), Some(1000)).unwrap().len(), 3);
         assert!(list_project_event_log("不是UUID".to_string(), None).is_err());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn draft_recovery_commands_default_dot_data_directory_to_app_data_directory() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        with_isolated_data_dir("dot-default", |data_directory| {
+            let (project_id, parent, relative_path) = setup_trash_command_project("dot-default");
+            let project_directory = parent.join("长夜·回收站");
+            let body = "沈砚推开门，林清抬起头。";
+            files::write_scene_text(&project_directory, &relative_path, body).unwrap();
+            let content_hash = db::sha256_hex(body.as_bytes());
+            recovery::mark_scene_dirty(
+                data_directory,
+                &project_id,
+                &relative_path,
+                &content_hash,
+                &db::now_rfc3339(),
+            )
+            .unwrap();
+
+            for placeholder in [".", "", "./", ".\\"] {
+                let drafts = commands::list_unclean_drafts(placeholder.to_string()).unwrap();
+                assert_eq!(drafts.len(), 1, "placeholder {placeholder} must resolve to app data dir");
+                assert_eq!(drafts[0].project_id, project_id);
+                assert_eq!(drafts[0].scene_relative_path, relative_path);
+                let candidates = list_draft_recovery_candidates(placeholder.to_string()).unwrap();
+                assert_eq!(candidates.len(), 1, "placeholder {placeholder} must resolve to app data dir");
+                assert_eq!(candidates[0].marker_hash, content_hash);
+            }
+            fs::remove_dir_all(parent).unwrap();
+        });
+    }
+
+    #[test]
+    fn scheduled_checkpoint_policy_commands_validate_interval_and_camel_case() {
+        let state = commands::CommandState::default();
+        let default_policy = get_scheduled_checkpoint_policy_with_state(&state);
+        assert!(!default_policy.enabled);
+        assert_eq!(default_policy.interval_minutes, 15);
+
+        let updated = set_scheduled_checkpoint_policy_with_state(
+            &state,
+            true,
+            5,
+            Some(true),
+            Some(false),
+        )
+        .unwrap();
+        assert!(updated.enabled);
+        assert_eq!(updated.interval_minutes, 5);
+        assert!(!updated.exclude_locked_snapshots);
+        assert_eq!(
+            get_scheduled_checkpoint_policy_with_state(&state).enabled,
+            updated.enabled
+        );
+        let serialized = serde_json::to_value(&updated).unwrap();
+        assert!(serialized.get("intervalMinutes").is_some());
+        assert!(serialized.get("onlyWhenSceneDirty").is_some());
+        assert!(serialized.get("excludeLockedSnapshots").is_some());
+
+        assert!(set_scheduled_checkpoint_policy_with_state(&state, true, 0, None, None).is_err());
+        assert!(set_scheduled_checkpoint_policy_with_state(&state, true, 1441, None, None).is_err());
+    }
+
+    #[test]
+    fn scheduled_checkpoint_pass_only_snapshots_dirty_scene_without_rewriting_source() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        with_isolated_data_dir("checkpoint-pass", |data_directory| {
+            let (project_id, parent, relative_path) = setup_trash_command_project("checkpoint-pass");
+            let project_directory = parent.join("长夜·回收站");
+            let body = "沈砚推开门，林清抬起头。";
+            files::write_scene_text(&project_directory, &relative_path, body).unwrap();
+            let content_hash = db::sha256_hex(body.as_bytes());
+            recovery::mark_scene_dirty(
+                data_directory,
+                &project_id,
+                &relative_path,
+                &content_hash,
+                &db::now_rfc3339(),
+            )
+            .unwrap();
+            let state = commands::CommandState::default();
+            set_scheduled_checkpoint_policy_with_state(&state, true, 1, Some(true), Some(true)).unwrap();
+            state.mark_checkpoint_at((chrono::Utc::now() - chrono::Duration::minutes(5)).to_rfc3339());
+            commands::register_test_project_directory(&project_id, project_directory.clone());
+
+            commands::run_scheduled_checkpoint_pass(&state);
+            let connection = db::open_project_db(&project_directory).unwrap();
+            let snapshot_count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
+                .unwrap();
+            assert_eq!(snapshot_count, 1);
+            assert!(state.last_checkpoint_at().is_some());
+            assert_eq!(files::read_scene_text(&project_directory, &relative_path).unwrap(), body);
+            drop(connection);
+            fs::remove_dir_all(parent).unwrap();
+        });
+    }
+
+    #[test]
+    fn save_printable_html_payload_writes_html_only_and_rejects_unsafe_paths() {
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-printable-html-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let html = "<html><head><title>长夜与沈砚</title></head><body><p>沈砚推开门。</p></body></html>";
+        let target = parent.join("长夜·打印载荷.html");
+        let result = save_printable_html_payload(html.to_string(), target.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(result.output_path, target.to_string_lossy().into_owned());
+        assert_eq!(result.html_bytes, html.len());
+        assert!(!result.produced_pdf);
+        assert!(!target.with_extension("pdf").exists());
+        assert_eq!(fs::read_to_string(&target).unwrap(), html);
+        let serialized = serde_json::to_value(&result).unwrap();
+        assert_eq!(serialized["producedPdf"], false);
+        assert_eq!(serialized["htmlBytes"], html.len());
+
+        for illegal_path in [
+            String::new(),
+            "../逃逸.html".to_string(),
+            parent.to_string_lossy().into_owned(),
+            parent.join("载荷.pdf").to_string_lossy().into_owned(),
+            parent.join("载荷.txt").to_string_lossy().into_owned(),
+            parent.join("载\0荷.html").to_string_lossy().into_owned(),
+        ] {
+            assert!(
+                save_printable_html_payload(html.to_string(), illegal_path).is_err(),
+                "printable html target must be rejected"
+            );
+        }
+        assert!(save_printable_html_payload(String::new(), parent.join("空.html").to_string_lossy().into_owned()).is_err());
+        assert!(save_printable_html_payload("纯文本".to_string(), parent.join("非HTML.html").to_string_lossy().into_owned()).is_err());
+        assert!(printable_html_script("").is_err());
+
         fs::remove_dir_all(parent).unwrap();
     }
 }

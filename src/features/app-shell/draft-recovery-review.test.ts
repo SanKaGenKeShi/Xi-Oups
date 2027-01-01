@@ -7,7 +7,12 @@ import {
   type DraftRecoveryCandidatePayload,
   type DraftRecoveryReviewProps,
 } from './draft-recovery-types';
-import { DraftRecoveryReviewPanel } from './DraftRecoveryReviewPanel';
+import {
+  DRAFT_RECOVERY_DIRECTORY_NOTE,
+  DraftRecoveryReviewPanel,
+  isPlaceholderDataDirectory,
+  summarizeCandidateContent,
+} from './DraftRecoveryReviewPanel';
 
 const BASE_CANDIDATE: DraftRecoveryCandidatePayload = {
   projectId: '01900000-0000-7000-8000-000000000301',
@@ -62,5 +67,19 @@ describe('DraftRecoveryReviewPanel 属性契约', () => {
     expect(typeof props.onClearDirtyMarker).toBe('function');
     expect(typeof props.onArchiveBeforeSnapshotRestore).toBe('function');
     expect(typeof props.onInspectDraftRecovery).toBe('function');
+  });
+
+  it('只读目录说明拒绝 "." 占位目录，并给出真实数据目录与正文摘要', () => {
+    expect(DRAFT_RECOVERY_DIRECTORY_NOTE).toContain('主进程真实数据目录');
+    expect(isPlaceholderDataDirectory('.')).toBe(true);
+    expect(isPlaceholderDataDirectory('./')).toBe(true);
+    expect(isPlaceholderDataDirectory('D:/应用数据/XiOpus')).toBe(false);
+
+    expect(summarizeCandidateContent(BASE_CANDIDATE, {
+      'scenes/沈砚夜访.md': '沈砚夜访林清',
+    }, '.')).toBe('数据目录：主进程真实数据目录 · 沈砚夜访林清');
+    expect(summarizeCandidateContent(BASE_CANDIDATE, {
+      'scenes/沈砚夜访.md': '沈砚夜访林清',
+    }, 'D:/应用数据/XiOpus')).toBe('数据目录：D:/应用数据/XiOpus · 沈砚夜访林清');
   });
 });

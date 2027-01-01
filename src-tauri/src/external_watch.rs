@@ -324,7 +324,7 @@ mod tests {
             files::write_scene_text(&project_directory, relative_path, revision).unwrap();
             handle.update_expected_hash(relative_path, db::sha256_hex(revision.as_bytes()));
         }
-        thread::sleep(Duration::from_millis(120));
+        thread::sleep(Duration::from_millis(400));
         assert!(observed.lock().unwrap().is_empty(), "self writes must not emit events");
 
         files::write_scene_text(&project_directory, relative_path, "外部编辑器改写").unwrap();

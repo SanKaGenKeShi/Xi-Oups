@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, Runtime, ipc::Channel, ipc::JavaScriptChannelId};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, ipc::Channel, ipc::JavaScriptChannelId};
 
 use crate::ai::{
     self, ChatMessage, ChatRequest, OperationRegistry, ProviderAdapter, ProviderProtocol,
@@ -435,11 +435,44 @@ impl HitStore {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledCheckpointPolicy {
+    pub enabled: bool,
+    pub interval_minutes: u32,
+    pub only_when_scene_dirty: bool,
+    pub exclude_locked_snapshots: bool,
+}
+
+impl Default for ScheduledCheckpointPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: 15,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        }
+    }
+}
+
+pub struct ScheduledCheckpointWorkerHandle {
+    pub(crate) stop_flag: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for ScheduledCheckpointWorkerHandle {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct CommandState {
     registry: Arc<OperationRegistry>,
     http_client: reqwest::Client,
     hit_store: Mutex<HitStore>,
     external_watches: Mutex<BTreeMap<String, ExternalWatchHandle>>,
+    scheduled_checkpoint_policy: Mutex<ScheduledCheckpointPolicy>,
+    last_checkpoint_at: Mutex<Option<String>>,
 }
 
 impl Default for CommandState {
@@ -449,6 +482,8 @@ impl Default for CommandState {
             http_client: reqwest::Client::new(),
             hit_store: Mutex::new(HitStore::default()),
             external_watches: Mutex::new(BTreeMap::new()),
+            scheduled_checkpoint_policy: Mutex::new(ScheduledCheckpointPolicy::default()),
+            last_checkpoint_at: Mutex::new(None),
         }
     }
 }
@@ -513,6 +548,42 @@ impl CommandState {
             handle.stop();
         }
         watches.clear();
+    }
+
+    pub(crate) fn scheduled_checkpoint_policy(&self) -> ScheduledCheckpointPolicy {
+        *self.scheduled_checkpoint_policy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn set_scheduled_checkpoint_policy(&self, policy: ScheduledCheckpointPolicy) {
+        *self.scheduled_checkpoint_policy
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = policy;
+    }
+
+    pub(crate) fn last_checkpoint_at(&self) -> Option<String> {
+        self.last_checkpoint_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn mark_checkpoint_at(&self, checkpoint_at: String) {
+        let mut last = self.last_checkpoint_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let should_advance = last
+            .as_deref()
+            .and_then(|previous| {
+                let previous_ms = chrono::DateTime::parse_from_rfc3339(previous).ok()?.timestamp_millis();
+                let next_ms = chrono::DateTime::parse_from_rfc3339(&checkpoint_at).ok()?.timestamp_millis();
+                Some(next_ms > previous_ms)
+            })
+            .unwrap_or(true);
+        if should_advance {
+            *last = Some(checkpoint_at);
+        }
     }
 
     pub(crate) fn default_projects_root(&self) -> PathBuf {
@@ -676,6 +747,141 @@ pub(crate) fn register_test_project_directory(project_id: &str, directory: PathB
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(project_id.to_string(), directory);
+}
+
+/// 定时打点只写干净快照留档，不调用 AI、不改写正文真源。
+pub(crate) fn create_scheduled_checkpoint_snapshot(
+    state: &CommandState,
+    project_directory: &Path,
+    project_id: &str,
+    scene_id: &str,
+    relative_path: &str,
+    body: &str,
+    exclude_locked_snapshots: bool,
+) -> Result<Option<crate::snapshot::SnapshotCreationResult>, String> {
+    let mut connection = db::open_project_db(project_directory).map_err(|cause| cause.to_string())?;
+    let content_hash = db::sha256_hex(body.as_bytes());
+    let latest: Option<(String, String)> = connection
+        .query_row(
+            "SELECT content_hash, created_at FROM snapshots
+             WHERE project_id = ?1 AND scene_id = ?2
+             ORDER BY created_at DESC, version DESC LIMIT 1",
+            params![project_id, scene_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|cause| cause.to_string())?;
+    if let Some((latest_hash, _)) = latest.as_ref() {
+        if latest_hash == &content_hash {
+            return Ok(None);
+        }
+    }
+    let locked_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1 AND scene_id = ?2 AND is_locked = 1",
+            params![project_id, scene_id],
+            |row| row.get(0),
+        )
+        .map_err(|cause| cause.to_string())?;
+    if exclude_locked_snapshots && locked_count > 0 {
+        return Ok(None);
+    }
+    let created = crate::snapshot::create_snapshot(
+        &connection,
+        project_directory,
+        project_id,
+        scene_id,
+        body,
+        Some("定时打点"),
+        crate::snapshot::SnapshotReason::BeforeAutosave,
+        true,
+    )
+    .map_err(|cause| cause.to_string())?;
+    let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
+    db::upsert_scene_projection(&transaction, project_id, scene_id, relative_path, body, &content_hash)
+        .map_err(|cause| cause.to_string())?;
+    db::append_event_log(
+        &transaction,
+        project_id,
+        scene_id,
+        "scene",
+        1,
+        "human",
+        "L1",
+        "accepted",
+        None,
+        "定时打点留快照",
+    )
+    .map_err(|cause| cause.to_string())?;
+    transaction.commit().map_err(|cause| cause.to_string())?;
+    state.mark_checkpoint_at(db::now_rfc3339());
+    Ok(Some(created))
+}
+
+/// 后台按间隔检查每个已登记项目的 dirty 场景；仅留快照，绝不自动改写正文真源或调用 AI。
+pub(crate) fn run_scheduled_checkpoint_pass(state: &CommandState) {
+    let policy = state.scheduled_checkpoint_policy();
+    if !policy.enabled {
+        return;
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    let last_ms = state.last_checkpoint_at().and_then(|timestamp| {
+        chrono::DateTime::parse_from_rfc3339(&timestamp)
+            .ok()
+            .map(|parsed| parsed.timestamp_millis())
+    });
+    // 无上一次打点时等待首次打点，避免刚启动即产生空快照。
+    let Some(last_ms) = last_ms else {
+        return;
+    };
+    if now_ms - last_ms < i64::from(policy.interval_minutes) * 60 * 1000 {
+        return;
+    }
+    for (_, project_directory) in candidate_project_directories() {
+        let Ok(connection) = db::open_project_db(&project_directory) else {
+            continue;
+        };
+        let Ok(project_id) = connection.query_row(
+            "SELECT project_id FROM projects WHERE project_directory = ?1",
+            [project_directory.to_string_lossy().as_ref()],
+            |row| row.get::<_, String>(0),
+        ) else {
+            continue;
+        };
+        let Ok(scene_files) = db::list_scene_files(&project_directory) else {
+            continue;
+        };
+        let Ok(dirty_markers) = crate::recovery::list_unclean_drafts(&crate::app_data_directory()) else {
+            continue;
+        };
+        let dirty_paths: HashSet<String> = dirty_markers
+            .into_iter()
+            .filter(|marker| marker.project_id == project_id)
+            .map(|marker| marker.scene_relative_path)
+            .collect();
+        if dirty_paths.is_empty() {
+            continue;
+        }
+        for (relative_path, scene_path) in scene_files {
+            if !dirty_paths.contains(&relative_path) {
+                continue;
+            }
+            let Ok(body) = fs::read_to_string(&scene_path) else {
+                continue;
+            };
+            let scene_id = db::new_stable_id();
+            let _ = create_scheduled_checkpoint_snapshot(
+                state,
+                &project_directory,
+                &project_id,
+                &scene_id,
+                &relative_path,
+                &body,
+                policy.exclude_locked_snapshots,
+            );
+        }
+        break;
+    }
 }
 
 pub(crate) fn open_project_by_id(project_id: &str) -> Result<(Connection, PathBuf), String> {
@@ -2245,6 +2451,8 @@ pub async fn start_ai_operation<R: Runtime>(
         http_client: state.http_client.clone(),
         hit_store: Mutex::new(HitStore::default()),
         external_watches: Mutex::new(BTreeMap::new()),
+        scheduled_checkpoint_policy: Mutex::new(ScheduledCheckpointPolicy::default()),
+        last_checkpoint_at: Mutex::new(None),
     };
     if let Ok((mut connection, _)) = open_project_by_id(&project_id) {
         let event_autonomy_level = resolve_ai_autonomy_level(&connection, autonomy_level.as_deref());
@@ -2498,7 +2706,13 @@ pub struct UncleanDraftPayload {
 
 #[tauri::command]
 pub fn list_unclean_drafts(data_directory: String) -> Result<Vec<UncleanDraftPayload>, String> {
-    let drafts = crate::recovery::list_unclean_drafts(Path::new(&data_directory))
+    let trimmed = data_directory.trim();
+    let resolved = if trimmed.is_empty() || trimmed == "." || trimmed == "./" || trimmed == ".\\" {
+        crate::app_data_directory()
+    } else {
+        PathBuf::from(trimmed)
+    };
+    let drafts = crate::recovery::list_unclean_drafts(&resolved)
         .map_err(|cause| cause.to_string())?;
     Ok(drafts
         .into_iter()
