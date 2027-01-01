@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CharacterCardSchema } from '../../core/character/character-card';
@@ -131,7 +131,10 @@ describe('AppShell 主导航与派生数据', () => {
   });
 
   it('AppShell 使用 --xi-* 主题变量并挂载完整面板入口', () => {
-    const appShellSource = readFileSync(resolve(process.cwd(), 'src/features/app-shell/AppShell.tsx'), 'utf8');
+    const appShellSources = readdirSync(resolve(process.cwd(), 'src/features/app-shell'))
+      .filter((fileName) => fileName.endsWith('.tsx'))
+      .map((fileName) => readFileSync(resolve(process.cwd(), 'src/features/app-shell', fileName), 'utf8'))
+      .join('\n');
     const appShellCss = readFileSync(resolve(process.cwd(), 'src/features/app-shell/AppShell.css'), 'utf8');
 
     for (const componentName of [
@@ -165,7 +168,7 @@ describe('AppShell 主导航与派生数据', () => {
       'AppearanceMatrixHeatmap',
       'PacingCurveChart',
     ]) {
-      expect(appShellSource, componentName).toContain(componentName);
+      expect(appShellSources, componentName).toContain(componentName);
     }
     expect(appShellCss).toContain('var(--xi-accent)');
     expect(appShellCss).toContain('var(--xi-border)');
@@ -186,15 +189,19 @@ describe('AppShell 主导航与派生数据', () => {
   });
 
   it('面板折叠由受控 props 与回调驱动，不再持有本地折叠 state，并保留 aria-label 与 data 属性', () => {
+    const appShellSources = readdirSync(resolve(process.cwd(), 'src/features/app-shell'))
+      .filter((fileName) => fileName.endsWith('.tsx'))
+      .map((fileName) => readFileSync(resolve(process.cwd(), 'src/features/app-shell', fileName), 'utf8'))
+      .join('\n');
     const appShellSource = readFileSync(resolve(process.cwd(), 'src/features/app-shell/AppShell.tsx'), 'utf8');
     expect(appShellSource).not.toMatch(/const \[isLeftCollapsed,\s*setIsLeftCollapsed\]/);
     expect(appShellSource).not.toMatch(/const \[isRightCollapsed,\s*setIsRightCollapsed\]/);
     expect(appShellSource).toContain('leftCollapsed');
     expect(appShellSource).toContain('rightCollapsed');
     expect(appShellSource).toContain('onTogglePanelCollapsed');
-    expect(appShellSource).toContain("aria-label={isLeftCollapsed ? '展开结构树' : '折叠结构树'}");
-    expect(appShellSource).toContain("aria-label={isRightCollapsed ? '展开侧栏' : '折叠侧栏'}");
-    expect(appShellSource).toContain('data-left-collapsed={isLeftCollapsed}');
-    expect(appShellSource).toContain('data-right-collapsed={isRightCollapsed}');
+    expect(appShellSources).toContain("aria-label={isLeftCollapsed ? '展开结构树' : '折叠结构树'}");
+    expect(appShellSources).toContain("aria-label={isRightCollapsed ? '展开侧栏' : '折叠侧栏'}");
+    expect(appShellSources).toContain('data-left-collapsed={isLeftCollapsed}');
+    expect(appShellSources).toContain('data-right-collapsed={isRightCollapsed}');
   });
 });

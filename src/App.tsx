@@ -12,6 +12,16 @@ import { ReviewReportSchema, type ReviewReport } from './core/ai/review-report';
 import { buildDialoguePolishPrompt, scoreDialogueVoiceConsistency, type DialoguePolishTask, type DialogueSample, type VoiceSampleInjectionInput } from './core/ai/dialogue-polish';
 import { diagnosePacing } from './core/consistency/pacing-diagnostics';
 import { createKeymapRuntime, type KeymapRuntime } from './features/interaction/keymap-runtime';
+import { useCredentialsAndSettings, loadPersistedKeymapBindings } from './App/use-credentials-and-settings';
+import { useEditorHistory } from './App/use-editor-history';
+import { useSnapshotActions, type CardSnapshotArchive } from './App/use-snapshot-actions';
+import { useImportExport, buildExportManuscript, suggestedExportTargetPath } from './App/use-import-export';
+import { useOutlineActions } from './App/use-outline-actions';
+import { useCardActions } from './App/use-card-actions';
+import { useWorkspaceData } from './App/use-workspace-data';
+import type { GlobalRenameUndoPlan } from './core/character/global-rename';
+import type { AnyCard, CardKind } from './features/characters/card-import-export';
+import type { OutlineGenerationStepId } from './features/outline/outline-p1-helpers';
 import { wrapManuscriptForPrompt } from './core/context/prompt-guard';
 import {
   DEFAULT_CONTEXT_PRESET_SETTINGS,
@@ -22,10 +32,6 @@ import {
 } from './features/ai/context-preset-ui';
 import type { IncrementalFact } from './core/consistency/incremental-fact-validator';
 import { appendOperationHistory, buildRetryOperationParams, queryOperationHistory, type OperationHistoryEntry } from './core/ai/operation-history';
-import { generateInitialStructureTree } from './core/workspace/project-templates';
-import type { ProjectWizardConfig } from './core/workspace/project-wizard';
-import { prepareGlobalRenameTransaction } from './features/characters/global-rename-transaction';
-import { buildGlobalRenameUndoPlan, type GlobalRenameUndoPlan } from './core/character/global-rename';
 import { AutomationRuleSchema, type AutomationRule } from './core/ai/automation-rule';
 import { StateEventSchema, type StateEvent, type StateEventStream } from './core/character/state-event-stream';
 import { assembleSevenLayerContext } from './core/context/context-assembler';
@@ -53,15 +59,6 @@ import { deriveKnowledgeMentions } from './core/consistency/knowledge-mentions';
 import { CharacterStateEventSchema, type CharacterStateEvent } from './core/consistency/rule-engine';
 import { RelationshipChangeEventSchema, type RelationshipChangeEvent } from './core/character/relation-events';
 import { markSnapshotBeforeAcceptance, SuggestionBlockSchema, type PartialAcceptance, type SuggestionBlock } from './core/diff/suggestion-block';
-import {
-  exportStoryboardCsv, exportToDocxHtml, exportToEpubHtml, exportToFountain,
-  exportToMarkdown, exportToTxt, resolveExportOptions,
-  type ExportManuscript, type ExportOptions,
-} from './core/export';
-import { exportToFdx } from './core/export/fdx-exporter';
-import { exportDocx } from './core/export/docx-exporter';
-import { exportEpub } from './core/export/epub-exporter';
-import { buildPrintableDocument } from './core/export/pdf-print-flow';
 import { ItemCardSchema, type ItemCard } from './core/item/item-card';
 import { ScrapbookEntrySchema, type ScrapbookEntry } from './core/world/scrapbook-capture';
 import { locationCardToExistingAlias } from './features/world/world-draft-ui';
@@ -69,29 +66,17 @@ import { PossessionEventSchema, type PossessionEvent } from './core/item/possess
 import { assertValidFormatPreset, type FormatPreset } from './core/manuscript/format-preset';
 import { ActBlueprintSchema, SceneCardSchema, type ActBlueprint, type SceneCard } from './core/outline/scene-card';
 import { ForeshadowEntrySchema, type ForeshadowEntry } from './core/outline/foreshadow-tracker';
-import { findDuplicateLocations } from './core/manuscript/duplicate-location-check';
 import { StructureNodeSchema, type NodeStatus, type StructureNode } from './core/workspace/project-model';
-import { planFinalizationSnapshot, type ExistingSnapshot } from './core/workspace/finalization-policy';
 import { detectOverdueForeshadows } from './core/outline/foreshadow-tracker';
 import { FactionCardSchema, type FactionCard } from './core/world/faction-card';
 import { LocationCardSchema, type LocationCard } from './core/world/location-card';
 import { TermCardSchema, type TermCard } from './core/world/term-card';
 import { WorldRuleSchema, type WorldRule } from './core/world/world-rules';
 import { PlotLineSchema, type PlotLine } from './core/outline/plot-line';
-import { computeAnchorHash, InlineAnnotationSchema, type InlineAnnotation } from './core/manuscript/annotation-model';
-import { parseCardImportText, resolveCardImport, type AnyCard, type CardKind } from './features/characters/card-import-export';
-import type { OutlineGenerationConfirmation, OutlineGenerationRequestPayload } from './features/outline/OutlineGenerationPanel';
-import type { OutlineGenerationStepId } from './features/outline/outline-p1-helpers';
-import type { PlotLineCreateDraft } from './features/outline/PlotLinePanel';
-import { extractSettingNetwork } from './features/visualization/setting-network-adapter';
-import { buildDualAxisTimelineProps, createStoryTimeSourceInput } from './features/visualization/story-time-adapter';
-import { buildStoryTimeTimeline } from './features/visualization/story-time-source';
+import { InlineAnnotationSchema, type InlineAnnotation } from './core/manuscript/annotation-model';
 import { DurationAxisPanel } from './features/visualization/duration-axis-panel';
-import { calculateScriptDuration } from './core/manuscript/screenplay-duration';
-import { evaluateStoryTimeKey } from './features/visualization/story-time-evaluation';
 import { DraftRecoveryReviewPanel } from './features/app-shell/DraftRecoveryReviewPanel';
 import { detectRelationConflicts } from './core/character/relation-conflicts';
-import { buildOutlineGenerationPlan } from './core/outline/outline-generation-plan';
 import { planImportStructureRefresh } from './core/workspace/import-structure-refresh';
 import { KeymapCheatSheet } from './features/interaction/KeymapCheatSheet';
 import {
@@ -102,17 +87,14 @@ import {
   upsertSavedContextPreset,
 } from './features/ai/context-preset-ui';
 import { createEmptyContextPresetStore, type ContextPresetStore } from './core/context/context-preset-store';
-import { buildScrapbookHotkeyCapturePlan, type ScrapbookCaptureDraft } from './core/world/scrapbook-capture';
 import { ImportRefreshPreview } from './features/outline/ImportRefreshPreview';
 import { ScheduledCheckpointPanel } from './features/history/ScheduledCheckpointPanel';
-import { createDefaultScheduledCheckpointPolicyDocument, type ScheduledCheckpointPolicy, type ScheduledCheckpointPolicyDocument } from './core/workspace/scheduled-checkpoint';
-import { DEFAULT_SNAPSHOT_RETENTION_POLICY, isSnapshotLockToggleAllowed } from './features/history/snapshot-ui';
+import { createDefaultScheduledCheckpointPolicyDocument, type ScheduledCheckpointPolicyDocument } from './core/workspace/scheduled-checkpoint';
+import { DEFAULT_SNAPSHOT_RETENTION_POLICY } from './features/history/snapshot-ui';
 import {
   NODE_STATUS_LABELS,
   formatChineseProjectPath,
-  type ResolvedDropTarget,
   type SmartViewDefinition,
-  type StructureTreeActions,
 } from './features/workspace';
 import { SmartViewManager } from './features/workspace/SmartViewManager';
 import { createEmptySmartViewStoreDocument, type SmartViewStoreDocument } from './core/workspace/smart-view-store';
@@ -122,19 +104,17 @@ import { SnapshotHistoryPanel } from './features/history/SnapshotHistoryPanel';
 import { ProjectWizardPanel } from './features/workspace/ProjectWizardPanel';
 import { MentionHoverCard } from './features/interaction/mention-hover-card';
 import { buildMentionLookup, createMentionRegex, findMentionsInRanges } from './features/editor-infra/mention-decoration';
-import { REASON_LABELS, type SnapshotListItem, type SnapshotReasonLabel } from './features/history/snapshot-ui';
+import type { SnapshotListItem } from './features/history/snapshot-ui';
 import { OperationHistoryTimeline } from './features/history/operation-history-timeline';
 import type { DailyWritingRecord, WordCountBreakdown } from './features/stats';
+import { computeWordCountMetrics, type WordCountMetrics } from './features/stats/StatsPanel';
 import { formatLocalIsoDate } from './features/stats/check-in-stats';
 import { CheckInMilestonesPanel, CheckInStreakPanel, YearHeatmapPanel } from './features/stats/check-in-advanced';
 import { DEFAULT_EXPORT_LAYOUT_OPTIONS, ExportPanel, ProductionOutputsPanel, type ExportFormatId, type ExportLayoutOptions } from './features/export';
 import { DEFAULT_WEB_NOVEL_EXPORT_OPTIONS, type WebNovelExportOptions } from './features/export/ExportPanel';
-import { computeWordCountMetrics, type WordCountMetrics, type WordCountReport } from './features/stats/StatsPanel';
-import { splitManuscriptForWebNovel } from './core/export/web-novel-adapter';
 import { SettingsPanel, type CredentialProviderStatus, type EditorPaperSettings } from './features/settings';
 import type { CharacterAppearanceRow } from './features/characters/character-card-hub';
 import type { WorldEntrySummary } from './features/world';
-import type { CharacterCardChange } from './features/characters';
 import { createMentionEntriesFromCardBundle, createSearchRangeDecorations, type EditorAppearanceSettings, type MentionEntry } from './features/editor-infra';
 import { formatReplaceUndoStatus, resolveSearchNarrativeRange } from './features/editor/editor-ui';
 import { EditorPanel, ParallelDraftPanel } from './features/editor';
@@ -183,24 +163,11 @@ const FORMAT_PRESETS: readonly FormatPreset[] = [
 ].map((presetJson) => assertValidFormatPreset(presetJson));
 
 const FILM_SCREENPLAY_PRESET = FORMAT_PRESETS[0];
-const DEFAULT_EXPORT_TARGET_EXTENSIONS: Readonly<Record<ExportFormatId, string>> = {
-  txt: 'txt',
-  markdown: 'md',
-  docx: 'docx.html',
-  epub: 'epub.html',
-  pdf: 'pdf.html',
-  fountain: 'fountain',
-  fdx: 'fdx',
-  'storyboard-csv': 'csv',
-};
 const PROVIDER_IDS = ['deepseek', 'openai', 'anthropic', 'qwen', 'moonshot', 'zhipu'] as const;
-const CARD_STATUS_SET = new Set<NodeStatus>(['concept', 'draft', 'first_draft_complete', 'revising', 'needs_patch', 'finalized', 'discarded']);
 
-const AUTOSAVE_DEBOUNCE_MS = 2500;
 const CONTEXT_TOKEN_BUDGET = 4096;
 const CONTEXT_RESERVED_OUTPUT_TOKENS = 512;
 const DEFAULT_AI_PROVIDER_ID = 'deepseek';
-const MAX_UNDO_HISTORY = 40;
 const MAX_SEARCH_HITS = 50;
 
 interface WorkspaceProject {
@@ -314,50 +281,7 @@ const EMPTY_IMPORT_STATE: ExternalImportState = {
   statusText: null,
 };
 
-const KEYMAP_STORAGE_KEY = 'xiopus.keymap.bindings.v1';
 const CONTEXT_PRESET_STORAGE_KEY = 'xiopus.context.presets.v1';
-
-const DEFAULT_KEYMAP_BINDINGS = [
-  { commandId: 'save-scene', label: '保存当前场景', hotkey: 'Mod+S', enabled: true },
-  { commandId: 'focus-mode', label: '专注模式', hotkey: 'Mod+Shift+F', enabled: true },
-  { commandId: 'insert-mention', label: '插入角色指称', hotkey: 'Mod+@', enabled: true },
-  { commandId: 'quick-capture-material', label: '素材箱快速捕获', hotkey: 'Mod+Shift+K', enabled: true },
-];
-
-function loadPersistedKeymapBindings(): typeof DEFAULT_KEYMAP_BINDINGS {
-  try {
-    const raw = window.localStorage.getItem(KEYMAP_STORAGE_KEY);
-    if (raw === null) return DEFAULT_KEYMAP_BINDINGS;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return DEFAULT_KEYMAP_BINDINGS;
-    const restored = parsed.flatMap((entry) => {
-      if (typeof entry !== 'object' || entry === null) return [];
-      const candidate = entry as Record<string, unknown>;
-      const defaultBinding = DEFAULT_KEYMAP_BINDINGS.find(
-        (binding) => binding.commandId === candidate.commandId,
-      );
-      if (defaultBinding === undefined || typeof candidate.hotkey !== 'string' || candidate.hotkey.length === 0) {
-        return [];
-      }
-      return [{
-        ...defaultBinding,
-        hotkey: candidate.hotkey,
-        enabled: typeof candidate.enabled === 'boolean' ? candidate.enabled : defaultBinding.enabled,
-      }];
-    });
-    return restored.length > 0 ? restored : DEFAULT_KEYMAP_BINDINGS;
-  } catch {
-    return DEFAULT_KEYMAP_BINDINGS;
-  }
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable
-    || target.tagName === 'INPUT'
-    || target.tagName === 'TEXTAREA'
-    || target.tagName === 'SELECT';
-}
 
 function sceneRelativePathForNode(node: StructureNode | null, nodeId: string): string {
   return node?.sceneFileRelativePath ?? `scenes/0002-${nodeId}.md`;
@@ -605,132 +529,6 @@ function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
   };
 }
 
-function buildExportManuscript(
-  projectTitle: string,
-  nodes: readonly StructureNode[],
-  sceneTextByNode: Readonly<Record<string, string>>,
-): ExportManuscript {
-  const ordered = [...nodes].sort((left, right) => left.narrativeOrder - right.narrativeOrder);
-  const sceneEntries = ordered
-    .filter((node) => node.levelKind === 'scene')
-    .map((node) => ({
-      sceneId: node.nodeId,
-      title: node.displayTitle,
-      relativePath: node.sceneFileRelativePath ?? undefined,
-      text: sceneTextByNode[node.nodeId] ?? '',
-    }));
-  return {
-    volumes: [{
-      volumeId: 'default-volume',
-      title: projectTitle,
-      chapters: [{
-        chapterId: 'default-chapter',
-        title: projectTitle,
-        scenes: sceneEntries,
-      }],
-    }],
-  };
-}
-
-function renderExportContent(
-  format: ExportFormatId,
-  manuscript: ExportManuscript,
-  preset: FormatPreset,
-  options: ExportOptions,
-): string | null {
-  switch (format) {
-    case 'txt': return exportToTxt(manuscript, options);
-    case 'markdown': return exportToMarkdown(manuscript, options);
-    case 'fountain': return exportToFountain(manuscript, preset, options);
-    case 'storyboard-csv': return exportStoryboardCsv(manuscript, preset, options);
-    case 'docx': return exportToDocxHtml(manuscript, options);
-    case 'epub': return exportToEpubHtml(manuscript, options);
-    case 'pdf': return buildPrintableDocument(manuscript, preset, options).html;
-    case 'fdx': return exportToFdx(manuscript, preset, options);
-  }
-}
-
-// 分块编码避免大字节数组展开为参数时触发栈溢出；不依赖 Node Buffer。
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  const chunks: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + chunkSize)));
-  }
-  return btoa(chunks.join(''));
-}
-
-function suggestedExportTargetPath(projectDirectory: string, format: ExportFormatId): string {
-  const directoryName = projectDirectory.split(/[\\/]/).filter(Boolean).pop() ?? 'manuscript';
-  return `${projectDirectory}/exports/${directoryName}.${DEFAULT_EXPORT_TARGET_EXTENSIONS[format]}`;
-}
-
-// 主进程以 SHA-256(UTF-8 正文) 记录真源哈希，前端须使用同一算法才能判定外部修改。
-function sha256HexUtf8(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  const constants = new Uint32Array([
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ]);
-  const state = new Uint32Array([
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ]);
-  const paddedLength = Math.ceil((bytes.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLength);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const bitLength = bytes.length * 8;
-  const view = new DataView(padded.buffer);
-  view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false);
-  view.setUint32(paddedLength - 4, bitLength >>> 0, false);
-  const schedule = new Uint32Array(64);
-  const rotateRight = (value: number, shift: number) => (value >>> shift) | (value << (32 - shift));
-  for (let blockOffset = 0; blockOffset < paddedLength; blockOffset += 64) {
-    for (let wordIndex = 0; wordIndex < 16; wordIndex += 1) {
-      schedule[wordIndex] = view.getUint32(blockOffset + wordIndex * 4, false);
-    }
-    for (let wordIndex = 16; wordIndex < 64; wordIndex += 1) {
-      const previous = schedule[wordIndex - 15];
-      const earlier = schedule[wordIndex - 2];
-      const sigma0 = rotateRight(previous, 7) ^ rotateRight(previous, 18) ^ (previous >>> 3);
-      const sigma1 = rotateRight(earlier, 17) ^ rotateRight(earlier, 19) ^ (earlier >>> 10);
-      schedule[wordIndex] = (schedule[wordIndex - 16] + sigma0 + schedule[wordIndex - 7] + sigma1) >>> 0;
-    }
-    let [alpha, beta, gamma, delta, epsilon, zeta, eta, theta] = state;
-    for (let wordIndex = 0; wordIndex < 64; wordIndex += 1) {
-      const sum1 = rotateRight(epsilon, 6) ^ rotateRight(epsilon, 11) ^ rotateRight(epsilon, 25);
-      const choose = (epsilon & zeta) ^ (~epsilon & eta);
-      const temp1 = (theta + sum1 + choose + constants[wordIndex] + schedule[wordIndex]) >>> 0;
-      const sum0 = rotateRight(alpha, 2) ^ rotateRight(alpha, 13) ^ rotateRight(alpha, 22);
-      const majority = (alpha & beta) ^ (alpha & gamma) ^ (beta & gamma);
-      const temp2 = (sum0 + majority) >>> 0;
-      theta = eta;
-      eta = zeta;
-      zeta = epsilon;
-      epsilon = (delta + temp1) >>> 0;
-      delta = gamma;
-      gamma = beta;
-      beta = alpha;
-      alpha = (temp1 + temp2) >>> 0;
-    }
-    state[0] = (state[0] + alpha) >>> 0;
-    state[1] = (state[1] + beta) >>> 0;
-    state[2] = (state[2] + gamma) >>> 0;
-    state[3] = (state[3] + delta) >>> 0;
-    state[4] = (state[4] + epsilon) >>> 0;
-    state[5] = (state[5] + zeta) >>> 0;
-    state[6] = (state[6] + eta) >>> 0;
-    state[7] = (state[7] + theta) >>> 0;
-  }
-  return Array.from(state, (word) => word.toString(16).padStart(8, '0')).join('');
-}
-
 function toWorkspaceProject(summary: ProjectSummary | {
   projectId: string;
   title: string;
@@ -797,6 +595,11 @@ function App() {
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [selectedFactionId, setSelectedFactionId] = useState<string | null>(null);
   const [selectedTermId, setSelectedTermId] = useState<string | null>(null);
+  const [confirmedOutlineDrafts, setConfirmedOutlineDrafts] = useState<Partial<Record<OutlineGenerationStepId, string>>>({});
+  const [snapshotRetentionPolicy, setSnapshotRetentionPolicy] = useState(DEFAULT_SNAPSHOT_RETENTION_POLICY);
+  const [cardSnapshotArchives, setCardSnapshotArchives] = useState<readonly CardSnapshotArchive[]>([]);
+  const [scheduledCheckpointDocument, setScheduledCheckpointDocument] = useState<ScheduledCheckpointPolicyDocument>(createDefaultScheduledCheckpointPolicyDocument);
+  const [scheduledCheckpointEnabled, setScheduledCheckpointEnabled] = useState(false);
   const [undoHistory, setUndoHistory] = useState<readonly UndoEntry[]>([]);
   const [redoHistory, setRedoHistory] = useState<readonly UndoEntry[]>([]);
   const [activeSuggestion, setActiveSuggestion] = useState<SuggestionBlock | null>(null);
@@ -1158,6 +961,7 @@ function App() {
     return input;
   }, [cardBundle, nodes, sceneTextByNode, selectedNode?.narrativeOrder]);
   const reviewSummary = useMemo(() => buildReviewIssueSummary(reviewBundleInput), [reviewBundleInput]);
+
   const [bookScanStatusText, setBookScanStatusText] = useState<string | null>(null);
   const emitAutomationEvent = useCallback((eventType: 'scene_saved' | 'chapter_completed' | 'suggestion_accepted' | 'card_updated' | 'consistency_issue_found' | 'schedule_tick') => {
     const currentProject = projectRef.current;
@@ -1290,55 +1094,6 @@ function App() {
     [bookScanIssues, reviewSummary.issues],
   );
 
-  const persistCardBundle = useCallback(async (
-    bundle: CardBundle,
-    projectId: string,
-    deletedAnnotationIds: readonly string[] = [],
-    deletedRelationEventIds: readonly string[] = [],
-  ) => {
-    const entries: Array<{ cardType: string; card: Record<string, unknown> }> = [
-      ...bundle.characterCards.map((card) => ({ cardType: 'character', card: card as unknown as Record<string, unknown> })),
-      ...Object.values(bundle.sceneCards).map((card) => ({ cardType: 'scene', card: card as unknown as Record<string, unknown> })),
-      ...bundle.blueprints.map((card) => ({ cardType: 'act_blueprint', card: card as unknown as Record<string, unknown> })),
-      ...bundle.foreshadows.map((card) => ({ cardType: 'foreshadow', card: card as unknown as Record<string, unknown> })),
-      ...bundle.itemCards.map((card) => ({ cardType: 'item', card: card as unknown as Record<string, unknown> })),
-      ...bundle.locationCards.map((card) => ({ cardType: 'location', card: card as unknown as Record<string, unknown> })),
-      ...bundle.factionCards.map((card) => ({ cardType: 'faction', card: card as unknown as Record<string, unknown> })),
-      ...bundle.worldRules.map((card) => ({ cardType: 'world_rule', card: card as unknown as Record<string, unknown> })),
-      ...bundle.termCards.map((card) => ({ cardType: 'term', card: card as unknown as Record<string, unknown> })),
-      ...bundle.plotLines.map((card) => ({ cardType: 'plot_line', card: card as unknown as Record<string, unknown> })),
-      ...bundle.annotations.map((card) => ({ cardType: 'annotation', card: card as unknown as Record<string, unknown> })),
-      ...bundle.relationEvents.map((event) => ({ cardType: 'relation_event', card: event as unknown as Record<string, unknown> })),
-      ...bundle.scrapbookEntries.map((entry) => ({ cardType: 'scrapbook', card: entry as unknown as Record<string, unknown> })),
-      { cardType: 'state_events', card: { events: bundle.stateEvents } as unknown as Record<string, unknown> },
-      { cardType: 'possession_events', card: { events: bundle.possessionEvents } as unknown as Record<string, unknown> },
-      { cardType: 'review_suppressions', card: { suppressedKeys: bundle.suppressedReviewKeys } as unknown as Record<string, unknown> },
-    ];
-    for (const entry of entries) {
-      await platformClient.saveWorldCard({ projectId, cardType: entry.cardType, cardJson: entry.card });
-    }
-    for (const annotationId of deletedAnnotationIds) {
-      await platformClient.deleteCard({ projectId, cardType: 'annotation', cardId: annotationId });
-    }
-    for (const eventId of deletedRelationEventIds) {
-      await platformClient.deleteCard({ projectId, cardType: 'relation_event', cardId: eventId });
-    }
-    setCardsDirty(false);
-    setCardsPersisted(true);
-    workspaceStore.setSaveStatus('saved');
-  }, [workspaceStore]);
-
-  const loadUncleanDrafts = useCallback(() => {
-    // 脏标记由主进程写在 app_data_directory()，项目目录不是标记目录；传 '.' 由主进程解析到真实数据目录。
-    void platformClient.listUncleanDrafts({ dataDirectory: '.' })
-      .then((drafts) => {
-        if (drafts.length > 0) {
-          setUncleanDraftNotice(`检测到 ${drafts.length} 条未正常关闭的场景草稿标记，请核对正文真源`);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   const handleSavePromptTemplate = useCallback((template: PromptTemplate) => {
     try {
       validatePromptTemplate(template);
@@ -1378,33 +1133,6 @@ function App() {
     setSlotStatusText(`对白打磨候选已转为待审阅建议块 ${suggestion.id}，须人工裁决后才写入真源`);
   }, []);
 
-  const handleExportWordCountReport = useCallback((report: WordCountReport) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    const targetPath = `${currentProject.projectDirectory}/exports/字数报告.txt`;
-    void platformClient.exportManuscriptFile({ targetPath, content: report.reportText })
-      .then((writtenPath) => setWordCountStatusText(`字数报告已落盘至 ${writtenPath}`))
-      .catch((error: unknown) => setWordCountStatusText(`字数报告落盘失败：${String(error)}`));
-  }, []);
-
-  const handleWebNovelExport = useCallback((
-    result: ReturnType<typeof splitManuscriptForWebNovel>,
-    options: WebNovelExportOptions,
-  ) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void Promise.all(result.files.map((chapter) =>
-      platformClient.exportManuscriptFile({
-        targetPath: `${currentProject.projectDirectory}/exports/web-novel/${options.platformId}/${chapter.fileName}`,
-        content: chapter.content,
-      }),
-    )).then((paths) => {
-      setExportStatusText(`网文分段导出完成：${paths.length} 个章节文件（${options.platformId}）`);
-    }).catch((error: unknown) => {
-      setExportStatusText(`网文分段导出失败：${String(error)}`);
-    });
-  }, []);
-
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
@@ -1426,361 +1154,105 @@ function App() {
     };
   }, []);
 
-  const checkExternalChanges = useCallback((beforeSave: boolean) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return Promise.resolve([]);
-    const expectedHashes: Record<string, string> = {};
-    for (const node of nodes) {
-      if (node.levelKind !== 'scene' || node.sceneFileRelativePath === null) continue;
-      const body = sceneTextByNodeRef.current[node.nodeId];
-      if (body !== undefined) {
-        expectedHashes[node.sceneFileRelativePath] = sha256HexUtf8(body);
-      }
-    }
-    if (Object.keys(expectedHashes).length === 0) return Promise.resolve([]);
-    return platformClient.checkExternalSceneChanges({
-      projectDirectory: currentProject.projectDirectory,
-      expectedHashes,
-    }).then((events) => {
-      const conflicts = events.filter((event) => event.status !== 'unchanged');
-      if (conflicts.length > 0) {
-        setExternalConflictText(
-          `检测到 ${conflicts.length} 个场景被外部修改或缺失，${beforeSave ? '已阻断自动保存以避免静默覆写' : '请先核对磁盘文件'}：` +
-          conflicts.map((event) => `${event.relativePath}(${event.status})`).join('、'),
-        );
-      } else {
-        setExternalConflictText(null);
-      }
-      return conflicts;
-    }).catch((error: unknown) => {
-      setExternalConflictText(`外部变更检测失败：${String(error)}`);
-      return [];
-    });
-  }, [nodes]);
+  const {
+    handleIntegrityCheckRequested,
+    handleCredentialManageRequested,
+    handleSetProviderSecret,
+    handleDeleteProviderSecret,
+    handlePersistKeymap,
+    handlePersistEditorPaper,
+    handleEditorPaperChange,
+    handleTestProviderConnection,
+    handleCustomBaseUrlChange,
+    handleDailyGoalChange,
+  } = useCredentialsAndSettings({
+    project,
+    workspaceStore,
+    keymapRuntimeRef,
+    setIntegrityStatusText,
+    setCredentialStatusByProvider,
+    setCredentialDraftByProvider,
+    setSecretInputVisibleByProvider,
+    setCustomBaseUrlByProvider,
+    setKeymapBindings,
+    setEditorPaper,
+    setEditorPaperApplied,
+    setDailyGoalWords,
+    setDailyGoalMinutes,
+    setSlotStatusText,
+  });
 
-  const openProject = useCallback(async (target: WorkspaceProject) => {
-    const [listed, structure, cardRecords] = await Promise.all([
-      platformClient.listProjects(),
-      platformClient.loadProjectStructure({ projectId: target.projectId }),
-      platformClient.loadProjectCards({ projectId: target.projectId }),
-    ]);
-    setProjects(listed.map((summary) => toWorkspaceProject(summary)));
-    setProject(target);
-    setSelectedNodeId(null);
-    setCardsDirty(false);
-    setCardsPersisted(cardRecords.cards.length > 0);
-    void platformClient.listProjectSnapshots({ projectId: target.projectId })
-      .then((listed) => setSnapshots(listed.map((entry) => ({
-        ...entry,
-        reason: Object.hasOwn(REASON_LABELS, entry.reason)
-          ? (entry.reason as SnapshotReasonLabel)
-          : 'manual',
-      }))))
-      .catch((error: unknown) => setSnapshotStatusText(`快照列表加载失败：${String(error)}`));
-    void platformClient.listProjectEventLog({ projectId: target.projectId })
-      .then((entries) => setEventLogEntries(entries))
-      .catch(() => setEventLogEntries([]));
-    setUndoHistory([]);
-    setRedoHistory([]);
-    setExportTargetPath(suggestedExportTargetPath(target.projectDirectory, exportFormat));
-    const safeTitle = target.title.replace(/[\\/:*?"<>|]/g, '_');
-    setBackupTargetPath(`${target.projectDirectory}/exports/${safeTitle}-backup.zip`);
+  const {
+    persistCardBundle,
+    openProject,
+    saveSceneText,
+    flushPendingSaveRefCallback,
+    handleSceneTextChange,
+    handleSaveRequested,
+  } = useWorkspaceData({
+    projectRef,
+    activeSceneIdRef,
+    activeSceneTextRef,
+    activeSceneRelativePathRef,
+    sceneTextByNodeRef,
+    saveTimerRef,
+    flushPendingSaveRef,
+    aiHandleRef,
+    keymapRuntimeRef,
+    nodes,
+    exportFormat,
+    externalConflictText,
+    workspaceStore,
+    emitAutomationEvent,
+    sceneRelativePathForNode,
+    toWorkspaceProject,
+    restoreCardBundleFromRecords,
+    defaultFormatPresetId: FILM_SCREENPLAY_PRESET.presetId,
+    setProjects,
+    setProject,
+    setNodes,
+    setSelectedNodeId,
+    setSceneTextByNode,
+    setCardBundle,
+    setCardsDirty,
+    setCardsPersisted,
+    setUndoHistory,
+    setRedoHistory,
+    setSnapshots,
+    setSnapshotStatusText,
+    setEventLogEntries,
+    setTrashEntries,
+    setExportTargetPath,
+    setBackupTargetPath,
+    setSaveErrorText,
+    setExternalConflictText,
+    setUncleanDraftNotice,
+    setDraftRecoveryCandidates,
+    setBackendProbe,
+    setKeymapBindings,
+    setEditorPaperApplied,
+    setEditorPaper,
+    setDailyGoalWords,
+    setDailyGoalMinutes,
+    setScheduledCheckpointEnabled,
+    setScheduledCheckpointDocument,
+  });
 
-    const restored = restoreCardBundleFromRecords(cardRecords.cards);
-    setCardBundle(restored.bundle);
-    if (restored.invalidCount > 0) {
-      setSaveErrorText(`已跳过 ${restored.invalidCount} 条格式不合法的设定卡 JSON`);
-    }
-
-    const restoredNodes = structure
-      .flatMap((entry) => {
-        const parsed = StructureNodeSchema.safeParse({
-          ...entry,
-          status: CARD_STATUS_SET.has(entry.status as NodeStatus) ? (entry.status as NodeStatus) : 'draft',
-        });
-        return parsed.success ? [parsed.data] : [];
-      })
-      .sort((left, right) => left.narrativeOrder - right.narrativeOrder);
-    setNodes(restoredNodes);
-    setSceneTextByNode({});
-
-    let activeNodes = restoredNodes;
-    if (activeNodes.length === 0) {
-      const sceneId = uuidv7();
-      const relativePath = `scenes/0001-${sceneId}.md`;
-      const initialBody = [
-        '内景 · 候船室 · 夜',
-        '',
-        '雨点敲在铁皮屋顶上。沈砚把一只旧木箱推到长椅下，抬头看向时刻表。',
-        '',
-        '阿澜',
-        '（从门口走进来，收起伞）',
-        '这班船今晚不会靠岸。',
-        '',
-        '沈砚',
-        '我知道。我在等的是送信的人。',
-      ].join('\n');
-      const initialNode = StructureNodeSchema.parse({
-        nodeId: sceneId,
-        parentNodeId: null,
-        levelKind: 'scene',
-        displayTitle: '内景 · 候船室 · 夜',
-        summary: '沈砚与阿澜第一次交锋，木箱里的信被提起。',
-        status: 'draft',
-        narrativeOrder: 0,
-        sceneFileRelativePath: relativePath,
-      });
-      await platformClient.saveSceneText({
-        projectDirectory: target.projectDirectory,
-        projectId: target.projectId,
-        sceneId,
-        sceneRelativePath: relativePath,
-        text: initialBody,
-      });
-      activeNodes = [initialNode];
-      setNodes(activeNodes);
-      setSceneTextByNode({ [sceneId]: initialBody });
-    } else {
-      const sceneNodes = activeNodes.filter((node) => node.levelKind === 'scene' && node.sceneFileRelativePath !== null);
-      const loaded = await Promise.all(sceneNodes.map((node) =>
-        platformClient.loadSceneText({
-          projectDirectory: target.projectDirectory,
-          sceneRelativePath: node.sceneFileRelativePath as string,
-        }).then((text) => ({ nodeId: node.nodeId, text })),
-      ));
-      setSceneTextByNode(Object.fromEntries(loaded.map((entry) => [entry.nodeId, entry.text])));
-    }
-
-    const firstScene = activeNodes.find((node) => node.levelKind === 'scene') ?? activeNodes[0];
-    if (firstScene !== undefined) {
-      setSelectedNodeId(firstScene.nodeId);
-      workspaceStore.selectScene(firstScene.nodeId);
-    }
-    workspaceStore.setSaveStatus('saved');
-    void platformClient.listTrashEntries({ projectId: target.projectId }).then((entries) => setTrashEntries(entries)).catch(() => {});
-    void checkExternalChanges(false);
-    void loadUncleanDrafts();
-  }, [checkExternalChanges, exportFormat, loadUncleanDrafts, workspaceStore]);
-
-  const saveSceneText = useCallback((sceneId: string, textToSave: string) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null || sceneId.length === 0) {
-      workspaceStore.setSaveStatus('error');
-      setSaveErrorText('作品尚未在磁盘创建，保存已推迟；请检查后端连接后重试');
-      return;
-    }
-    const relativePath = activeSceneIdRef.current === sceneId
-      ? activeSceneRelativePathRef.current
-      : sceneRelativePathForNode(nodes.find((node) => node.nodeId === sceneId) ?? null, sceneId);
-    setSaveErrorText(null);
-    workspaceStore.setSaveStatus('saving');
-    platformClient
-      .saveSceneText({
-        projectDirectory: currentProject.projectDirectory,
-        projectId: currentProject.projectId,
-        sceneId,
-        sceneRelativePath: relativePath,
-        text: textToSave,
-      })
-      .then(() => {
-        workspaceStore.setSaveStatus('saved');
-        emitAutomationEvent('scene_saved');
-      })
-      .catch((error: unknown) => {
-        workspaceStore.setSaveStatus('error');
-        setSaveErrorText(`场景保存失败（本地正文仍在内存中）：${String(error)}`);
-      });
-  }, [emitAutomationEvent, nodes, workspaceStore]);
-
-  const flushPendingSaveRefCallback = useCallback(() => {
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-      const sceneId = activeSceneIdRef.current;
-      if (sceneId !== null) {
-        saveSceneText(sceneId, activeSceneTextRef.current);
-      }
-    }
-  }, [saveSceneText]);
-  flushPendingSaveRef.current = flushPendingSaveRefCallback;
-
-  const handleSceneTextChange = useCallback((updatedText: string) => {
-    const sceneId = activeSceneIdRef.current;
-    if (sceneId === null) return;
-    const previousText = activeSceneTextRef.current;
-    if (previousText !== updatedText) {
-      setUndoHistory((history) => [
-        ...history.slice(-(MAX_UNDO_HISTORY - 1)),
-        { sceneId, beforeText: previousText, afterText: updatedText },
-      ]);
-      setRedoHistory([]);
-    }
-    setSceneTextByNode((previous) => ({ ...previous, [sceneId]: updatedText }));
-    setSaveErrorText(null);
-    workspaceStore.setSaveStatus('unsaved');
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      saveSceneText(sceneId, updatedText);
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [saveSceneText, workspaceStore]);
-
-  const handleSaveRequested = useCallback(() => {
-    if (externalConflictText !== null) {
-      setSaveErrorText(`外部变更冲突未解决，已阻断保存：${externalConflictText}`);
-      return;
-    }
-    void checkExternalChanges(true).then((conflicts) => {
-      if (conflicts.length > 0) return;
-      flushPendingSaveRefCallback();
-    });
-  }, [checkExternalChanges, externalConflictText, flushPendingSaveRefCallback]);
-
-
-  const handleUndo = useCallback(() => {
-    const lastEntry = undoHistory[undoHistory.length - 1];
-    if (lastEntry === undefined) {
-      setSlotStatusText('没有可撤销的正文改动');
-      return;
-    }
-    setUndoHistory((history) => history.slice(0, -1));
-    setRedoHistory((history) => [...history, lastEntry]);
-    setSceneTextByNode((previous) => ({ ...previous, [lastEntry.sceneId]: lastEntry.beforeText }));
-    workspaceStore.setSaveStatus('unsaved');
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    saveSceneText(lastEntry.sceneId, lastEntry.beforeText);
-    setSlotStatusText(`已撤销上一步正文改动并写回场景 ${lastEntry.sceneId}`);
-  }, [saveSceneText, undoHistory, workspaceStore]);
-
-  const handleRedo = useCallback(() => {
-    const lastEntry = redoHistory[redoHistory.length - 1];
-    if (lastEntry === undefined) {
-      setSlotStatusText('没有可重做的正文改动');
-      return;
-    }
-    setRedoHistory((history) => history.slice(0, -1));
-    setUndoHistory((history) => [...history.slice(-(MAX_UNDO_HISTORY - 1)), lastEntry]);
-    setSceneTextByNode((previous) => ({ ...previous, [lastEntry.sceneId]: lastEntry.afterText }));
-    workspaceStore.setSaveStatus('unsaved');
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    saveSceneText(lastEntry.sceneId, lastEntry.afterText);
-    setSlotStatusText(`已重做正文改动并写回场景 ${lastEntry.sceneId}`);
-  }, [redoHistory, saveSceneText, workspaceStore]);
-
-
-  useEffect(() => {
-    workspaceStore.loadFromStorage();
-    const restoredKeymap = loadPersistedKeymapBindings();
-    keymapRuntimeRef.current = createKeymapRuntime(restoredKeymap);
-    setKeymapBindings(restoredKeymap);
-    setEditorPaperApplied(workspaceStore.editorPaper);
-    setEditorPaper(workspaceStore.editorPaper);
-    setDailyGoalWords(workspaceStore.dailyGoalWords);
-    setDailyGoalMinutes(workspaceStore.dailyGoalMinutes ?? undefined);
-    let isMounted = true;
-    platformClient
-      .listDraftRecoveryCandidates({ dataDirectory: '.' })
-      .then((candidates) => {
-        if (isMounted && candidates.length > 0) {
-          setDraftRecoveryCandidates(candidates);
-          setUncleanDraftNotice(`检测到 ${candidates.length} 条未正常关闭的场景草稿标记`);
-        }
-      })
-      .catch(() => {});
-    // 定时打点策略由主进程持有；启动时读取真实策略，避免面板只显示本地默认值。
-    platformClient
-      .getScheduledCheckpointPolicy({})
-      .then((backendPolicy) => {
-        if (!isMounted) return;
-        setScheduledCheckpointEnabled(backendPolicy.enabled);
-        setScheduledCheckpointDocument((previous) => ({
-          ...previous,
-          policy: {
-            intervalMinutes: backendPolicy.intervalMinutes,
-            onlyWhenSceneDirty: backendPolicy.onlyWhenSceneDirty,
-            excludeLockedSnapshots: backendPolicy.excludeLockedSnapshots,
-          },
-        }));
-        setSnapshotStatusText(`定时打点策略：${backendPolicy.enabled ? '已启用' : '已停用'} · 每 ${backendPolicy.intervalMinutes} 分钟`);
-      })
-      .catch((error: unknown) => {
-        if (isMounted) setSnapshotStatusText(`定时打点策略读取失败：${String(error)}`);
-      });
-    platformClient
-      .checkBackendConnection()
-      .then((result) => {
-        if (!isMounted) return;
-        setBackendProbe((previous) => ({
-          ...previous,
-          statusText: result.connected ? `后端已连接 v${result.backendVersion}` : '后端未连接',
-        }));
-      })
-      .catch((error: unknown) => {
-        if (!isMounted) return;
-        setBackendProbe((previous) => ({
-          ...previous,
-          statusText: '后端探测失败',
-          errorText: `后端探测失败：${String(error)}`,
-        }));
-      });
-    platformClient
-      .fetchSqliteCompileOptions()
-      .then((compileOptions) => {
-        if (!isMounted) return;
-        setBackendProbe((previous) => ({
-          ...previous,
-          fts5Text: compileOptions.includes('ENABLE_FTS5') ? 'FTS5 可用' : 'FTS5 未启用',
-        }));
-      })
-      .catch((error: unknown) => {
-        if (!isMounted) return;
-        setBackendProbe((previous) => ({
-          ...previous,
-          fts5Text: 'FTS5 检测失败',
-          errorText: `FTS5 检测失败：${String(error)}`,
-        }));
-      });
-    platformClient
-      .listProjects()
-      .then((listed) => {
-        if (!isMounted) return;
-        const workspaceProjects = listed.map((summary) => toWorkspaceProject(summary));
-        setProjects(workspaceProjects);
-        const latestProject = workspaceProjects[0] ?? null;
-        if (latestProject !== null) {
-          void openProject(latestProject).catch((error: unknown) => {
-            if (isMounted) setSaveErrorText(`打开已有作品失败：${String(error)}`);
-          });
-          return;
-        }
-        return platformClient.createProject({
-          title: '雨夜渡口（示例）',
-          creationMode: 'screenplay',
-          defaultFormatPresetId: FILM_SCREENPLAY_PRESET.presetId,
-          parentDirectory: '',
-        }).then((created) => {
-          if (!isMounted) return;
-          const createdProject = toWorkspaceProject(created);
-          setProjects((previous) => [createdProject, ...previous]);
-          return openProject(createdProject);
-        });
-      })
-      .catch((error: unknown) => {
-        if (!isMounted) return;
-        setSaveErrorText(`作品目录读取失败：${String(error)}`);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [openProject]);
+  const { handleUndo, handleRedo } = useEditorHistory({
+    undoHistory,
+    redoHistory,
+    setUndoHistory,
+    setRedoHistory,
+    setSceneTextByNode,
+    setSlotStatusText,
+    setIsFocusMode,
+    setQuickCaptureOpen,
+    saveSceneText,
+    saveTimerRef,
+    workspaceStore,
+    keymapRuntimeRef,
+    handleSaveRequested,
+  });
 
   useEffect(() => {
     workspaceStore.saveToStorage();
@@ -1796,484 +1268,8 @@ function App() {
   ]);
 
   useEffect(() => {
-    const handleGlobalKeydown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || isTypingTarget(event.target)) return;
-      const result = keymapRuntimeRef.current.handleKeydown({
-        code: event.code,
-        key: event.key,
-        ctrlKey: event.ctrlKey,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey,
-        metaKey: event.metaKey,
-        isComposing: event.isComposing,
-        keyCode: event.keyCode,
-      });
-      if (result.kind !== 'matched') return;
-      for (const match of result.matches) {
-        switch (match.commandId) {
-          case 'save-scene':
-            event.preventDefault();
-            handleSaveRequested();
-            break;
-          case 'focus-mode':
-            event.preventDefault();
-            setIsFocusMode((previous) => !previous);
-            break;
-          case 'open-search':
-            event.preventDefault();
-            workspaceStore.setActiveView('stats');
-            break;
-          case 'toggle-outline':
-            event.preventDefault();
-            workspaceStore.setActiveView('outline');
-            break;
-          case 'toggle-sidebar':
-            event.preventDefault();
-            workspaceStore.setPanelCollapsed('left', !workspaceStore.panelCollapsed.left);
-            break;
-          case 'quick-capture-material':
-            event.preventDefault();
-            workspaceStore.setActiveView('world');
-            setQuickCaptureOpen(true);
-            break;
-          default:
-            break;
-        }
-      }
-    };
-    window.addEventListener('keydown', handleGlobalKeydown);
-    return () => window.removeEventListener('keydown', handleGlobalKeydown);
-  }, [handleSaveRequested, workspaceStore.panelCollapsed.left, workspaceStore.setPanelCollapsed, workspaceStore.setActiveView]);
-
-  useEffect(() => {
     if (quickCaptureOpen) quickCaptureInputRef.current?.focus();
   }, [quickCaptureOpen]);
-
-  useEffect(() => {
-    const flushBeforeUnload = () => {
-      flushPendingSaveRef.current();
-    };
-    window.addEventListener('beforeunload', flushBeforeUnload);
-    window.addEventListener('pagehide', flushBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', flushBeforeUnload);
-      window.removeEventListener('pagehide', flushBeforeUnload);
-    };
-  }, []);
-
-  useEffect(() => () => {
-    if (saveTimerRef.current !== null) {
-      clearTimeout(saveTimerRef.current);
-    }
-    void aiHandleRef.current?.cancel();
-  }, []);
-
-  const persistStructureNodes = useCallback(async (updatedNodes: readonly StructureNode[], previousNodes: readonly StructureNode[]) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    await platformClient.saveProjectStructure({
-      projectId: currentProject.projectId,
-      nodes: updatedNodes.map((node) => ({
-        nodeId: node.nodeId,
-        parentNodeId: node.parentNodeId,
-        levelKind: node.levelKind,
-        displayTitle: node.displayTitle,
-        summary: node.summary,
-        status: node.status,
-        narrativeOrder: node.narrativeOrder,
-        sceneFileRelativePath: node.sceneFileRelativePath,
-      })),
-    });
-    for (const node of updatedNodes) {
-      const before = previousNodes.find((candidate) => candidate.nodeId === node.nodeId);
-      if (before !== undefined && before.status !== node.status && node.status === 'finalized') {
-        const body = sceneTextByNodeRef.current[node.nodeId] ?? '';
-        const transition = { nodeId: node.nodeId, previousStatus: before.status, nextStatus: node.status, contentHash: body };
-        const plan = planFinalizationSnapshot(transition, snapshots as unknown as readonly ExistingSnapshot[], node.displayTitle);
-        if (plan.decision.shouldCreateSnapshot) {
-          await platformClient.createSnapshot({
-            projectDirectory: currentProject.projectDirectory,
-            projectId: currentProject.projectId,
-            sceneId: node.nodeId,
-            label: plan.label,
-            reason: 'manual',
-          });
-        }
-        emitAutomationEvent('chapter_completed');
-      }
-    }
-  }, [emitAutomationEvent, snapshots]);
-
-  const persistNodes = useCallback((updatedNodes: readonly StructureNode[], previousNodes: readonly StructureNode[]) => {
-    setNodes(updatedNodes);
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void persistStructureNodes(updatedNodes, previousNodes).catch((error: unknown) => {
-      setSaveErrorText(`结构树保存失败（当前改动仅在内存）：${String(error)}`);
-    });
-  }, [persistStructureNodes]);
-
-  const structureActions: StructureTreeActions = useMemo(() => ({
-    onSelectNode: (nodeId) => {
-      const node = nodes.find((candidate) => candidate.nodeId === nodeId) ?? null;
-      if (node === null) return;
-      flushPendingSaveRef.current();
-      setSelectedNodeId(nodeId);
-      workspaceStore.selectScene(nodeId);
-      if (node.levelKind !== 'scene') return;
-      const currentProject = projectRef.current;
-      if (currentProject === null) return;
-      const cachedText = sceneTextByNodeRef.current[nodeId];
-      if (cachedText !== undefined) return;
-      void platformClient.loadSceneText({
-        projectDirectory: currentProject.projectDirectory,
-        sceneRelativePath: sceneRelativePathForNode(node, node.nodeId),
-      })
-        .then((loadedText) => {
-          setSceneTextByNode((previous) => ({ ...previous, [nodeId]: loadedText }));
-          workspaceStore.setSaveStatus('saved');
-        })
-        .catch((error: unknown) => {
-          setSaveErrorText(`场景正文加载失败（${node.displayTitle}）：${String(error)}`);
-          workspaceStore.setSaveStatus('error');
-        });
-    },
-    onMoveNode: (draggedNodeId, target: ResolvedDropTarget) => {
-      const before = nodes;
-      const draggedNode = before.find((node) => node.nodeId === draggedNodeId);
-      if (draggedNode === undefined) return;
-      const anchorNode = target.anchorNodeId === null
-        ? undefined
-        : before.find((node) => node.nodeId === target.anchorNodeId);
-      const updatedOrder = anchorNode === undefined
-        ? Math.max(0, ...before.map((node) => node.narrativeOrder)) + 1
-        : target.position === 'before'
-          ? anchorNode.narrativeOrder
-          : anchorNode.narrativeOrder + 1;
-      const updatedDraggedNode: StructureNode = {
-        ...draggedNode,
-        parentNodeId: target.parentNodeId,
-        narrativeOrder: updatedOrder,
-      };
-      const updated = [...before.filter((node) => node.nodeId !== draggedNodeId), updatedDraggedNode]
-        .sort((left, right) => left.narrativeOrder - right.narrativeOrder)
-        .map((node, index) => ({ ...node, narrativeOrder: index }));
-      persistNodes(updated, before);
-    },
-    onSplitNode: (nodeId) => {
-      const before = nodes;
-      const sourceNode = before.find((node) => node.nodeId === nodeId);
-      if (sourceNode === undefined) return;
-      const newNodeId = uuidv7();
-      const insertedNode = StructureNodeSchema.parse({
-        nodeId: newNodeId,
-        parentNodeId: sourceNode.parentNodeId,
-        levelKind: sourceNode.levelKind,
-        displayTitle: `${sourceNode.displayTitle} · 续`,
-        summary: '',
-        status: 'concept',
-        narrativeOrder: Math.max(0, ...before.map((node) => node.narrativeOrder)) + 1,
-        sceneFileRelativePath: null,
-      });
-      setSelectedNodeId(newNodeId);
-      persistNodes([...before, insertedNode], before);
-    },
-    onMergeWithNext: (nodeId) => {
-      const before = nodes;
-      const ordered = [...before].sort((left, right) => left.narrativeOrder - right.narrativeOrder);
-      const currentIndex = ordered.findIndex((node) => node.nodeId === nodeId);
-      const nextNode = ordered[currentIndex + 1];
-      if (currentIndex < 0 || nextNode === undefined) return;
-      persistNodes(
-        before
-          .filter((node) => node.nodeId !== nextNode.nodeId)
-          .map((node) => (node.nodeId === nodeId ? { ...node, summary: node.summary || nextNode.summary } : node)),
-        before,
-      );
-    },
-    onPromoteNode: (nodeId) => {
-      const before = nodes;
-      persistNodes(before.map((node) => (
-        node.nodeId === nodeId && node.levelKind !== 'act'
-          ? { ...node, levelKind: node.levelKind === 'scene' ? 'sequence' : 'act' }
-          : node
-      )), before);
-    },
-    onDemoteNode: (nodeId) => {
-      const before = nodes;
-      persistNodes(before.map((node) => (
-        node.nodeId === nodeId && node.levelKind !== 'scene'
-          ? { ...node, levelKind: node.levelKind === 'act' ? 'sequence' : 'scene' }
-          : node
-      )), before);
-    },
-  }), [nodes, persistNodes, workspaceStore]);
-
-  const markCardsChanged = useCallback(() => {
-    setCardsDirty(true);
-    workspaceStore.setSaveStatus('unsaved');
-    emitAutomationEvent('card_updated');
-  }, [emitAutomationEvent, workspaceStore]);
-
-  const captureScrapbookFromQuickInput = useCallback((rawText: string) => {
-    const draft: ScrapbookCaptureDraft = {
-      text: rawText,
-      tags: [],
-      sourceSceneId: activeSceneId,
-      sourceScenePath: activeSceneId === null ? null : sceneRelativePathForNode(selectedNode, activeSceneId),
-    };
-    const outcome = buildScrapbookHotkeyCapturePlan(draft, { entryId: uuidv7() });
-    if (!outcome.ok) {
-      setSlotStatusText(`素材箱捕获失败：${outcome.issues.join('；')}`);
-      return;
-    }
-    const entry = outcome.plan.entry;
-    const nextBundle: CardBundle = {
-      ...cardBundleRef.current,
-      scrapbookEntries: [...cardBundleRef.current.scrapbookEntries, entry],
-    };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-    setSlotStatusText(`素材箱条目已规范化落盘（${entry.tags.length} 个标签）`);
-  }, [activeSceneId, markCardsChanged, persistCardBundle, selectedNode]);
-
-  const handleUpdateCard = useCallback((characterId: string, change: CharacterCardChange) => {
-    const nextCanonicalName = change.patch.canonicalName;
-    const currentCard = cardBundleRef.current.characterCards.find((card) => card.id === characterId);
-    if (nextCanonicalName !== undefined && currentCard !== undefined && nextCanonicalName !== currentCard.canonicalName) {
-      const currentProject = projectRef.current;
-      const snapshotLabel = `全局改名：${currentCard.canonicalName} → ${nextCanonicalName}`;
-      const outcome = prepareGlobalRenameTransaction({
-        card: currentCard,
-        allCards: cardBundleRef.current.characterCards,
-        newName: nextCanonicalName,
-        scenes: nodes
-          .filter((node) => node.levelKind === 'scene')
-          .map((node) => ({ sceneId: node.nodeId, text: sceneTextByNodeRef.current[node.nodeId] ?? '' })),
-        outlineCards: Object.values(cardBundleRef.current.sceneCards).map((card) => ({
-          cardId: card.cardId,
-          text: [card.summary, card.goal, card.conflict, card.turningPoint, card.hook, card.emotionalTone].join('\n'),
-        })),
-        relations: cardBundleRef.current.characterCards.flatMap((card) =>
-          card.relationLayer.map((relation) => ({
-            relationId: relation.id,
-            targetCharacterId: relation.targetCharacterId,
-            publicAttitude: relation.publicAttitude,
-            trueAttitude: relation.trueAttitude,
-          })),
-        ),
-        tags: [],
-        retiredOldNameToAlias: change.includeOldNameAsAlias ?? true,
-        snapshotLabel,
-      });
-      if (!outcome.ok) {
-        setSlotStatusText(`全局改名未执行：${outcome.reason}`);
-        return;
-      }
-      const { transaction } = outcome;
-      const undoGroupId = transaction.undoMarker.eventLogUndoGroupId;
-      const undoPlan = buildGlobalRenameUndoPlan({
-        plan: transaction.plan,
-        textPairs: transaction.textPairs.map((pair) => ({ ...pair, utf16Offsets: [...pair.utf16Offsets] })),
-        undoPlanId: uuidv7(),
-      });
-      setLastRenameUndoPlan(undoPlan);
-      const updatedTexts: Record<string, string> = { ...sceneTextByNodeRef.current };
-      for (const textPair of transaction.textPairs) {
-        if (textPair.targetKind !== 'manuscript-scene') continue;
-        updatedTexts[textPair.targetId] = textPair.afterText;
-      }
-      const nextBundle: CardBundle = {
-        ...cardBundleRef.current,
-        characterCards: cardBundleRef.current.characterCards.map((card) =>
-          card.id === characterId
-            ? {
-                ...transaction.renamedCard,
-                ...(change.patch.displayName === undefined ? {} : { displayName: change.patch.displayName }),
-              }
-            : card
-        ),
-        sceneCards: Object.fromEntries(Object.entries(cardBundleRef.current.sceneCards).map(([cardId, card]) => {
-          const textPair = transaction.textPairs.find((entry) =>
-            entry.targetKind === 'outline-card' && entry.targetId === cardId
-          );
-          return [cardId, textPair === undefined ? card : { ...card, summary: textPair.afterText }];
-        })),
-      };
-      let renamedCards: readonly CharacterCard[] = nextBundle.characterCards;
-      for (const textPair of transaction.textPairs) {
-        if (textPair.targetKind === 'character-card') {
-          renamedCards = renamedCards.map((card) =>
-            card.id === textPair.targetId
-              ? {
-                  ...card,
-                  canonicalName: textPair.fieldPath === 'canonicalName' ? textPair.afterText : card.canonicalName,
-                  displayName: textPair.fieldPath === 'displayName' ? textPair.afterText : card.displayName,
-                  aliasTable: textPair.fieldPath.startsWith('aliasTable[')
-                    ? card.aliasTable.map((alias, index) =>
-                        textPair.fieldPath === `aliasTable[${index}].text`
-                          ? { ...alias, text: textPair.afterText }
-                          : alias,
-                      )
-                    : card.aliasTable,
-                }
-              : card,
-          );
-        }
-        if (textPair.targetKind === 'character-relation') {
-          renamedCards = renamedCards.map((card) => ({
-            ...card,
-            relationLayer: card.relationLayer.map((relation) =>
-              relation.id === textPair.targetId
-                ? {
-                    ...relation,
-                    publicAttitude: textPair.fieldPath === 'publicAttitude' ? textPair.afterText : relation.publicAttitude,
-                    trueAttitude: textPair.fieldPath === 'trueAttitude' ? textPair.afterText : relation.trueAttitude,
-                  }
-                : relation,
-            ),
-          }));
-        }
-      }
-      const finalBundle: CardBundle = { ...nextBundle, characterCards: [...renamedCards] };
-      setCardBundle(finalBundle);
-      setSceneTextByNode(updatedTexts);
-      const saveRename = async (): Promise<void> => {
-        if (currentProject === null) return;
-        const firstSceneId = transaction.plan.items.find((item) => item.targetKind === 'manuscript-scene')?.targetId
-          ?? nodes.find((node) => node.levelKind === 'scene')?.nodeId;
-        if (firstSceneId !== undefined) {
-          await platformClient.createSnapshot({
-            projectDirectory: currentProject.projectDirectory,
-            projectId: currentProject.projectId,
-            sceneId: firstSceneId,
-            label: transaction.snapshotLabel,
-            reason: 'before_ai_acceptance',
-          });
-        }
-        await persistCardBundle(finalBundle, currentProject.projectId);
-        for (const [sceneId, textToSave] of Object.entries(updatedTexts)) {
-          const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
-          await platformClient.saveSceneText({
-            projectDirectory: currentProject.projectDirectory,
-            projectId: currentProject.projectId,
-            sceneId,
-            sceneRelativePath: sceneRelativePathForNode(node, sceneId),
-            text: textToSave,
-          });
-        }
-      };
-      void saveRename().then(() => {
-        setSnapshotStatusText(`全局改名已留快照「${transaction.snapshotLabel}」，撤销组 ${undoGroupId}`);
-        setSlotStatusText(`全局改名 ${transaction.preview.oldName} → ${transaction.preview.newName}：${transaction.preview.totalOccurrences} 处影响，卡片/大纲/正文已落盘`);
-      }).catch((error: unknown) => {
-        setSlotStatusText(`全局改名落盘失败：${String(error)}`);
-      });
-      return;
-    }
-    setCardBundle((previous) => ({
-      ...previous,
-      characterCards: previous.characterCards.map((card) => (
-        card.id === characterId ? { ...card, ...change.patch, version: card.version + 1 } : card
-      )),
-    }));
-    markCardsChanged();
-  }, [markCardsChanged, nodes, persistCardBundle]);
-
-  const handleAddStateEvent = useCallback((event: StateEvent) => {
-    setCardBundle((previous) => ({ ...previous, stateEvents: [...previous.stateEvents, event] }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleDeleteStateEvent = useCallback((eventId: string) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      stateEvents: previous.stateEvents.filter((event) => event.id !== eventId),
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleSceneCardChange = useCallback((updatedCard: SceneCard) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      sceneCards: { ...previous.sceneCards, [updatedCard.nodeId]: updatedCard },
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleUpdateItem = useCallback((itemId: string, patch: Partial<ItemCard>) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      itemCards: previous.itemCards.map((card) => (
-        card.id === itemId ? { ...card, ...patch, version: card.version + 1 } : card
-      )),
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleCreateItem = useCallback((textNote?: string) => {
-    const newItemId = uuidv7();
-    const trimmed = textNote?.trim() ?? '';
-    const created = ItemCardSchema.parse({
-      id: newItemId,
-      version: 1,
-      name: trimmed.length === 0 ? '新物品' : trimmed.slice(0, 24),
-      importance: 'supporting',
-      appearance: trimmed,
-    });
-    const nextBundle: CardBundle = { ...cardBundleRef.current, itemCards: [...cardBundleRef.current.itemCards, created] };
-    setCardBundle(nextBundle);
-    setSelectedItemId(newItemId);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleAddPossessionEvent = useCallback((event: PossessionEvent) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      possessionEvents: [...previous.possessionEvents, event],
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleCreateLocation = useCallback(() => {
-    const created = LocationCardSchema.parse({
-      locationId: uuidv7(),
-      version: 1,
-      canonicalName: '新地点',
-      locationType: 'other',
-    });
-    const nextBundle: CardBundle = { ...cardBundleRef.current, locationCards: [...cardBundleRef.current.locationCards, created] };
-    setCardBundle(nextBundle);
-    setSelectedLocationId(created.locationId);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-    setSlotStatusText(`已新建地点卡「${created.canonicalName}」并落盘`);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleUpdateLocation = useCallback((updatedCard: LocationCard) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      locationCards: previous.locationCards.map((card) => (
-        card.locationId === updatedCard.locationId ? updatedCard : card
-      )),
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
-
-  const handleUpdateFaction = useCallback((updatedCard: FactionCard) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      factionCards: previous.factionCards.map((card) => (
-        card.factionId === updatedCard.factionId ? updatedCard : card
-      )),
-    }));
-    markCardsChanged();
-  }, [markCardsChanged]);
 
   const handleAutonomyLevelChange = useCallback((level: AutonomyLevel) => {
     workspaceStore.setAutonomyLevel(level);
@@ -2480,277 +1476,6 @@ function App() {
     });
   }, [flushPendingSaveRefCallback, nodes, project, searchState, workspaceStore]);
 
-  const handlePreviewImport = useCallback(() => {
-    if (project === null || importState.sourcePath.trim().length === 0) {
-      setImportState((previous) => ({ ...previous, statusText: '请填写项目目录内的外部正文路径' }));
-      return;
-    }
-    void platformClient.importExternalManuscript({
-      projectId: project.projectId,
-      sourcePath: importState.sourcePath.trim(),
-      format: importState.format,
-      encoding: importState.encoding,
-      previewOnly: true,
-    }).then((result) => {
-      setImportState((previous) => ({
-        ...previous,
-        preview: {
-          importPreviewId: result.importPreviewId,
-          detectedEncoding: result.detectedEncoding,
-          nodes: result.nodes,
-        },
-        statusText: `预览 ${result.nodes.length} 个结构节点（编码 ${result.detectedEncoding}，尚未写入真源）`,
-      }));
-    }).catch((error: unknown) => {
-      setImportState((previous) => ({ ...previous, preview: null, statusText: `导入预览失败：${String(error)}` }));
-    });
-  }, [importState, project]);
-
-  const handleApplyImport = useCallback(() => {
-    if (project === null || importState.preview === null) {
-      setImportState((previous) => ({ ...previous, statusText: '请先执行导入预览' }));
-      return;
-    }
-    flushPendingSaveRefCallback();
-    const previewPlan = planImportStructureRefresh({
-      currentNodes: nodes,
-      previewNodes: importState.preview.nodes.map((node, index) => ({
-        previewId: `${importState.preview?.importPreviewId ?? 'preview'}-${index}`,
-        parentPreviewId: null,
-        levelKind: node.levelKind,
-        displayTitle: node.displayTitle,
-        summary: '',
-        status: 'concept' as const,
-        storyTimeKey: null,
-        tags: [],
-        sceneFileRelativePath: node.sourcePathHint ?? null,
-      })),
-      provideNewNodeId: () => uuidv7(),
-    });
-    const blockingCount = previewPlan.issues.length;
-    void platformClient.importExternalManuscript({
-      projectId: project.projectId,
-      sourcePath: importState.sourcePath.trim(),
-      format: importState.format,
-      encoding: importState.encoding,
-      previewOnly: false,
-      importPreviewId: importState.preview.importPreviewId,
-    }).then((result) => {
-      setImportState((previous) => ({
-        ...previous,
-        preview: null,
-        statusText: `已应用导入 ${result.nodes.length} 个场景节点，结构树已自动刷新${blockingCount > 0 ? `；差异预览仍有 ${blockingCount} 条 blocking issues 须人工核对` : ''}`,
-      }));
-      void openProject(project).catch((error: unknown) => {
-        setSaveErrorText(`导入后刷新作品失败：${String(error)}`);
-      });
-    }).catch((error: unknown) => {
-      setImportState((previous) => ({ ...previous, statusText: `应用导入失败：${String(error)}` }));
-    });
-  }, [flushPendingSaveRefCallback, importState, nodes, openProject, project]);
-
-  const handleFetchWordCount = useCallback(() => {
-    if (project === null) {
-      setWordCountStatusText('作品尚未创建，无法统计字数');
-      return;
-    }
-    void platformClient.fetchWordCount({ projectId: project.projectId, granularity: 'book' })
-      .then((result) => {
-        setWordCountResult(result.buckets);
-        setWordCountStatusText(`主进程字数统计：总计 ${result.totalCount} 字`);
-      })
-      .catch((error: unknown) => {
-        setWordCountStatusText(`字数统计失败：${String(error)}`);
-      });
-  }, [project]);
-
-  const handleExportRequested = useCallback((format: ExportFormatId, options: ExportLayoutOptions) => {
-    if (project === null) {
-      setExportStatusText('请先打开或创建作品再导出');
-      return;
-    }
-    const targetPath = exportTargetPath.trim() || suggestedExportTargetPath(project.projectDirectory, format);
-    setExportTargetPath(targetPath);
-    const manuscript = buildExportManuscript(project.title, nodes, sceneTextByNodeRef.current);
-    const exportOptions = resolveExportOptions({
-      ...exportLayoutOptions,
-      format: format === 'txt' ? 'txt' : format === 'markdown' ? 'markdown' : format === 'docx' ? 'docx-html' : format === 'epub' ? 'epub-html' : format === 'pdf' ? 'pdf-html' : 'markdown',
-      includeToc: options.includeToc,
-      includePageNumbers: options.includePageNumbers,
-      includeAppendix: options.includeAppendix,
-      title: project.title,
-      lineBreakStyle: options.lineBreakStyle,
-    }) as ExportOptions;
-    if (format === 'docx' || format === 'epub') {
-      void (async () => {
-        const bytes = format === 'docx'
-          ? await exportDocx(manuscript, exportOptions)
-          : await exportEpub(manuscript, activeFormatPreset, exportOptions);
-        return platformClient.exportManuscriptFileBytes({
-          targetPath,
-          contentBase64: bytesToBase64(bytes),
-        });
-      })().then((writtenPath) => {
-        setExportStatusText(
-          `已生成真 ${format.toUpperCase()} 文件至 ${writtenPath}；真机阅读器兼容性未实测`,
-        );
-      }).catch((error: unknown) => {
-        setExportStatusText(`${format.toUpperCase()} 导出失败：${String(error)}`);
-      });
-      return;
-    }
-    if (format === 'pdf') {
-      const printable = buildPrintableDocument(manuscript, activeFormatPreset, exportOptions);
-      setExportStatusText(
-        `PDF 按系统打印另存为 PDF：${printable.callContract.commandName}（${printable.callContract.deliveryMode}，标题 ${printable.documentTitle}）`,
-      );
-      return;
-    }
-    const content = renderExportContent(format, manuscript, activeFormatPreset, exportOptions);
-    if (content === null) {
-      setExportStatusText('暂不可导出：当前格式尚未提供对应渲染器');
-      return;
-    }
-    void platformClient.exportManuscriptFile({ targetPath, content })
-      .then((writtenPath) => {
-        setExportStatusText(`已${options.chinesePunctuationRules ? '按中文标点规则' : '按原始标点'}导出 ${format} 至 ${writtenPath}`);
-      })
-      .catch((error: unknown) => {
-        setExportStatusText(`导出失败：${String(error)}`);
-      });
-  }, [activeFormatPreset, exportLayoutOptions, exportTargetPath, nodes, project]);
-
-  const handleProjectArchiveRequested = useCallback(() => {
-    if (project === null) {
-      setExportStatusText('请先打开或创建作品再备份');
-      return;
-    }
-    const targetPath = backupTargetPath.trim()
-      || `${project.projectDirectory}/exports/${project.title.replace(/[\\/:*?"<>|]/g, '_')}-backup.zip`;
-    setBackupTargetPath(targetPath);
-    void platformClient.archiveProjectBackup({ projectId: project.projectId, targetPath })
-      .then((archivedPath) => {
-        setExportStatusText(`全项目备份已写入 ${archivedPath}（不含密钥与凭据）`);
-      })
-      .catch((error: unknown) => {
-        setExportStatusText(`备份失败：${String(error)}`);
-      });
-  }, [backupTargetPath, project]);
-
-  const refreshTrashEntries = useCallback(() => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void platformClient.listTrashEntries({ projectId: currentProject.projectId })
-      .then((entries) => setTrashEntries(entries))
-      .catch((error: unknown) => setTrashStatusText(`回收站加载失败：${String(error)}`));
-  }, []);
-
-  const handleSoftDeleteScene = useCallback((nodeId: string) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    const node = nodes.find((candidate) => candidate.nodeId === nodeId) ?? null;
-    const relativePath = sceneRelativePathForNode(node, nodeId);
-    void platformClient.listTrashEntries({ projectId: currentProject.projectId })
-      .then((existing) => {
-        const matched = existing.find((entry) => entry.original_relative_path === relativePath);
-        const impact = matched?.reference_impact;
-        const impactText = impact === undefined
-          ? ''
-          : `（引用影响：设定卡 ${impact.referencing_card_paths.length}、正文 ${impact.referencing_scene_paths.length}、场景卡 ${impact.referencing_scene_card_paths.length}）`;
-        setTrashStatusText(`确认删除场景「${node?.displayTitle ?? relativePath}」到回收站${impactText}`);
-        setTrashStatusText(`正在删除场景「${node?.displayTitle ?? relativePath}」到回收站`);
-        return platformClient.softDeleteScene({ projectId: currentProject.projectId, originalRelativePath: relativePath });
-      })
-      .then((entry) => {
-        setTrashStatusText(`已移入回收站：${entry.original_relative_path}（引用影响由主进程记录）`);
-        setNodes((previous) => previous.filter((candidate) => candidate.nodeId !== nodeId));
-        void persistStructureNodes(nodes.filter((candidate) => candidate.nodeId !== nodeId), nodes);
-        refreshTrashEntries();
-      })
-      .catch((error: unknown) => setTrashStatusText(`删除到回收站失败：${String(error)}`));
-  }, [nodes, persistStructureNodes, refreshTrashEntries]);
-
-  const handleRestoreFromTrash = useCallback((trashId: string) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void platformClient.restoreFromTrash({ projectId: currentProject.projectId, trashId })
-      .then((entry) => {
-        setTrashStatusText(`已还原到原位置：${entry.original_relative_path}`);
-        refreshTrashEntries();
-        void openProject(currentProject);
-      })
-      .catch((error: unknown) => setTrashStatusText(`回收站还原失败：${String(error)}`));
-  }, [openProject, refreshTrashEntries]);
-
-  const handlePurgeExpiredTrash = useCallback(() => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void platformClient.purgeExpiredTrash({ projectId: currentProject.projectId, retentionDays: 30 })
-      .then((result) => {
-        setTrashStatusText(`已清理过期回收站条目 ${result.removedCount} 条，剩余 ${result.remainingCount} 条`);
-        refreshTrashEntries();
-      })
-      .catch((error: unknown) => setTrashStatusText(`过期回收站清理失败：${String(error)}`));
-  }, [refreshTrashEntries]);
-
-  const handleConfirmWizard = useCallback((config: ProjectWizardConfig) => {
-    void (async () => {
-      try {
-        const created = await platformClient.createProject({
-          title: config.title,
-          creationMode: config.creationMode,
-          defaultFormatPresetId: config.defaultFormatPresetId,
-          parentDirectory: '',
-        });
-        const target = toWorkspaceProject(created);
-        const generated = generateInitialStructureTree(config.templateId, () => uuidv7(), {
-          status: 'draft',
-          sceneFileExtension: config.creationMode === 'screenplay' ? '.fountain' : '.md',
-        });
-        const treeNodes = generated.ok ? generated.tree.nodes : [];
-        await platformClient.saveProjectStructure({ projectId: target.projectId, nodes: treeNodes });
-        for (const node of treeNodes.filter((candidate) => candidate.levelKind === 'scene' && candidate.sceneFileRelativePath !== null)) {
-          await platformClient.saveSceneText({
-            projectDirectory: target.projectDirectory,
-            projectId: target.projectId,
-            sceneId: node.nodeId,
-            sceneRelativePath: node.sceneFileRelativePath as string,
-            text: '',
-          });
-        }
-        setIsWizardVisible(false);
-        await openProject(target);
-        setSlotStatusText(`已按模板「${config.templateId}」创建作品「${created.title}」并落盘 ${treeNodes.length} 个结构节点`);
-      } catch (error: unknown) {
-        setSaveErrorText(`创建作品失败：${String(error)}`);
-      }
-    })();
-  }, [openProject]);
-
-  const handleCreateCharacterCardFromMention = useCallback((displayName: string) => {
-    const cardId = uuidv7();
-    const created = CharacterCardSchema.parse({
-      id: cardId,
-      version: 1,
-      canonicalName: displayName,
-      displayName,
-      reading: '',
-      aliasTable: [],
-      identityLayer: { importance: 'supporting' },
-      psychologyLayer: {},
-      behaviorLayer: {},
-      voiceSampleLibrary: { positiveSamples: [], negativeSamples: [] },
-      relationLayer: [],
-      freeNotes: {},
-      addressDictionary: {},
-    });
-    setCardBundle((previous) => ({ ...previous, characterCards: [...previous.characterCards, created] }));
-    setSelectedCharacterId(cardId);
-    setSelectedHoverMention(null);
-    markCardsChanged();
-    setSlotStatusText(`已按疑似人名「${displayName}」新建角色卡草稿，需人工补全`);
-  }, [markCardsChanged]);
-
   const handleRetryOperation = useCallback((failedEntry: OperationHistoryEntry) => {
     const params = buildRetryOperationParams(failedEntry, uuidv7(), 'user_regenerate');
     void startAiStream({
@@ -2765,197 +1490,6 @@ function App() {
       onCompletion: (completion) => setSlotStatusText(`重试任务 ${params.operationId}：${completion.reason}`),
     }).catch((error: unknown) => setAiErrorText(`重试失败：${String(error)}`));
   }, [customBaseUrlByProvider]);
-
-  const handleIntegrityCheckRequested = useCallback(() => {
-    if (project === null) {
-      setIntegrityStatusText('请先打开或创建作品再执行完整性自检');
-      return;
-    }
-    void platformClient.checkIndexIntegrity({ projectId: project.projectId })
-      .then((result) => {
-        setIntegrityStatusText(result.consistent
-          ? '项目目录与索引一致，正文真源无偏差'
-          : `索引不一致（${result.discrepancyCount} 处）：${result.detail}`);
-      })
-      .catch((error: unknown) => {
-        setIntegrityStatusText(`完整性自检失败：${String(error)}`);
-      });
-  }, [project]);
-
-  const refreshProviderSecretStatuses = useCallback(() => {
-    void Promise.all(PROVIDER_IDS.map((providerId) =>
-      platformClient.getProviderSecretStatus({ providerId })
-        .then((result) => ({ providerId, status: result }))
-        .catch(() => ({ providerId, status: null })),
-    )).then((entries) => {
-      const statusMap: Record<string, CredentialProviderStatus> = {};
-      for (const entry of entries) {
-        if (entry.status !== null) {
-          statusMap[entry.providerId] = {
-            providerId: entry.status.providerId,
-            displayName: entry.status.providerId,
-            status: entry.status.status,
-            fingerprint: entry.status.fingerprint ?? undefined,
-          };
-        }
-      }
-      setCredentialStatusByProvider(statusMap);
-    });
-  }, []);
-
-
-  const handleCredentialManageRequested = useCallback((providerId: string) => {
-    setSecretInputVisibleByProvider((previous) => ({ ...previous, [providerId]: true }));
-    refreshProviderSecretStatuses();
-  }, [refreshProviderSecretStatuses]);
-
-  const handleSetProviderSecret = useCallback((providerId: string, secret: string) => {
-    const trimmed = secret.trim();
-    if (trimmed.length === 0) return;
-    // 密钥只经单次 IPC 送入主进程凭据库，不写入 React 持久化状态、日志或项目文件。
-    void platformClient.setProviderSecret({ providerId, secret: trimmed })
-      .then((result) => {
-        setCredentialStatusByProvider((previous) => ({
-          ...previous,
-          [providerId]: { providerId: result.providerId, displayName: result.providerId, status: result.status },
-        }));
-        setCredentialDraftByProvider((previous) => {
-          const next = { ...previous };
-          delete next[providerId];
-          return next;
-        });
-        setSecretInputVisibleByProvider((previous) => ({ ...previous, [providerId]: false }));
-        setSlotStatusText(`provider ${providerId} 密钥已存入系统凭据库（仅指纹可见）`);
-      })
-      .catch((error: unknown) => {
-        setSlotStatusText(`provider ${providerId} 密钥保存失败：${String(error)}`);
-      });
-  }, []);
-
-  const handleDeleteProviderSecret = useCallback((providerId: string) => {
-    void platformClient.deleteProviderSecret({ providerId })
-      .then((result) => {
-        setCredentialStatusByProvider((previous) => ({
-          ...previous,
-          [providerId]: { providerId: result.providerId, displayName: result.providerId, status: result.status },
-        }));
-        setSecretInputVisibleByProvider((previous) => ({ ...previous, [providerId]: false }));
-        setSlotStatusText(`provider ${providerId} 密钥已从系统凭据库删除`);
-      })
-      .catch((error: unknown) => {
-        setSlotStatusText(`provider ${providerId} 密钥删除失败：${String(error)}`);
-      });
-  }, []);
-
-  const handleNamedCheckpoint = useCallback((sceneId: string, label: string) => {
-    if (project === null) {
-      setSnapshotStatusText('作品尚未创建，无法打点');
-      return;
-    }
-    const relativePath = sceneRelativePathForNode(nodes.find((node) => node.nodeId === sceneId) ?? null, sceneId);
-    flushPendingSaveRefCallback();
-    void platformClient.createSnapshot({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      sceneId,
-      label,
-      reason: 'manual',
-    }).then((result) => {
-      setSnapshotStatusText(`已留命名快照 ${result.snapshot_id}（${relativePath}）`);
-    }).catch((error: unknown) => {
-      setSnapshotStatusText(`打点失败：${String(error)}`);
-    });
-  }, [flushPendingSaveRefCallback, nodes, project]);
-
-  // 一键重排只改疑似重复场景的标题后缀编号，先留快照再按场景小命令落盘，不动场景正文。
-  const handleReorderDuplicateLocations = useCallback(() => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) {
-      setSnapshotStatusText('作品尚未创建，无法重排地点');
-      return;
-    }
-    flushPendingSaveRefCallback();
-    const sceneNodes = nodes
-      .filter((node) => node.levelKind === 'scene')
-      .sort((left, right) => left.narrativeOrder - right.narrativeOrder);
-    const { notices, locationBySceneId } = findDuplicateLocations(
-      sceneNodes.map((node) => ({
-        sceneId: node.nodeId,
-        text: `${node.displayTitle}\n${sceneTextByNode[node.nodeId] ?? ''}`,
-      })),
-      activeFormatPreset,
-    );
-    if (notices.length === 0) {
-      setSnapshotStatusText('未发现疑似同名地点，无需重排');
-      return;
-    }
-    const occurrenceByLocation: Record<string, number> = {};
-    const suffixBySceneId: Record<string, string> = {};
-    for (const node of sceneNodes) {
-      const location = locationBySceneId[node.nodeId];
-      if (location === undefined) continue;
-      const nextCount = (occurrenceByLocation[location] ?? 0) + 1;
-      occurrenceByLocation[location] = nextCount;
-      suffixBySceneId[node.nodeId] = nextCount === 1 ? location : `${location}（${nextCount}）`;
-    }
-    const affectedSceneIds = new Set(notices.map((notice) => notice.sceneId));
-    const updatedNodes = nodes.map((node) => {
-      const suffix = suffixBySceneId[node.nodeId];
-      if (suffix === undefined || !affectedSceneIds.has(node.nodeId)) return node;
-      const baseTitle = node.displayTitle.replace(/（\d+）$/, '');
-      return { ...node, displayTitle: `${baseTitle}（${suffix}）` };
-    });
-    void platformClient.createSnapshot({
-      projectDirectory: currentProject.projectDirectory,
-      projectId: currentProject.projectId,
-      sceneId: activeSceneId ?? [...affectedSceneIds][0],
-      label: '一键重排地点前留档',
-      reason: 'manual',
-    }).then(() => persistNodes(updatedNodes, nodes)).then(() => {
-      setSnapshotStatusText(`已重排 ${affectedSceneIds.size} 个疑似同名地点场景标题并保存结构树`);
-    }).catch((error: unknown) => {
-      setSnapshotStatusText(`重排地点失败：${String(error)}`);
-    });
-  }, [activeFormatPreset, activeSceneId, flushPendingSaveRefCallback, nodes, persistNodes, sceneTextByNode]);
-
-  const handleRestoreSnapshot = useCallback((snapshotId: string) => {
-    if (project === null) {
-      setSnapshotStatusText('作品尚未创建，无法回退');
-      return;
-    }
-    flushPendingSaveRefCallback();
-    void platformClient.createSnapshot({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      sceneId: activeSceneId ?? snapshotId,
-      label: '回退前留档',
-      reason: 'before_restore',
-    }).then((backup) => platformClient.restoreSnapshot({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      snapshotId,
-    }).then((restoredCount) => ({ backupId: backup.snapshot_id, restoredCount })))
-      .then((outcome) => {
-        const sceneId = activeSceneIdRef.current;
-        if (sceneId !== null) {
-          void platformClient.loadSceneText({
-            projectDirectory: project.projectDirectory,
-            sceneRelativePath: activeSceneRelativePathRef.current,
-          }).then((restoredText) => {
-            setSceneTextByNode((previous) => ({ ...previous, [sceneId]: restoredText }));
-          }).catch((error: unknown) => {
-            setSaveErrorText(`回退后重读正文失败：${String(error)}`);
-          });
-        }
-        setUndoHistory([]);
-        setRedoHistory([]);
-        setSnapshotStatusText(`已回退 ${outcome.restoredCount} 个场景，回退前留档 ${outcome.backupId}`);
-        workspaceStore.setSaveStatus('saved');
-      })
-      .catch((error: unknown) => {
-        setSnapshotStatusText(`快照回退失败：${String(error)}`);
-      });
-  }, [flushPendingSaveRefCallback, project, workspaceStore]);
 
   const createSnapshotBeforeAcceptance = useCallback(async (suggestion: SuggestionBlock) => {
     if (project === null) {
@@ -3029,138 +1563,6 @@ function App() {
       setAiErrorText(`建议块撤销失败：${String(error)}`);
     });
   }, [lastAcceptedSuggestion, nodes, project]);
-
-  const handleUndoGlobalRename = useCallback(() => {
-    if (lastRenameUndoPlan === null || project === null) {
-      setSlotStatusText('没有可单事务撤销的全局改名');
-      return;
-    }
-    flushPendingSaveRefCallback();
-    const undoPlan = lastRenameUndoPlan;
-    const commit = async (): Promise<void> => {
-      const firstSceneId = undoPlan.fieldReverts.find((revert) => revert.targetKind === 'manuscript-scene')?.targetId
-        ?? nodes.find((node) => node.levelKind === 'scene')?.nodeId;
-      if (firstSceneId !== undefined) {
-        await platformClient.createSnapshot({
-          projectDirectory: project.projectDirectory,
-          projectId: project.projectId,
-          sceneId: firstSceneId,
-          label: undoPlan.undoMarker.snapshotLabel,
-          reason: 'before_restore',
-        });
-      }
-      const restoredTexts: Record<string, string> = {};
-      let restoredBundle: CardBundle = { ...cardBundleRef.current };
-      for (const revert of undoPlan.fieldReverts) {
-        if (revert.targetKind === 'manuscript-scene') {
-          restoredTexts[revert.targetId] = revert.restoredText;
-          continue;
-        }
-        if (revert.targetKind === 'outline-card') {
-          const card = restoredBundle.sceneCards[revert.targetId];
-          if (card !== undefined) {
-            restoredBundle = {
-              ...restoredBundle,
-              sceneCards: {
-                ...restoredBundle.sceneCards,
-                [revert.targetId]: { ...card, summary: revert.restoredText },
-              },
-            };
-          }
-          continue;
-        }
-        if (revert.targetKind === 'character-card') {
-          restoredBundle = {
-            ...restoredBundle,
-            characterCards: restoredBundle.characterCards.map((card) => {
-              if (card.id !== revert.targetId) return card;
-              if (revert.fieldPath === 'canonicalName') {
-                return { ...card, canonicalName: revert.restoredText, version: undoPlan.restoredVersion };
-              }
-              if (revert.fieldPath === 'displayName') {
-                return { ...card, displayName: revert.restoredText, version: undoPlan.restoredVersion };
-              }
-              const aliasMatch = /^aliasTable\[(\d+)\]\.text$/.exec(revert.fieldPath);
-              if (aliasMatch !== null) {
-                const aliasIndex = Number(aliasMatch[1]);
-                const hasAlias = card.aliasTable.some((_alias, index) => index === aliasIndex);
-                if (!hasAlias && undoPlan.retiredOldNameAliasId !== null) {
-                  return {
-                    ...card,
-                    version: undoPlan.restoredVersion,
-                    aliasTable: [
-                      ...card.aliasTable,
-                      {
-                        id: undoPlan.retiredOldNameAliasId,
-                        text: revert.restoredText,
-                        type: 'nickname' as const,
-                        usagePeriod: { startStoryTimeKeyId: null, endStoryTimeKeyId: null, description: '' },
-                        userScope: { characterIds: [], includesNarrator: true, description: '' },
-                        tone: '',
-                      },
-                    ],
-                  };
-                }
-                return {
-                  ...card,
-                  version: undoPlan.restoredVersion,
-                  aliasTable: card.aliasTable.map((alias, index) =>
-                    index === aliasIndex ? { ...alias, text: revert.restoredText } : alias,
-                  ),
-                };
-              }
-              return card;
-            }),
-          };
-          continue;
-        }
-        if (revert.targetKind === 'character-relation') {
-          restoredBundle = {
-            ...restoredBundle,
-            characterCards: restoredBundle.characterCards.map((card) => ({
-              ...card,
-              relationLayer: card.relationLayer.map((relation) =>
-                relation.id === revert.targetId
-                  ? {
-                      ...relation,
-                      publicAttitude: revert.fieldPath === 'publicAttitude' ? revert.restoredText : relation.publicAttitude,
-                      trueAttitude: revert.fieldPath === 'trueAttitude' ? revert.restoredText : relation.trueAttitude,
-                    }
-                  : relation,
-              ),
-            })),
-          };
-          continue;
-        }
-        if (revert.targetKind === 'tag') {
-          restoredBundle = {
-            ...restoredBundle,
-            characterCards: restoredBundle.characterCards.map((card) => ({ ...card, version: undoPlan.restoredVersion })),
-          };
-        }
-      }
-      await persistCardBundle(restoredBundle, project.projectId);
-      for (const [sceneId, textToSave] of Object.entries(restoredTexts)) {
-        const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
-        await platformClient.saveSceneText({
-          projectDirectory: project.projectDirectory,
-          projectId: project.projectId,
-          sceneId,
-          sceneRelativePath: sceneRelativePathForNode(node, sceneId),
-          text: textToSave,
-        });
-      }
-      setCardBundle(restoredBundle);
-      setSceneTextByNode((previous) => ({ ...previous, ...restoredTexts }));
-    };
-    void commit().then(() => {
-      setLastRenameUndoPlan(null);
-      setSnapshotStatusText(`全局改名撤销已留快照「${undoPlan.undoMarker.snapshotLabel}」，撤销组 ${undoPlan.undoMarker.eventLogUndoGroupId}`);
-      setSlotStatusText(`全局改名 ${undoPlan.newName} → ${undoPlan.oldName} 已单事务撤销并落盘（${undoPlan.totalOccurrences} 处影响）`);
-    }).catch((error: unknown) => {
-      setSlotStatusText(`全局改名撤销失败：${String(error)}`);
-    });
-  }, [flushPendingSaveRefCallback, lastRenameUndoPlan, nodes, persistCardBundle, project]);
 
   const handleRejectSuggestion = useCallback((suggestion: SuggestionBlock) => {
     setActiveSuggestion(null);
@@ -3477,6 +1879,108 @@ function App() {
   const hasStatusError =
     backendProbe.errorText !== null || saveErrorText !== null || aiErrorText !== null;
 
+  const {
+    markCardsChanged,
+    captureScrapbookFromQuickInput,
+    handleUpdateCard,
+    handleAddStateEvent,
+    handleDeleteStateEvent,
+    handleSceneCardChange,
+    handleUpdateItem,
+    handleCreateItem,
+    handleAddPossessionEvent,
+    handleCreateLocation,
+    handleUpdateLocation,
+    handleUpdateFaction,
+    handleCreateCharacterCardFromMention,
+    handleUndoGlobalRename,
+    handleAddRelationEvent,
+    handleDeleteRelationEvent,
+    handleCreateAnnotation,
+    handleUpdateAnnotation,
+    handleDeleteAnnotation,
+  } = useCardActions({
+    project,
+    projectRef,
+    cardBundleRef,
+    nodes,
+    activeSceneId,
+    activeSceneText,
+    selectedNode,
+    lastRenameUndoPlan,
+    sceneTextByNodeRef,
+    flushPendingSaveRefCallback,
+    workspaceStore,
+    emitAutomationEvent,
+    sceneRelativePathForNode,
+    persistCardBundle,
+    setCardBundle,
+    setCardsDirty,
+    setSceneTextByNode,
+    setSelectedCharacterId,
+    setSelectedItemId,
+    setSelectedLocationId,
+    setSelectedHoverMention,
+    setLastRenameUndoPlan,
+    setSlotStatusText,
+    setSnapshotStatusText,
+  });
+
+  const {
+    persistStructureNodes,
+    persistNodes,
+    structureActions,
+    refreshTrashEntries,
+    handleSoftDeleteScene,
+    handleRestoreFromTrash,
+    handlePurgeExpiredTrash,
+    handleConfirmWizard,
+    settingNetworkEntities,
+    settingNetworkReferences,
+    handleCreatePlotLine,
+    handleUpdatePlotLine,
+    handleRequestStepDraft,
+    handleConfirmStepDraft,
+    durationAxisInput,
+    dualAxisTimelineProps,
+  } = useOutlineActions({
+    project,
+    projectRef,
+    activeSceneId,
+    activeSceneText,
+    activeSuggestion,
+    activeFormatPreset,
+    nodes,
+    sceneTextByNode,
+    sceneTextByNodeRef,
+    cardBundle,
+    cardBundleRef,
+    snapshots,
+    confirmedOutlineDrafts,
+    modelBySlot,
+    flushPendingSaveRef,
+    workspaceStore,
+    emitAutomationEvent,
+    sceneRelativePathForNode,
+    toWorkspaceProject,
+    openProject,
+    persistCardBundle,
+    markCardsChanged,
+    setNodes,
+    setSelectedNodeId,
+    setSceneTextByNode,
+    setCardBundle,
+    setIsWizardVisible,
+    setActiveSuggestion,
+    setStreamState,
+    setConfirmedOutlineDrafts,
+    setSaveErrorText,
+    setSlotStatusText,
+    setAiErrorText,
+    setTrashEntries,
+    setTrashStatusText,
+  });
+
   const cardImportExportItems: readonly { readonly kind: CardKind; readonly card: AnyCard }[] = useMemo(() => [
     ...cardBundle.characterCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'character', card })),
     ...Object.values(cardBundle.sceneCards).map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'scene', card })),
@@ -3486,309 +1990,73 @@ function App() {
     ...cardBundle.worldRules.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'worldRule', card })),
   ], [cardBundle]);
 
-  const { entities: settingNetworkEntities, references: settingNetworkReferences } = useMemo(
-    () => extractSettingNetwork({
-      characterCards: cardBundle.characterCards,
-      locationCards: cardBundle.locationCards,
-      factionCards: cardBundle.factionCards,
-      itemCards: cardBundle.itemCards,
-      termCards: cardBundle.termCards,
-      worldRules: cardBundle.worldRules,
-    }),
-    [
-      cardBundle.characterCards,
-      cardBundle.factionCards,
-      cardBundle.itemCards,
-      cardBundle.locationCards,
-      cardBundle.termCards,
-      cardBundle.worldRules,
-    ],
-  );
+  const {
+    handleNamedCheckpoint,
+    handleReorderDuplicateLocations,
+    handleRestoreSnapshot,
+    handleApplyRetentionPolicy,
+    handleToggleSnapshotLock,
+    handleArchiveCardSnapshot,
+    handleRestoreCardSnapshot,
+    handleScheduledCheckpointPolicyChange,
+    handleScheduledCheckpointEnabledChange,
+  } = useSnapshotActions({
+    project,
+    projectRef,
+    activeSceneId,
+    activeSceneIdRef,
+    activeSceneRelativePathRef,
+    activeFormatPreset,
+    nodes,
+    sceneTextByNode,
+    snapshotRetentionPolicy,
+    scheduledCheckpointEnabled,
+    scheduledCheckpointDocument,
+    flushPendingSaveRefCallback,
+    persistNodes,
+    restoreCardBundleFromRecords,
+    setSnapshotStatusText,
+    setSaveErrorText,
+    setSnapshots,
+    setSceneTextByNode,
+    setCardBundle,
+    setCardSnapshotArchives,
+    setUndoHistory,
+    setRedoHistory,
+    setScheduledCheckpointEnabled,
+    setScheduledCheckpointDocument,
+    workspaceStore,
+    sceneRelativePathForNode,
+  });
 
-  const handleImportCards = useCallback((incoming: readonly { readonly kind: CardKind; readonly card: AnyCard }[]) => {
-    const preview = parseCardImportText(JSON.stringify({ format: 'xiopus-card-bundle', version: 1, cards: incoming }), cardImportExportItems);
-    const resolutionByCardId: Record<string, 'skip' | 'overwrite' | 'keepBoth'> = {};
-    for (const conflict of preview.conflicts) {
-      resolutionByCardId[conflict.cardId] = 'skip';
-    }
-    const resolved = resolveCardImport(preview, cardImportExportItems, resolutionByCardId);
-    if (resolved.accepted.length === 0) {
-      setSlotStatusText(`导入预览：${preview.conflicts.length} 条冲突已跳过，无新卡片写入`);
-      return;
-    }
-    setCardBundle((previous) => {
-      const next = { ...previous };
-      for (const entry of resolved.accepted) {
-        switch (entry.kind) {
-          case 'character': next.characterCards = [...next.characterCards, entry.card as unknown as CharacterCard]; break;
-          case 'scene': next.sceneCards = { ...next.sceneCards, [(entry.card as unknown as SceneCard).nodeId]: entry.card as unknown as SceneCard }; break;
-          case 'item': next.itemCards = [...next.itemCards, entry.card as unknown as ItemCard]; break;
-          case 'location': next.locationCards = [...next.locationCards, entry.card as unknown as LocationCard]; break;
-          case 'faction': next.factionCards = [...next.factionCards, entry.card as unknown as FactionCard]; break;
-          case 'worldRule': next.worldRules = [...next.worldRules, entry.card as unknown as WorldRule]; break;
-        }
-      }
-      return next;
-    });
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) {
-      void persistCardBundle(cardBundleRef.current, currentProject.projectId);
-    }
-    setSlotStatusText(`已导入 ${resolved.accepted.length} 张卡，跳过 ${preview.conflicts.length} 条冲突并落盘`);
-  }, [cardImportExportItems, markCardsChanged, persistCardBundle]);
-
-  const handleExportCards = useCallback((documents: readonly { readonly format: 'json' | 'markdown'; readonly text: string }[]) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null || documents.length === 0) return;
-    void Promise.all(documents.map((document, index) =>
-      platformClient.exportManuscriptFile({
-        targetPath: `${currentProject.projectDirectory}/exports/cards-${index + 1}.${document.format === 'json' ? 'json' : 'md'}`,
-        content: document.text,
-      }),
-    )).then((paths) => setSlotStatusText(`卡片导出完成：${paths.join('、')}`))
-      .catch((error: unknown) => setSlotStatusText(`卡片导出失败：${String(error)}`));
-  }, []);
-
-  const handleCreatePlotLine = useCallback((draft: PlotLineCreateDraft) => {
-    const parsed = PlotLineSchema.safeParse(draft);
-    if (!parsed.success) {
-      setSlotStatusText(`情节线校验失败：${parsed.error.issues[0]?.message ?? '未知原因'}`);
-      return;
-    }
-    setCardBundle((previous) => ({ ...previous, plotLines: [...previous.plotLines, parsed.data] }));
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(cardBundleRef.current, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleUpdatePlotLine = useCallback((plotLine: PlotLine) => {
-    setCardBundle((previous) => ({
-      ...previous,
-      plotLines: previous.plotLines.map((entry) => (entry.plotLineId === plotLine.plotLineId ? plotLine : entry)),
-    }));
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(cardBundleRef.current, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleRequestStepDraft = useCallback((request: OutlineGenerationRequestPayload) => {
-    if (project === null) return;
-    void startAiStream({
-      operationId: uuidv7(),
-      projectId: project.projectId,
-      providerId: modelBySlot[request.stepId] ?? DEFAULT_AI_PROVIDER_ID,
-      taskKind: 'continue_writing',
-      slotId: request.stepId,
-      prompt: [request.instruction, request.delimiter, request.wrappedText].join('\n'),
-      onChunk: (chunk) => setStreamState((previous) => previous === null ? previous : { ...previous, draftText: previous.draftText + chunk.deltaText }),
-      onCompletion: (completion) => setSlotStatusText(`分步大纲草稿 ${request.stepId}：${completion.reason}（须人工确认后才写结构树）`),
-    }).catch((error: unknown) => setAiErrorText(`分步大纲草稿失败：${String(error)}`));
-  }, [modelBySlot, project]);
-
-  const [confirmedOutlineDrafts, setConfirmedOutlineDrafts] = useState<Partial<Record<OutlineGenerationStepId, string>>>({});
-
-  const handleConfirmStepDraft = useCallback((confirmation: OutlineGenerationConfirmation) => {
-    if (activeSceneId === null || activeSuggestion !== null) return;
-    const nextDrafts = { ...confirmedOutlineDrafts, [confirmation.stepId]: confirmation.acceptedText };
-    setConfirmedOutlineDrafts(nextDrafts);
-    const outcome = buildOutlineGenerationPlan({
-      planId: uuidv7(),
-      confirmedDrafts: nextDrafts,
-      provideId: () => uuidv7(),
-      startingNarrativeOrder: Math.max(0, ...nodes.map((node) => node.narrativeOrder)) + 1,
-    });
-    if (outcome.plan.canCommit && outcome.plan.structureNodes.length > 0) {
-      const currentProject = projectRef.current;
-      const mergedNodes = [...nodes, ...outcome.plan.structureNodes];
-      const nextSceneCards = { ...cardBundleRef.current.sceneCards };
-      for (const card of outcome.plan.sceneCards) {
-        nextSceneCards[card.nodeId] = card;
-      }
-      const nextBundle: CardBundle = {
-        ...cardBundleRef.current,
-        sceneCards: nextSceneCards,
-        blueprints: [...cardBundleRef.current.blueprints, ...outcome.plan.actBlueprints],
-      };
-      const commit = async (): Promise<void> => {
-        if (currentProject !== null) {
-          await platformClient.createSnapshot({
-            projectDirectory: currentProject.projectDirectory,
-            projectId: currentProject.projectId,
-            sceneId: activeSceneId,
-            label: `分步大纲确认前快照 · ${confirmation.stepId}`,
-            reason: 'before_ai_acceptance',
-          });
-          await persistCardBundle(nextBundle, currentProject.projectId);
-        }
-        persistNodes(mergedNodes, nodes);
-      };
-      void commit().then(() => {
-        setSlotStatusText(`分步大纲「${confirmation.stepId}」确认后新增 ${outcome.plan.structureNodes.length} 个结构节点、${outcome.plan.sceneCards.length} 张场景卡，已留快照并落盘`);
-      }).catch((error: unknown) => setAiErrorText(`分步大纲落盘失败：${String(error)}`));
-      return;
-    }
-    if (outcome.plan.warnings.length > 0) {
-      setSlotStatusText(`分步大纲「${confirmation.stepId}」暂未生成结构节点：${outcome.plan.warnings[0]}；文本保留待确认`);
-    }
-    setActiveSuggestion(SuggestionBlockSchema.parse({
-      id: uuidv7(),
-      sceneId: activeSceneId,
-      originalText: activeSceneText,
-      suggestedText: confirmation.acceptedText,
-      status: 'pending',
-      origin: 'ai',
-      snapshotBeforeAcceptance: null,
-      acceptedText: null,
-    }));
-    setSlotStatusText(`分步草稿 ${confirmation.stepId} 已进入建议块审阅，人工采纳后才写真源`);
-  }, [activeSceneId, activeSceneText, activeSuggestion]);
-
-  const handleAddRelationEvent = useCallback((event: RelationshipChangeEvent) => {
-    const nextBundle: CardBundle = { ...cardBundleRef.current, relationEvents: [...cardBundleRef.current.relationEvents, event] };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleDeleteRelationEvent = useCallback((eventId: string) => {
-    const nextBundle: CardBundle = {
-      ...cardBundleRef.current,
-      relationEvents: cardBundleRef.current.relationEvents.filter((entry) => entry.eventId !== eventId),
-    };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId, [], [eventId]);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleCreateAnnotation = useCallback((annotation: InlineAnnotation) => {
-    const normalized = annotation.anchorHash.length === 0
-      ? { ...annotation, anchorHash: computeAnchorHash(activeSceneText.slice(annotation.startOffset, annotation.endOffset)) }
-      : annotation;
-    const parsed = InlineAnnotationSchema.safeParse(normalized);
-    if (!parsed.success) return;
-    const nextBundle: CardBundle = { ...cardBundleRef.current, annotations: [...cardBundleRef.current.annotations, parsed.data] };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleUpdateAnnotation = useCallback((annotation: InlineAnnotation) => {
-    const nextBundle: CardBundle = {
-      ...cardBundleRef.current,
-      annotations: cardBundleRef.current.annotations.map((entry) =>
-        entry.annotationId === annotation.annotationId ? annotation : entry),
-    };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) void persistCardBundle(nextBundle, currentProject.projectId);
-  }, [markCardsChanged, persistCardBundle]);
-
-  const handleDeleteAnnotation = useCallback((annotationId: string) => {
-    const nextBundle: CardBundle = {
-      ...cardBundleRef.current,
-      annotations: cardBundleRef.current.annotations.filter((entry) => entry.annotationId !== annotationId),
-    };
-    setCardBundle(nextBundle);
-    markCardsChanged();
-    const currentProject = projectRef.current;
-    if (currentProject !== null) {
-      void persistCardBundle(nextBundle, currentProject.projectId, [annotationId]);
-    }
-  }, [markCardsChanged, persistCardBundle]);
-
-  const [snapshotRetentionPolicy, setSnapshotRetentionPolicy] = useState(DEFAULT_SNAPSHOT_RETENTION_POLICY);
-  const [cardSnapshotArchives, setCardSnapshotArchives] = useState<readonly { readonly manifestHash: string; readonly fileCount?: number; readonly archivedAt?: string }[]>([]);
-  const [scheduledCheckpointDocument, setScheduledCheckpointDocument] = useState<ScheduledCheckpointPolicyDocument>(createDefaultScheduledCheckpointPolicyDocument);
-  const [scheduledCheckpointEnabled, setScheduledCheckpointEnabled] = useState(false);
-  const handleApplyRetentionPolicy = useCallback((_snapshotIds: readonly string[]) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void platformClient.applySnapshotRetentionPolicy({
-      projectId: currentProject.projectId,
-      maxCountPerScene: snapshotRetentionPolicy.maxCountPerScene,
-      retainDays: snapshotRetentionPolicy.retainDays,
-      keepLocked: snapshotRetentionPolicy.keepLocked,
-    }).then((result) => {
-      const removed = new Set(result.removedSnapshotIds);
-      setSnapshots((previous) => previous.filter((entry) => !removed.has(entry.snapshotId)));
-      setSnapshotStatusText(`已按保留策略清理 ${result.removedCount} 条快照，剩余 ${result.remainingCount} 条`);
-    }).catch((error: unknown) => setSnapshotStatusText(`保留策略执行失败：${String(error)}`));
-  }, [snapshotRetentionPolicy]);
-
-  const handleToggleSnapshotLock = useCallback((snapshotId: string, locked: boolean) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null) return;
-    void platformClient.setSnapshotLock({
-      projectId: currentProject.projectId,
-      snapshotId,
-      locked,
-    }).then((applied) => {
-      if (!applied) return;
-      setSnapshots((previous) => previous.map((entry) => (
-        entry.snapshotId === snapshotId && isSnapshotLockToggleAllowed(entry)
-          ? { ...entry, isLocked: locked }
-          : entry
-      )));
-      setSnapshotStatusText(`快照 ${snapshotId} 锁定状态已更新为 ${locked ? '已锁定' : '未锁定'}`);
-    }).catch((error: unknown) => setSnapshotStatusText(`快照锁定失败：${String(error)}`));
-  }, []);
-
-  const storyTimeAdapterInput = useMemo(() => ({
-    structureNodes: nodes,
-    sceneCards: Object.values(cardBundle.sceneCards),
-    stateEvents: cardBundle.stateEvents,
-    storyTimeKeysById: new Map(
-      nodes.flatMap((node) => node.storyTimeKey === null || typeof node.storyTimeKey === 'string'
-        ? []
-        : [[node.nodeId, node.storyTimeKey] as const]),
-    ),
-  }), [cardBundle.sceneCards, cardBundle.stateEvents, nodes]);
-  const durationAxisInput = useMemo(() => {
-    const timelineSource = buildStoryTimeTimeline(createStoryTimeSourceInput(storyTimeAdapterInput));
-    const duration = calculateScriptDuration(
-      nodes
-        .filter((node) => node.levelKind === 'scene')
-        .map((node) => ({ sceneId: node.nodeId, text: sceneTextByNode[node.nodeId] ?? '' })),
-      activeFormatPreset,
-    );
-    return {
-      duration,
-      timelineEvents: timelineSource.events.map((event) => ({
-        eventId: event.eventId,
-        title: event.title,
-        kind: event.sourceKind === 'state_event' ? 'state_change' as const : 'scene' as const,
-        narrativeOrder: event.narrativeOrder,
-        storyTimeKey: event.storyTimeKey ?? null,
-        nodeId: event.sourceKind === 'structure_node' ? event.eventId : null,
-        characterId: null,
-        summary: event.title,
-      })),
-      axisContext: {
-        anchorTicksById: timelineSource.anchorTicksById,
-      },
-    };
-  }, [activeFormatPreset, nodes, sceneTextByNode, storyTimeAdapterInput]);
-  const dualAxisTimelineProps = useMemo(() => buildDualAxisTimelineProps(storyTimeAdapterInput, {
-    onPageChange: (page) => setSlotStatusText(`可视化分页：${page.actId ?? '全幕'} / ${page.sequenceId ?? '全序列'}`),
-    onEventSelect: (eventId) => {
-      const targetNode = nodes.find((node) => node.nodeId === eventId);
-      if (targetNode !== undefined) structureActions.onSelectNode(targetNode.nodeId);
-      const storyTimeKey = targetNode?.storyTimeKey;
-      if (storyTimeKey !== null && typeof storyTimeKey === 'object') {
-        const evaluated = evaluateStoryTimeKey(storyTimeKey, { structureNodes: nodes });
-        setSlotStatusText(
-          evaluated.resolved === null
-            ? `事件 ${eventId} 的故事时间锚点未解析，按叙事顺序 ${evaluated.narrativeOrderFallback ?? '未知'} 回退`
-            : `事件 ${eventId} 故事时间刻度 ${evaluated.resolved.startTick}（${evaluated.precision}）`,
-        );
-      }
-    },
-  }), [storyTimeAdapterInput, structureActions]);
+  const {
+    handleExportWordCountReport,
+    handleWebNovelExport,
+    handlePreviewImport,
+    handleApplyImport,
+    handleFetchWordCount,
+    handleExportRequested,
+    handleProjectArchiveRequested,
+  } = useImportExport({
+    project,
+    projectRef,
+    nodes,
+    sceneTextByNodeRef,
+    activeFormatPreset,
+    importState,
+    exportLayoutOptions,
+    exportTargetPath,
+    backupTargetPath,
+    flushPendingSaveRefCallback,
+    openProject,
+    setImportState,
+    setSaveErrorText,
+    setWordCountResult,
+    setWordCountStatusText,
+    setExportTargetPath,
+    setBackupTargetPath,
+    setExportStatusText,
+  });
 
   const shellProps: AppShellProps = {
     workspaceStore,
@@ -3991,8 +2259,8 @@ function App() {
     onCancelAiOperation: handleCancelAiOperation,
     initialView: 'writing',
     cardImportExportItems,
-    onImportCards: handleImportCards,
-    onExportCards: handleExportCards,
+    onImportCards: undefined,
+    onExportCards: undefined,
     settingNetworkEntities,
     settingNetworkReferences,
     settingNetworkMaxNodes: 60,
@@ -4517,11 +2785,7 @@ function App() {
       pacingPoints,
       savedDailyGoal: { words: dailyGoalWords, minutes: dailyGoalMinutes },
       onExportWordCountReport: handleExportWordCountReport,
-      onDailyGoalChange: (goal) => {
-        setDailyGoalWords(goal.words);
-        setDailyGoalMinutes(goal.minutes);
-        workspaceStore.setDailyGoal(goal);
-      },
+      onDailyGoalChange: handleDailyGoalChange,
     },
     export: {
       selectedFormat: exportFormat,
@@ -4551,65 +2815,14 @@ function App() {
         },
       ),
       onThemeChange: workspaceStore.setThemeName,
-      onEditorPaperChange: (paper) => {
-        setEditorPaper(paper);
-        setEditorPaperApplied(paper);
-        workspaceStore.setEditorPaper(paper);
-      },
+      onEditorPaperChange: handleEditorPaperChange,
       onKeymapBindingChange: () => setSlotStatusText('快捷键绑定已在当前会话更新'),
       onCredentialManageRequested: handleCredentialManageRequested,
       onIntegrityCheckRequested: handleIntegrityCheckRequested,
-      onPersistKeymap: (bindings) => {
-        const nextBindings = bindings.map((binding) => ({
-          commandId: binding.commandId,
-          label: binding.label,
-          hotkey: binding.hotkey,
-          enabled: binding.enabled,
-        })) as typeof DEFAULT_KEYMAP_BINDINGS;
-        setKeymapBindings(nextBindings);
-        keymapRuntimeRef.current = createKeymapRuntime(nextBindings);
-        try {
-          window.localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify(nextBindings));
-          workspaceStore.saveToStorage();
-        } catch {
-          setSlotStatusText('快捷键绑定持久化失败：本地存储不可用');
-        }
-        setSlotStatusText(`快捷键运行时已更新：${keymapRuntimeRef.current.bindings.length} 条绑定（中文 IME composition 期间自动跳过）`);
-      },
-      onPersistEditorPaper: (paper) => {
-        setEditorPaper(paper);
-        setEditorPaperApplied(paper);
-      },
-      onTestProviderConnection: (providerId, baseUrl) => {
-        if (baseUrl !== undefined && !baseUrl.startsWith('https://')) {
-          setSlotStatusText(`provider ${providerId} 的自定义 Base URL 必须为 https`);
-          return;
-        }
-        void platformClient.testProviderConnection({
-          providerId,
-          customBaseUrl: baseUrl === undefined || baseUrl.length === 0 ? undefined : baseUrl,
-        }).then((result) => {
-          setSlotStatusText(
-            `provider ${result.providerId} ${result.connected ? '已连接' : '未连接'}：${result.statusMessage}` +
-            (result.latencyMs === null ? '' : ` · ${result.latencyMs}ms`),
-          );
-        }).catch((error: unknown) => {
-          setSlotStatusText(`provider ${providerId} 连通性测试失败：${String(error)}`);
-        });
-      },
-      onCustomBaseUrlChange: (providerId, baseUrl) => {
-        if (baseUrl.length > 0 && !baseUrl.startsWith('https://')) {
-          setSlotStatusText(`provider ${providerId} 的自定义 Base URL 必须为 https`);
-          return;
-        }
-        setCustomBaseUrlByProvider((previous) => {
-          const next = { ...previous };
-          if (baseUrl.length === 0) delete next[providerId];
-          else next[providerId] = baseUrl;
-          return next;
-        });
-        setSlotStatusText(`provider ${providerId} 自定义 Base URL 已记录于当前会话`);
-      },
+      onPersistKeymap: handlePersistKeymap,
+      onPersistEditorPaper: handlePersistEditorPaper,
+      onTestProviderConnection: handleTestProviderConnection,
+      onCustomBaseUrlChange: handleCustomBaseUrlChange,
       promptTemplates,
       selectedPromptTemplateId,
       onSelectPromptTemplate: setSelectedPromptTemplateId,
@@ -4889,30 +3102,8 @@ function App() {
             onToggleSnapshotLock={handleToggleSnapshotLock}
             cardSnapshotArchives={cardSnapshotArchives}
             scheduledCheckpointEnabled={scheduledCheckpointEnabled}
-            onArchiveCardSnapshot={() => {
-              if (project === null) return;
-              void platformClient.createCardSnapshot({ projectId: project.projectId })
-                .then((result) => {
-                  setCardSnapshotArchives((previous) => [
-                    { manifestHash: result.manifestHash, fileCount: result.fileCount, archivedAt: new Date().toISOString() },
-                    ...previous,
-                  ]);
-                  setSnapshotStatusText(`卡片快照已归档：${result.manifestHash}（${result.fileCount} 个文件）`);
-                })
-                .catch((error: unknown) => setSnapshotStatusText(`卡片快照归档失败：${String(error)}`));
-            }}
-            onRestoreCardSnapshot={(manifestHash) => {
-              if (project === null) return;
-              void platformClient.restoreCardSnapshot({ projectId: project.projectId, manifestHash })
-                .then(async (result) => {
-                  const restored = await platformClient.loadProjectCards({ projectId: project.projectId });
-                  setCardBundle(restoreCardBundleFromRecords(restored.cards).bundle);
-                  setSnapshotStatusText(
-                    `卡片快照已回退至 ${result.manifestHash}，回退前留档 ${result.beforeRestoreManifestHash}；需刷新工程核对卡片真源`,
-                  );
-                })
-                .catch((error: unknown) => setSnapshotStatusText(`卡片快照回退失败：${String(error)}`));
-            }}
+            onArchiveCardSnapshot={handleArchiveCardSnapshot}
+            onRestoreCardSnapshot={handleRestoreCardSnapshot}
           />
           <OperationHistoryTimeline
             eventLogEntries={eventLogEntries.map((entry) => ({
@@ -4938,35 +3129,8 @@ function App() {
             sceneDirty={workspaceStore.saveStatus === 'unsaved' || workspaceStore.saveStatus === 'saving'}
             lockedCount={snapshots.filter((snapshot) => snapshot.isLocked).length}
             enabled={scheduledCheckpointEnabled}
-            onPolicyChange={(policy: ScheduledCheckpointPolicy) => {
-              setScheduledCheckpointDocument((previous) => ({ ...previous, policy }));
-              void platformClient.setScheduledCheckpointPolicy({
-                enabled: scheduledCheckpointEnabled,
-                intervalMinutes: policy.intervalMinutes,
-                onlyWhenSceneDirty: policy.onlyWhenSceneDirty,
-                excludeLockedSnapshots: policy.excludeLockedSnapshots,
-              }).then((updated) => {
-                setScheduledCheckpointEnabled(updated.enabled);
-                setSnapshotStatusText(`定时打点策略已更新：每 ${updated.intervalMinutes} 分钟${updated.onlyWhenSceneDirty ? '（仅场景脏时）' : ''}`);
-              }).catch((error: unknown) => {
-                setSnapshotStatusText(`定时打点策略更新失败：${String(error)}`);
-              });
-            }}
-            onEnabledChange={(enabled) => {
-              setScheduledCheckpointEnabled(enabled);
-              void platformClient.setScheduledCheckpointPolicy({
-                enabled,
-                intervalMinutes: scheduledCheckpointDocument.policy.intervalMinutes,
-                onlyWhenSceneDirty: scheduledCheckpointDocument.policy.onlyWhenSceneDirty,
-                excludeLockedSnapshots: scheduledCheckpointDocument.policy.excludeLockedSnapshots,
-              }).then((updated) => {
-                setScheduledCheckpointEnabled(updated.enabled);
-                setSnapshotStatusText(`定时打点策略：${updated.enabled ? '已启用' : '已停用'} · 每 ${updated.intervalMinutes} 分钟`);
-              }).catch((error: unknown) => {
-                setScheduledCheckpointEnabled(!enabled);
-                setSnapshotStatusText(`定时打点策略更新失败：${String(error)}`);
-              });
-            }}
+            onPolicyChange={handleScheduledCheckpointPolicyChange}
+            onEnabledChange={handleScheduledCheckpointEnabledChange}
           />
           {draftRecoveryCandidates.length > 0 && (
             <DraftRecoveryReviewPanel
@@ -5238,31 +3402,11 @@ function App() {
               },
             )}
             onThemeChange={workspaceStore.setThemeName}
-            onEditorPaperChange={(paper) => {
-              setEditorPaper(paper);
-              setEditorPaperApplied(paper);
-              workspaceStore.setEditorPaper(paper);
-            }}
+            onEditorPaperChange={handleEditorPaperChange}
             onKeymapBindingChange={() => setSlotStatusText('快捷键绑定已在当前会话更新')}
             onCredentialManageRequested={handleCredentialManageRequested}
             onIntegrityCheckRequested={handleIntegrityCheckRequested}
-            onPersistKeymap={(bindings) => {
-              const nextBindings = bindings.map((binding) => ({
-                commandId: binding.commandId,
-                label: binding.label,
-                hotkey: binding.hotkey,
-                enabled: binding.enabled,
-              })) as typeof DEFAULT_KEYMAP_BINDINGS;
-              setKeymapBindings(nextBindings);
-              keymapRuntimeRef.current = createKeymapRuntime(nextBindings);
-              try {
-                window.localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify(nextBindings));
-                workspaceStore.saveToStorage();
-              } catch {
-                setSlotStatusText('快捷键绑定持久化失败：本地存储不可用');
-              }
-              setSlotStatusText(`快捷键运行时已更新：${keymapRuntimeRef.current.bindings.length} 条绑定（中文 IME composition 期间自动跳过）`);
-            }}
+            onPersistKeymap={handlePersistKeymap}
           />
           <KeymapCheatSheet bindings={keymapBindings} />
           <section className="xi-feature-panel" aria-label="系统凭据库密钥配置">
