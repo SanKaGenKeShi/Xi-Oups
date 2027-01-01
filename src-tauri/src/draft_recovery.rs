@@ -103,7 +103,7 @@ mod tests {
         let marker_hash = db::sha256_hex(body.as_bytes());
         let project_id = db::new_stable_id();
         fs::create_dir_all(project_directory.join("scenes")).unwrap();
-        crate::commands::set_test_projects_root_override(Some(project_directory.clone()));
+        crate::commands::register_test_project_directory(&project_id, project_directory.clone());
         {
             let connection = db::open_project_db(&project_directory).unwrap();
             db::upsert_project(
