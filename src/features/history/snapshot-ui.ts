@@ -96,6 +96,47 @@ export function isSnapshotLockToggleAllowed(snapshot: SnapshotListItem): boolean
   return snapshot.reason !== 'before_restore';
 }
 
+export interface CardSnapshotArchive {
+  readonly manifestHash: string;
+  readonly fileCount?: number;
+  readonly archivedAt?: string;
+}
+
+const MANIFEST_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
+
+/** 归档哈希是回退定位凭据；只保留合法哈希并按最近归档顺序向前排列，绝不自动触发回退。 */
+export function recentCardSnapshotHashes(
+  archives: readonly CardSnapshotArchive[],
+  limit = 10,
+): readonly CardSnapshotArchive[] {
+  const deduplicated = new Map<string, CardSnapshotArchive>();
+  for (const archive of archives) {
+    const normalizedHash = archive.manifestHash.trim().toLowerCase();
+    if (!MANIFEST_HASH_PATTERN.test(normalizedHash)) {
+      continue;
+    }
+    const existing = deduplicated.get(normalizedHash);
+    if (existing !== undefined) {
+      deduplicated.set(normalizedHash, {
+        ...existing,
+        ...archive,
+        manifestHash: normalizedHash,
+        archivedAt: archive.archivedAt ?? existing.archivedAt,
+        fileCount: archive.fileCount ?? existing.fileCount,
+      });
+    } else {
+      deduplicated.set(normalizedHash, {
+        ...archive,
+        manifestHash: normalizedHash,
+      });
+    }
+  }
+  const sorted = [...deduplicated.values()].sort((left, right) =>
+    (right.archivedAt ?? '').localeCompare(left.archivedAt ?? ''),
+  );
+  return sorted.slice(0, Math.max(0, limit));
+}
+
 export function renderSnapshotDiff(
   leftBody: string,
   rightBody: string,

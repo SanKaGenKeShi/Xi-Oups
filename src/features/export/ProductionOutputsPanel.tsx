@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
   buildCallSheet,
+  buildCallSheetPrintPreview,
   buildDialogueStats,
   buildSceneList,
   formatNodeStatusLabel,
 } from '../../core/export/production-outputs';
-import type { ProductionOptions } from '../../core/export/production-outputs';
+import type { ProductionOptions, ProductionSceneMeta, SceneListRow } from '../../core/export/production-outputs';
 import type { ExportManuscript } from '../../core/export/export-options';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
 import '../editor/feature-ui.css';
 
 export type ProductionOutputTab = 'scene-list' | 'dialogue-stats' | 'call-sheet';
+export type CallSheetPreviewFormat = 'plainText' | 'printableHtml' | 'pdfPrintPreview';
 
 export interface ProductionOutputsPanelProps {
   readonly manuscript?: ExportManuscript;
@@ -18,13 +20,41 @@ export interface ProductionOutputsPanelProps {
   readonly options?: ProductionOptions;
   readonly onExportPlainText?: (fileName: string, content: string) => void;
   readonly onExportPrintableHtml?: (fileName: string, content: string) => void;
+  readonly onCallSheetShootDayChange?: (sceneId: string, shootDay: string) => void;
 }
 
 const OUTPUT_TABS: ReadonlyArray<{ id: ProductionOutputTab; label: string; scope: string }> = [
   { id: 'scene-list', label: '场景清单', scope: 'F6.6' },
   { id: 'dialogue-stats', label: '台词统计', scope: 'F6.6 / F6.7' },
-  { id: 'call-sheet', label: '拍摄通告单', scope: 'F6.6' },
+  { id: 'call-sheet', label: '拍摄通告单', scope: 'F6.5 / F6.6' },
 ];
+
+const UNSCHEDULED_SHOOT_DAY = '待排期';
+
+function sceneKeyFromMeta(
+  meta: Readonly<Record<string, ProductionSceneMeta>>,
+  sceneId: string,
+  title: string,
+  relativePath: string | undefined,
+  narrativeOrder: number,
+): string {
+  return [sceneId, `scene:${narrativeOrder}`, String(narrativeOrder), title, relativePath ?? '']
+    .find((candidate) => Object.hasOwn(meta, candidate)) ?? sceneId;
+}
+
+function withShootDayOverrides(
+  options: ProductionOptions | undefined,
+  overrides: Readonly<Record<string, string>>,
+): ProductionOptions | undefined {
+  if (Object.keys(overrides).length === 0) {
+    return options;
+  }
+  const sceneMeta = { ...(options?.sceneMeta ?? {}) };
+  for (const [sceneKey, shootDay] of Object.entries(overrides)) {
+    sceneMeta[sceneKey] = { ...sceneMeta[sceneKey], shootDay };
+  }
+  return { ...options, sceneMeta };
+}
 
 /** 制片输出均为只读预览；落盘由父层回调执行，绝不直接写正文真源或伪造 PDF。 */
 export function ProductionOutputsPanel({
@@ -33,32 +63,62 @@ export function ProductionOutputsPanel({
   options,
   onExportPlainText,
   onExportPrintableHtml,
+  onCallSheetShootDayChange,
 }: ProductionOutputsPanelProps) {
   const [activeTab, setActiveTab] = useState<ProductionOutputTab>('scene-list');
-  const [payloadFormat, setPayloadFormat] = useState<'plainText' | 'printableHtml'>('plainText');
+  const [payloadFormat, setPayloadFormat] = useState<CallSheetPreviewFormat>('plainText');
+  const [shootDayOverrides, setShootDayOverrides] = useState<Readonly<Record<string, string>>>({});
 
+  const effectiveOptions = useMemo(
+    () => withShootDayOverrides(options, shootDayOverrides),
+    [options, shootDayOverrides],
+  );
   const sceneList = useMemo(
     () => (manuscript !== undefined && preset !== undefined
-      ? buildSceneList(manuscript, preset, options)
+      ? buildSceneList(manuscript, preset, effectiveOptions === undefined ? {} : effectiveOptions)
       : null),
-    [manuscript, preset, options],
+    [manuscript, preset, effectiveOptions],
   );
   const dialogueStats = useMemo(
     () => (manuscript !== undefined && preset !== undefined
-      ? buildDialogueStats(manuscript, preset, options)
+      ? buildDialogueStats(manuscript, preset, effectiveOptions === undefined ? {} : effectiveOptions)
       : null),
-    [manuscript, preset, options],
+    [manuscript, preset, effectiveOptions],
   );
   const callSheet = useMemo(
     () => (manuscript !== undefined && preset !== undefined
-      ? buildCallSheet(manuscript, preset, options)
+      ? buildCallSheet(manuscript, preset, effectiveOptions === undefined ? {} : effectiveOptions)
       : null),
-    [manuscript, preset, options],
+    [manuscript, preset, effectiveOptions],
   );
+  const pdfPrintPreview = useMemo(
+    () => (manuscript !== undefined && preset !== undefined && activeTab === 'call-sheet' && payloadFormat === 'pdfPrintPreview'
+      ? buildCallSheetPrintPreview(manuscript, preset, effectiveOptions ?? {})
+      : null),
+    [manuscript, preset, effectiveOptions, activeTab, payloadFormat],
+  );
+
+  const sceneMeta = options?.sceneMeta ?? {};
+  const resolveSceneKey = (row: SceneListRow): string =>
+    sceneKeyFromMeta(
+      sceneMeta,
+      row.sceneId,
+      row.sceneTitle,
+      sceneMeta[row.sceneId]?.sceneId === row.sceneId ? undefined : row.sceneId,
+      row.narrativeOrder,
+    );
+  const handleShootDayChange = (row: SceneListRow, value: string): void => {
+    const sceneKey = resolveSceneKey(row);
+    const shootDay = value.trim().length > 0 ? value.trim() : UNSCHEDULED_SHOOT_DAY;
+    setShootDayOverrides((previous) => ({ ...previous, [sceneKey]: shootDay }));
+    onCallSheetShootDayChange?.(row.sceneId, shootDay);
+  };
 
   const activePayload =
     activeTab === 'call-sheet' && callSheet !== null
-      ? callSheet[payloadFormat]
+      ? payloadFormat === 'pdfPrintPreview'
+        ? pdfPrintPreview?.html ?? null
+        : callSheet[payloadFormat]
       : activeTab === 'scene-list' && sceneList !== null
         ? [
             `场景清单：${sceneList.rows.length} 场`,
@@ -80,7 +140,7 @@ export function ProductionOutputsPanel({
     onExportPrintableHtml !== undefined &&
     activePayload !== null &&
     activeTab === 'call-sheet' &&
-    payloadFormat === 'printableHtml';
+    (payloadFormat === 'printableHtml' || payloadFormat === 'pdfPrintPreview');
 
   return (
     <section className="xi-feature-panel" aria-label="制片输出">
@@ -195,26 +255,68 @@ export function ProductionOutputsPanel({
                   className="xi-feature-select"
                   value={payloadFormat}
                   onChange={(event) =>
-                    setPayloadFormat(event.target.value as 'plainText' | 'printableHtml')
+                    setPayloadFormat(event.target.value as CallSheetPreviewFormat)
                   }
                 >
                   <option value="plainText">纯文本</option>
                   <option value="printableHtml">可打印 HTML</option>
+                  <option value="pdfPrintPreview">标准 PDF 打印预览</option>
                 </select>
               </div>
               {callSheet.groups.length === 0 ? (
                 <p className="xi-feature-section__hint">暂无可排期场景。</p>
               ) : (
-                <ul className="xi-feature-list">
+                <div className="xi-feature-grid">
                   {callSheet.groups.map((group) => (
-                    <li key={group.shootDay}>
-                      <strong>{group.shootDay}</strong> · {group.scenes.length} 场 ·{' '}
-                      <span className="xi-numeric">
-                        {group.estimatedPages.toFixed(2)} 页 / {(group.estimatedSeconds / 60).toFixed(1)} 分钟
-                      </span>
-                    </li>
+                    <section key={group.shootDay} aria-label={`拍摄日 ${group.shootDay}`}>
+                      <h4 className="xi-feature-section__title">
+                        {group.shootDay} · {group.scenes.length} 场 ·{' '}
+                        <span className="xi-numeric">
+                          {group.estimatedPages.toFixed(2)} 页 / {(group.estimatedSeconds / 60).toFixed(1)} 分钟
+                        </span>
+                      </h4>
+                      <table className="xi-feature-table">
+                        <thead>
+                          <tr>
+                            <th>叙事顺序</th>
+                            <th>场景标题</th>
+                            <th>拍摄日（预览）</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {group.scenes.map((row) => (
+                            <tr key={row.sceneId}>
+                              <td className="xi-numeric">{row.narrativeOrder}</td>
+                              <td>{row.heading}</td>
+                              <td>
+                                <input
+                                  className="xi-feature-input"
+                                  type="text"
+                                  aria-label={`${row.heading} 拍摄日`}
+                                  value={shootDayOverrides[resolveSceneKey(row)] ?? group.shootDay}
+                                  onChange={(event) => handleShootDayChange(row, event.target.value)}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
                   ))}
-                </ul>
+                </div>
+              )}
+              <p className="xi-feature-section__hint">
+                拍摄日编辑仅影响当前预览；要写回排期需上层接入 onCallSheetShootDayChange，正文真源不受影响。
+              </p>
+              {pdfPrintPreview !== null && (
+                <div className="xi-feature-actions" aria-label="标准 PDF 打印就绪信息">
+                  <span className="xi-feature-badge">
+                    {`A4 · ${pdfPrintPreview.callContract.pageSettings.marginMm.top}mm/${pdfPrintPreview.callContract.pageSettings.marginMm.right}mm/${pdfPrintPreview.callContract.pageSettings.marginMm.bottom}mm/${pdfPrintPreview.callContract.pageSettings.marginMm.left}mm`}
+                  </span>
+                  <span className="xi-feature-badge">
+                    {`${pdfPrintPreview.callContract.commandName} · ${pdfPrintPreview.callContract.deliveryMode}`}
+                  </span>
+                </div>
               )}
               <pre className="xi-feature-note">{activePayload ?? ''}</pre>
             </section>
@@ -239,8 +341,13 @@ export function ProductionOutputsPanel({
                 className="xi-feature-button"
                 type="button"
                 onClick={() => {
-                  if (callSheet !== null) {
-                    onExportPrintableHtml?.('production-call-sheet.html', callSheet.printableHtml);
+                  if (activePayload !== null) {
+                    onExportPrintableHtml?.(
+                      payloadFormat === 'pdfPrintPreview'
+                        ? 'production-call-sheet-print.html'
+                        : 'production-call-sheet.html',
+                      activePayload,
+                    );
                   }
                 }}
               >
@@ -249,7 +356,7 @@ export function ProductionOutputsPanel({
             )}
           </div>
           <p className="xi-feature-section__hint">
-            载荷由 core/production-outputs 生成；可打印 HTML 仅作为系统打印输入，不生成 PDF 文件。
+            载荷由 core/production-outputs 生成；标准 PDF 打印预览只提供 A4 HTML 与系统打印调用约定，不生成 PDF 文件。
           </p>
         </>
       )}

@@ -3,6 +3,7 @@ import { assertValidFormatPreset } from '../../core/manuscript/format-preset';
 import filmScreenplayPreset from '../../../presets/formats/film-screenplay.json';
 import {
   buildCallSheet,
+  buildCallSheetPrintPreview,
   buildDialogueStats,
   buildSceneList,
 } from '../../core/export/production-outputs';
@@ -72,5 +73,44 @@ describe('制片输出面板只读预览依赖的 core 载荷', () => {
     expect(callSheet.plainText).toContain('拍摄日：第 1 拍摄日');
     expect(callSheet.printableHtml).toContain('拍摄日：第 1 拍摄日');
     expect(callSheet.printableHtml).not.toContain('<script');
+  });
+
+  it('拍摄日预览覆盖仅改变通告单分组，不改写传入 options 或正文真源', () => {
+    const originalText = manuscript.volumes[0].chapters[0].scenes[0].text;
+    const options = {
+      title: '雨夜渡口',
+      sceneMeta: {
+        [CHINESE_SCENE_RELATIVE_PATH]: { sceneId: CHINESE_SCENE_RELATIVE_PATH, shootDay: '第 1 拍摄日' },
+      },
+    };
+    const overrides = { [CHINESE_SCENE_RELATIVE_PATH]: '第 2 拍摄日' };
+    const previewOptions = {
+      ...options,
+      sceneMeta: {
+        ...options.sceneMeta,
+        [CHINESE_SCENE_RELATIVE_PATH]: {
+          ...options.sceneMeta[CHINESE_SCENE_RELATIVE_PATH],
+          shootDay: overrides[CHINESE_SCENE_RELATIVE_PATH],
+        },
+      },
+    };
+    const callSheet = buildCallSheet(manuscript, preset, previewOptions);
+    expect(callSheet.groups.map((group) => group.shootDay)).toEqual(['第 2 拍摄日']);
+    expect(options.sceneMeta[CHINESE_SCENE_RELATIVE_PATH].shootDay).toBe('第 1 拍摄日');
+    expect(manuscript.volumes[0].chapters[0].scenes[0].text).toBe(originalText);
+  });
+
+  it('标准 PDF 打印预览入口产出 HTML 与 A4 系统打印约定', () => {
+    const preview = buildCallSheetPrintPreview(manuscript, preset, {
+      title: '雨夜渡口',
+      sceneMeta: {
+        [CHINESE_SCENE_RELATIVE_PATH]: { sceneId: CHINESE_SCENE_RELATIVE_PATH, shootDay: '第 1 拍摄日' },
+      },
+    });
+    expect(preview.documentTitle).toBe('拍摄通告单：雨夜渡口');
+    expect(preview.html).toContain('拍摄日：第 1 拍摄日');
+    expect(preview.callContract.pageSettings.paperSize).toBe('A4');
+    expect(preview.callContract.deliveryMode).toBe('system_print_save_as_pdf');
+    expect(preview.callContract.outputProducedByCore).toBe(false);
   });
 });

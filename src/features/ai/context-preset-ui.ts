@@ -1,5 +1,4 @@
-import type { LayerTextInput } from '../../core/context/context-assembler';
-import type { ContextLayer } from '../../core/context/context-assembler';
+import { DEFAULT_CONTEXT_LAYERS, type ContextLayer, type LayerTextInput } from '../../core/context/context-assembler';
 import type { ContextSegment } from '../../core/context/context-snapshot';
 import {
   loadContextPresetStore,
@@ -17,6 +16,15 @@ export interface ContextPresetSettings {
   readonly selectedPresetName: string | null;
   readonly excludedSegmentIds: readonly string[];
   readonly excludedSourceLabels: readonly string[];
+}
+
+/** 供 App.tsx 直接替换现有 contextPresetSettings 的轻量解析结果，不写真源。 */
+export interface PresetLayerFilters {
+  readonly settings: ContextPresetSettings;
+  readonly fixedLayerIds: readonly string[];
+  readonly excludedLayerIds: readonly string[];
+  readonly tokenBudget: number | null;
+  readonly reservedOutputTokens: number | null;
 }
 
 export interface FilteredLayerTexts {
@@ -157,4 +165,60 @@ export function findSavedContextPreset(
   presetName: string,
 ): ContextPreset | undefined {
   return selectContextPresetByName(store, presetName);
+}
+
+/** 把已保存预设的裸层 ID 规范为 layer- 前缀，与 assembleSevenLayerContext 的 segmentId 对齐。 */
+function toLayerSegmentId(segmentId: string): string {
+  return segmentId.startsWith("layer-") ? segmentId : `layer-${segmentId}`;
+}
+
+/**
+ * 极低成本纯函数：把已保存预设的 fixedSegmentIds/excludedSegmentIds 折算为
+ * App.tsx 现有的 ContextPresetSettings 与 assembleSevenLayerContext 的层过滤输入。
+ * 固定层（角色卡、知识边界、关系状态）始终受保护，不会因手动排除而失效。
+ */
+export function resolvePresetLayerFilters(
+  store: ContextPresetStore,
+  presetName: string | null,
+  extraExcludedSegmentIds: readonly string[] = [],
+): PresetLayerFilters {
+  const preset = presetName === null ? undefined : selectContextPresetByName(store, presetName);
+  const protectedLayerIds = new Set(
+    DEFAULT_CONTEXT_LAYERS.filter((config) => config.fixed).map((config) => toLayerSegmentId(config.layer)),
+  );
+  const candidates = [
+    ...(preset?.excludedSegmentIds ?? []),
+    ...extraExcludedSegmentIds,
+  ].map(toLayerSegmentId);
+  const excludedLayerIds = [...new Set(candidates)].filter((id) => !protectedLayerIds.has(id));
+  const fixedLayerIds = [...new Set(
+    (preset?.fixedSegmentIds ?? []).map(toLayerSegmentId),
+  )];
+
+  return {
+    settings: {
+      selectedPresetName: preset?.name ?? null,
+      excludedSegmentIds: excludedLayerIds,
+      excludedSourceLabels: [],
+    },
+    fixedLayerIds,
+    excludedLayerIds,
+    tokenBudget: preset?.tokenBudget ?? null,
+    reservedOutputTokens: preset?.reservedOutputTokens ?? null,
+  };
+}
+
+/** 把固定层标记应用到 layerTexts：预设固定段不可裁，受保护固定层保持不变。 */
+export function applyFixedLayersToLayerTexts(
+  layerTexts: readonly LayerTextInput[],
+  fixedLayerIds: readonly string[],
+): readonly LayerTextInput[] {
+  const fixedIdSet = new Set(fixedLayerIds);
+  const protectedLayers = new Set(
+    DEFAULT_CONTEXT_LAYERS.filter((config) => config.fixed).map((config) => config.layer),
+  );
+  return layerTexts.map((entry) => ({
+    ...entry,
+    indivisible: entry.indivisible ?? (protectedLayers.has(entry.layer) || fixedIdSet.has(toLayerSegmentId(entry.layer))),
+  }));
 }

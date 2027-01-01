@@ -278,6 +278,173 @@ export function buildGlobalRenamePlan(
   });
 }
 
+export const GlobalRenameTextPairSchema = z.object({
+  targetKind: RenameTargetKindSchema,
+  targetId: StableIdSchema,
+  fieldPath: NonEmptyTextSchema,
+  beforeText: z.string(),
+  afterText: z.string(),
+  occurrenceCount: z.number().int().nonnegative(),
+  utf16Offsets: z.array(z.number().int().nonnegative()),
+});
+export type GlobalRenameTextPair = z.infer<typeof GlobalRenameTextPairSchema>;
+
+export const GlobalRenameFieldRevertSchema = z.object({
+  targetKind: RenameTargetKindSchema,
+  targetId: StableIdSchema,
+  fieldPath: NonEmptyTextSchema,
+  beforeText: z.string(),
+  afterText: z.string(),
+  occurrenceCount: z.number().int().positive(),
+  afterUtf16Offsets: z.array(z.number().int().nonnegative()),
+  beforeUtf16Offsets: z.array(z.number().int().nonnegative()),
+  restoredText: z.string(),
+});
+export type GlobalRenameFieldRevert = z.infer<typeof GlobalRenameFieldRevertSchema>;
+
+export const GlobalRenameUndoPlanSchema = z
+  .object({
+    undoPlanId: StableIdSchema,
+    characterId: StableIdSchema,
+    oldName: NonEmptyTextSchema,
+    newName: NonEmptyTextSchema,
+    versionBeforeRename: z.number().int().positive(),
+    versionAfterRename: z.number().int().positive(),
+    restoredVersion: z.number().int().positive(),
+    retiredOldNameAliasId: StableIdSchema.nullable(),
+    isSingleTransaction: z.literal(true),
+    isFullyUndoable: z.literal(true),
+    undoMarker: z.object({
+      snapshotLabel: NonEmptyTextSchema,
+      restoreVersion: z.number().int().positive(),
+      eventLogUndoGroupId: StableIdSchema,
+    }),
+    fieldReverts: z.array(GlobalRenameFieldRevertSchema),
+    totalOccurrences: z.number().int().nonnegative(),
+  })
+  .refine((plan) => plan.restoredVersion === plan.versionBeforeRename, {
+    message: "撤销后的角色卡版本必须回到改名前的版本",
+    path: ["restoredVersion"],
+  });
+export type GlobalRenameUndoPlan = z.infer<typeof GlobalRenameUndoPlanSchema>;
+
+export interface GlobalRenameUndoInputs {
+  plan: GlobalRenamePlan;
+  textPairs: readonly GlobalRenameTextPair[];
+  undoPlanId: string;
+  snapshotLabel?: string;
+}
+
+export function findUtf16OccurrencesWithLengths(
+  text: string,
+  needle: string,
+): { offset: number; length: number }[] {
+  if (needle.length === 0) {
+    return [];
+  }
+  const occurrences: { offset: number; length: number }[] = [];
+  let searchStart = 0;
+  while (searchStart <= text.length - needle.length) {
+    const foundOffset = text.indexOf(needle, searchStart);
+    if (foundOffset === -1) {
+      break;
+    }
+    occurrences.push({ offset: foundOffset, length: needle.length });
+    searchStart = foundOffset + needle.length;
+  }
+  return occurrences;
+}
+
+export function invertUtf16Offsets(
+  afterText: string,
+  beforeText: string,
+  afterOffsets: readonly number[],
+  afterName: string,
+  beforeName: string,
+): number[] {
+  const afterOccurrences = findUtf16OccurrencesWithLengths(afterText, afterName);
+  const beforeOccurrences = findUtf16OccurrencesWithLengths(beforeText, beforeName);
+  if (afterOffsets.length === 0 || afterOccurrences.length === 0 || beforeOccurrences.length === 0) {
+    return [];
+  }
+  return afterOffsets.map((afterOffset) => {
+    const matchIndex = afterOccurrences.findIndex((occurrence) => occurrence.offset === afterOffset);
+    const occurrence = beforeOccurrences[matchIndex];
+    if (occurrence === undefined) {
+      throw new Error("改名后的 UTF-16 偏移无法反换到改名前的偏移");
+    }
+    return occurrence.offset;
+  });
+}
+
+export function buildGlobalRenameUndoPlan(inputs: GlobalRenameUndoInputs): GlobalRenameUndoPlan {
+  const plan = GlobalRenamePlanSchema.parse(inputs.plan);
+  const fieldReverts: GlobalRenameFieldRevert[] = [];
+  const itemsByKey = new Map<string, z.infer<typeof RenameImpactItemSchema>>();
+  for (const item of plan.items) {
+    itemsByKey.set(`${item.targetKind}:${item.targetId}:${item.fieldPath}`, item);
+  }
+
+  for (const textPair of inputs.textPairs) {
+    const pair = GlobalRenameTextPairSchema.parse(textPair);
+    const impactItem = itemsByKey.get(`${pair.targetKind}:${pair.targetId}:${pair.fieldPath}`);
+    if (impactItem === undefined || pair.afterText === pair.beforeText) {
+      continue;
+    }
+    const afterOffsets =
+      pair.utf16Offsets.length > 0
+        ? [...pair.utf16Offsets]
+        : findUtf16Occurrences(pair.afterText, plan.newName);
+    if (afterOffsets.length !== impactItem.occurrenceCount) {
+      throw new Error("改名后的 UTF-16 偏移数量与影响范围命中数不一致");
+    }
+    const beforeOffsets = invertUtf16Offsets(
+      pair.afterText,
+      pair.beforeText,
+      afterOffsets,
+      plan.newName,
+      plan.oldName,
+    );
+    const restoredText = pair.afterText.replaceAll(plan.newName, plan.oldName);
+    fieldReverts.push(
+      GlobalRenameFieldRevertSchema.parse({
+        targetKind: pair.targetKind,
+        targetId: pair.targetId,
+        fieldPath: pair.fieldPath,
+        beforeText: pair.beforeText,
+        afterText: pair.afterText,
+        occurrenceCount: afterOffsets.length,
+        afterUtf16Offsets: afterOffsets,
+        beforeUtf16Offsets: beforeOffsets,
+        restoredText,
+      }),
+    );
+  }
+
+  return GlobalRenameUndoPlanSchema.parse({
+    undoPlanId: inputs.undoPlanId,
+    characterId: plan.characterId,
+    oldName: plan.oldName,
+    newName: plan.newName,
+    versionBeforeRename: plan.versionBefore,
+    versionAfterRename: plan.versionAfter,
+    restoredVersion: plan.versionBefore,
+    retiredOldNameAliasId: plan.retiredOldNameToAlias ? plan.planId : null,
+    isSingleTransaction: true,
+    isFullyUndoable: true,
+    undoMarker: {
+      snapshotLabel: inputs.snapshotLabel?.trim() || `撤销全局改名：${plan.newName} → ${plan.oldName}`,
+      restoreVersion: plan.versionBefore,
+      eventLogUndoGroupId: inputs.undoPlanId,
+    },
+    fieldReverts,
+    totalOccurrences: fieldReverts.reduce(
+      (occurrenceSum, revert) => occurrenceSum + revert.occurrenceCount,
+      0,
+    ),
+  });
+}
+
 export interface RenamedCharacterCardResult {
   canonicalName: string;
   displayName: string;

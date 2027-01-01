@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  AutomationTriggerStateSchema,
   createAutomationTriggerState,
   evaluateAutomationTrigger,
   evaluateAutonomyGate,
+  mergeAutomationTriggerStates,
   planAutomationForEvent,
+  pruneAutomationTriggerState,
 } from "./automation-runtime";
 import { createInitialRuleState, type AutomationRule } from "./rule-state-machine";
 import { AutomationRuleSchema, type AutomationRule as ConfiguredAutomationRule } from "../ai/automation-rule";
@@ -232,5 +235,103 @@ describe("自动化运行时求值入口", () => {
     );
     expect(duplicate.candidates).toEqual([]);
     expect(duplicate.skipped[0].reason).toContain("幂等键");
+  });
+
+  it("覆盖六种事件源，候选只进 review_queue，写真源动作只进 writeGates", () => {
+    const eventTypes = [
+      "scene_saved",
+      "chapter_completed",
+      "suggestion_accepted",
+      "card_updated",
+      "consistency_issue_found",
+      "schedule_tick",
+    ] as const;
+    let state = createAutomationTriggerState();
+    for (const [index, eventType] of eventTypes.entries()) {
+      const rules: readonly ConfiguredAutomationRule[] = [
+        AutomationRuleSchema.parse({
+          ruleId: `rule-${eventType}`,
+          projectId: "project-changan",
+          displayName: `沈砚事件 ${eventType}`,
+          enabled: true,
+          minAutonomyLevel: "L3",
+          triggerEventType: eventType,
+          triggerProjectId: "project-changan",
+          debounceMs: 500,
+          taskSequence: [
+            {
+              stepId: "step-consistency",
+              kind: "consistency_check",
+              slotId: "long-form-review",
+              timeoutMs: 30000,
+              retryLimit: 2,
+            },
+          ],
+        }),
+      ];
+      const result = evaluateAutomationTrigger(
+        {
+          eventId: `event-${eventType}-${index}`,
+          projectId: "project-changan",
+          eventType,
+          occurredAtMs: 1000 + index * 1000,
+          nowMs: 2000 + index * 1000,
+          autonomyLevel: "L3",
+          rules: [],
+          state,
+        },
+        rules,
+      );
+      expect(result.candidates.map((candidate) => candidate.kind)).toEqual(["consistency_check"]);
+      expect(
+        result.candidates.every(
+          (candidate) =>
+            candidate.targetQueue === "review_queue" &&
+            !candidate.writesSourceOfTruth &&
+            candidate.requiresHumanConfirmation,
+        ),
+      ).toBe(true);
+      expect(result.writeGates.map((gate) => gate.kind)).toEqual([
+        "manuscript_write",
+        "card_write",
+      ]);
+      state = result.state;
+    }
+    expect(state.seenIdempotencyKeys).toHaveLength(6);
+  });
+
+  it("多来源状态合并去重并保留较新的去抖时刻，保留期外幂等键可裁剪", () => {
+    const first = AutomationTriggerStateSchema.parse({
+      version: 1,
+      seenIdempotencyKeys: ["project-changan:rule-a:event-1", "project-changan:rule-a:event-old"],
+      pendingDebounceByKey: { "project-changan:rule-a:event-1": 1200 },
+      seenRecordedAtMs: {
+        "project-changan:rule-a:event-1": 1200,
+        "project-changan:rule-a:event-old": 1000,
+      },
+    });
+    const second = AutomationTriggerStateSchema.parse({
+      version: 1,
+      seenIdempotencyKeys: ["project-changan:rule-a:event-1", "project-changan:rule-b:event-2"],
+      pendingDebounceByKey: { "project-changan:rule-a:event-1": 1500 },
+      seenRecordedAtMs: {
+        "project-changan:rule-a:event-1": 1500,
+        "project-changan:rule-b:event-2": 4000,
+      },
+    });
+    const merged = mergeAutomationTriggerStates([first, second]);
+    expect(merged.seenIdempotencyKeys).toEqual([
+      "project-changan:rule-a:event-1",
+      "project-changan:rule-a:event-old",
+      "project-changan:rule-b:event-2",
+    ]);
+    expect(merged.pendingDebounceByKey["project-changan:rule-a:event-1"]).toBe(1500);
+
+    const pruned = pruneAutomationTriggerState(merged, 5000, 2000);
+    expect(pruned.seenIdempotencyKeys).toEqual([
+      "project-changan:rule-a:event-1",
+      "project-changan:rule-b:event-2",
+    ]);
+    expect(pruned.seenRecordedAtMs["project-changan:rule-a:event-old"]).toBeUndefined();
   });
 });

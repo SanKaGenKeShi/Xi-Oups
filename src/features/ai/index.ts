@@ -11,12 +11,16 @@ export { TaskSlotPanel } from './TaskSlotPanel';
 export type { TaskSlotPanelProps } from './TaskSlotPanel';
 export {
   AUTONOMY_LEVEL_DESCRIPTIONS,
+  AUTONOMY_LEVEL_HUMAN_DUTIES,
+  AUTONOMY_LEVELS,
+  NO_MODEL_AUTONOMY_NOTICE,
   allowedAutonomyLevels,
+  buildAutonomyGuidance,
   isSidebarVisibleUnderLevel,
   isSlotAvailableAtLevel,
   shutdownAiState,
 } from './task-slot-ui';
-export type { AutonomyShutdownState } from './task-slot-ui';
+export type { AutonomyGuidance, AutonomyShutdownState } from './task-slot-ui';
 export { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
 export type { OrderedContextSegment } from './context-preview-ui';
 export {
@@ -31,3 +35,5 @@ export type {
   ContextPresetSettings,
   FilteredLayerTexts,
 } from './context-preset-ui';
+export { DialoguePolishReview, scoreDialoguePolishCandidates, toDialogueSamples } from './DialoguePolishReview';
+export type { DialoguePolishReviewProps, ScoredDialogueCandidate, VoiceSampleInjectionDisplay } from './DialoguePolishReview';

@@ -9,6 +9,8 @@ import {
   isSegmentExcludable,
   normalizeContextPresetName,
   resolveEffectiveLayerTexts,
+  applyFixedLayersToLayerTexts,
+  resolvePresetLayerFilters,
 } from './context-preset-ui';
 import { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
 import {
@@ -149,5 +151,66 @@ describe('上下文预设与排除段落入装配', () => {
     expect(filteredLayerTexts.appliedExclusions).toEqual(['layer-surrounding-context']);
     expect(filteredLayerTexts.layerTexts.some((entry) => entry.layer === 'project-setting')).toBe(true);
     expect(removeSavedContextPreset(reloaded, preset.presetId).ok).toBe(true);
+  });
+
+  it('resolvePresetLayerFilters 直接产出 App.tsx 可用的 settings 与固定/排除层过滤', () => {
+    const preset = ContextPresetSchema.parse({
+      presetId: '01900000-0000-7000-8000-000000000202',
+      name: '沈砚精简预设',
+      fixedSegmentIds: ['viewpoint-full-card', 'scene-card'],
+      excludedSegmentIds: ['surrounding-context'],
+      tokenBudget: 2048,
+      reservedOutputTokens: 200,
+    });
+    const store = upsertSavedContextPreset(createEmptyContextPresetStore(), preset);
+    expect(store.ok).toBe(true);
+    if (!store.ok) return;
+
+    const filters = resolvePresetLayerFilters(store.store, '沈砚精简预设', ['project-setting', 'blueprint']);
+    expect(filters.settings).toEqual({
+      selectedPresetName: '沈砚精简预设',
+      excludedSegmentIds: ['layer-surrounding-context', 'layer-blueprint'],
+      excludedSourceLabels: [],
+    });
+    expect(filters.fixedLayerIds).toEqual(['layer-viewpoint-full-card', 'layer-scene-card']);
+    expect(filters.tokenBudget).toBe(2048);
+    expect(filters.reservedOutputTokens).toBe(200);
+
+    const filtered = applyContextPresetToLayerTexts(
+      applyFixedLayersToLayerTexts(layerTexts, filters.fixedLayerIds) as LayerTextInput[],
+      filters.settings,
+    );
+    const snapshot = assembleSevenLayerContext({
+      snapshotId: 'snapshot-preset-filters',
+      modelId: 'test-model',
+      tokenBudget: filters.tokenBudget ?? 4096,
+      reservedOutputTokens: filters.reservedOutputTokens ?? undefined,
+      layerTexts: filtered.layerTexts,
+      viewpointStateEvents: emptyStateEvents,
+      narrativeOrder: 0,
+    });
+    expect(new Set(filtered.appliedExclusions)).toEqual(new Set(['layer-surrounding-context', 'layer-blueprint']));
+    expect(snapshot.layeredSegments.some((segment) => segment.segmentId === 'layer-surrounding-context')).toBe(false);
+    expect(snapshot.layeredSegments.some((segment) => segment.segmentId === 'layer-blueprint')).toBe(false);
+    const sceneCard = snapshot.layeredSegments.find((segment) => segment.segmentId === 'layer-scene-card');
+    expect(sceneCard).toBeUndefined();
+    const fixedBlueprint = applyFixedLayersToLayerTexts(layerTexts, ['layer-blueprint'])
+      .find((entry) => entry.layer === 'blueprint');
+    expect(fixedBlueprint?.indivisible).toBe(true);
+  });
+
+  it('无预设时返回默认空过滤，且受保护固定层不会被手动排除', () => {
+    const filters = resolvePresetLayerFilters(createEmptyContextPresetStore(), null, [
+      'layer-viewpoint-full-card',
+      'layer-project-setting',
+      'surrounding-context',
+    ]);
+    expect(filters.settings).toEqual({
+      ...DEFAULT_CONTEXT_PRESET_SETTINGS,
+      excludedSegmentIds: ['layer-surrounding-context'],
+    });
+    expect(filters.excludedLayerIds).toEqual(['layer-surrounding-context']);
+    expect(filters.fixedLayerIds).toEqual([]);
+    expect(filters.tokenBudget).toBeNull();
   });
 });

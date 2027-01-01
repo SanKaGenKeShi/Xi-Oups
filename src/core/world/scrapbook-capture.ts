@@ -103,3 +103,85 @@ export function buildScrapbookInsertText(
   const text = `${delimiter}\n${safeText}\n${delimiter}`;
   return { delimiter, text, utf16Length: text.length };
 }
+
+export function validateScrapbookRelativePath(candidate: string): boolean {
+  return SafeRelativePathSchema.safeParse(candidate).success;
+}
+
+export interface ScrapbookCaptureWritePlan {
+  readonly entryId: string;
+  readonly insertText: ScrapbookInsertText;
+  readonly sceneRelativePath: string;
+  readonly utf16InsertOffset: number;
+  readonly utf16InsertLength: number;
+  readonly resultingText: string;
+  readonly resultingUtf16Length: number;
+  readonly requiresSnapshotBeforeWrite: true;
+  readonly overwritesSourceOfTruth: false;
+}
+
+export function buildScrapbookSceneWritePlan(
+  entry: ScrapbookEntry,
+  options: {
+    readonly sceneRelativePath: string;
+    readonly sceneText: string;
+    readonly utf16InsertOffset: number;
+    readonly delimiter?: string;
+  },
+): { ok: true; plan: ScrapbookCaptureWritePlan } | { ok: false; issues: string[] } {
+  const issues: string[] = [];
+  if (!validateScrapbookRelativePath(options.sceneRelativePath)) {
+    issues.push("目标场景须为不含 .. 的 UTF-8 相对路径");
+  }
+  const offset = options.utf16InsertOffset;
+  if (!Number.isInteger(offset) || offset < 0 || offset > options.sceneText.length) {
+    issues.push("插入位置 UTF-16 偏移越界或不在码元边界");
+  }
+  if (issues.length > 0) {
+    return { ok: false, issues };
+  }
+  const insertText = buildScrapbookInsertText(entry, { delimiter: options.delimiter });
+  const resultingText =
+    options.sceneText.slice(0, offset) + insertText.text + options.sceneText.slice(offset);
+  return {
+    ok: true,
+    plan: {
+      entryId: entry.entryId,
+      insertText,
+      sceneRelativePath: options.sceneRelativePath,
+      utf16InsertOffset: offset,
+      utf16InsertLength: insertText.utf16Length,
+      resultingText,
+      resultingUtf16Length: resultingText.length,
+      requiresSnapshotBeforeWrite: true,
+      overwritesSourceOfTruth: false,
+    },
+  };
+}
+
+export interface ScrapbookHotkeyCapturePlan {
+  readonly entry: ScrapbookEntry;
+  readonly requestedInsert: boolean;
+  readonly sceneRelativePath: string | null;
+  readonly delimiter: string | null;
+}
+
+export function buildScrapbookHotkeyCapturePlan(
+  rawDraft: unknown,
+  options: { readonly entryId: string; readonly createdAt?: string },
+): { ok: true; plan: ScrapbookHotkeyCapturePlan } | { ok: false; issues: string[] } {
+  const built = buildScrapbookEntry(rawDraft, options);
+  if (!built.ok) {
+    return built;
+  }
+  const entry = built.entry;
+  return {
+    ok: true,
+    plan: {
+      entry,
+      requestedInsert: entry.sourceScenePath !== null,
+      sceneRelativePath: entry.sourceScenePath,
+      delimiter: entry.sourceScenePath === null ? null : generateHighEntropyDelimiter(),
+    },
+  };
+}

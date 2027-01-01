@@ -107,6 +107,8 @@ export const platformClient = {
     invokePlatformCommand('create_card_snapshot', args),
   restoreCardSnapshot: (args: PlatformCommandCall['restore_card_snapshot']['args']) =>
     invokePlatformCommand('restore_card_snapshot', args),
+  listProjectEventLog: (args: PlatformCommandCall['list_project_event_log']['args']) =>
+    invokePlatformCommand('list_project_event_log', args),
   archiveProjectBackup: (args: PlatformCommandCall['archive_project_backup']['args']) =>
     invokePlatformCommand('archive_project_backup', args),
   checkIndexIntegrity: (args: PlatformCommandCall['check_index_integrity']['args']) =>

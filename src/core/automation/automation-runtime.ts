@@ -49,6 +49,7 @@ export const AutomationTriggerStateSchema = z.object({
   version: z.literal(1),
   seenIdempotencyKeys: z.array(z.string().min(1)).default([]),
   pendingDebounceByKey: z.record(z.string().min(1), z.number().int().nonnegative()).default({}),
+  seenRecordedAtMs: z.record(z.string().min(1), z.number().int().nonnegative()).default({}),
 });
 export type AutomationTriggerState = z.infer<typeof AutomationTriggerStateSchema>;
 
@@ -174,10 +175,24 @@ export function evaluateAutomationTrigger(
     pendingDebounceByKey: parsedRequest.state.pendingDebounceByKey,
   };
   const result = evaluateEventTriggerRuntime(eventInput);
+  const priorTimestamps = parsedRequest.state.seenRecordedAtMs;
+  const newKeys = result.seenIdempotencyKeys.filter(
+    (key) => !parsedRequest.state.seenIdempotencyKeys.includes(key),
+  );
+  const nextSeenRecordedAtMs = { ...priorTimestamps };
+  for (const key of newKeys) {
+    nextSeenRecordedAtMs[key] = parsedRequest.nowMs;
+  }
+  for (const key of result.seenIdempotencyKeys) {
+    if (nextSeenRecordedAtMs[key] === undefined) {
+      nextSeenRecordedAtMs[key] = priorTimestamps[key] ?? parsedRequest.nowMs;
+    }
+  }
   const nextState = AutomationTriggerStateSchema.parse({
     version: 1,
     seenIdempotencyKeys: result.seenIdempotencyKeys,
     pendingDebounceByKey: result.pendingDebounceByKey,
+    seenRecordedAtMs: nextSeenRecordedAtMs,
   });
 
   for (const rule of rules) {
@@ -191,4 +206,63 @@ export function evaluateAutomationTrigger(
     writeGates: result.writeGates,
     skipped: result.skipped,
   };
+}
+
+/**
+ * 多来源持久化状态合并：按幂等键并集去重，去抖窗口取较新事件时刻，
+ * 避免并发或离线写回时丢失任何一个事件源的触发记录。
+ */
+export function mergeAutomationTriggerStates(
+  states: readonly AutomationTriggerState[],
+): AutomationTriggerState {
+  const seenKeys = new Set<string>();
+  const pendingDebounceByKey: Record<string, number> = {};
+  const seenRecordedAtMs: Record<string, number> = {};
+
+  for (const state of states) {
+    const parsed = AutomationTriggerStateSchema.parse(state);
+    for (const key of parsed.seenIdempotencyKeys) {
+      seenKeys.add(key);
+    }
+    for (const [key, lastEventAtMs] of Object.entries(parsed.pendingDebounceByKey)) {
+      pendingDebounceByKey[key] = Math.max(pendingDebounceByKey[key] ?? 0, lastEventAtMs);
+    }
+    for (const [key, recordedAtMs] of Object.entries(parsed.seenRecordedAtMs)) {
+      seenRecordedAtMs[key] = Math.max(seenRecordedAtMs[key] ?? 0, recordedAtMs);
+    }
+  }
+
+  return AutomationTriggerStateSchema.parse({
+    version: 1,
+    seenIdempotencyKeys: [...seenKeys],
+    pendingDebounceByKey,
+    seenRecordedAtMs,
+  });
+}
+
+/**
+ * 按保留时长裁剪已触发幂等键，让持久化状态有界；仍在去抖窗内的键不受清理影响。
+ */
+export function pruneAutomationTriggerState(
+  state: AutomationTriggerState,
+  nowMs: number,
+  retentionMs: number,
+): AutomationTriggerState {
+  const parsed = AutomationTriggerStateSchema.parse(state);
+  const retainedKeys = parsed.seenIdempotencyKeys.filter(
+    (key) =>
+      parsed.pendingDebounceByKey[key] !== undefined ||
+      (parsed.seenRecordedAtMs[key] ?? 0) + retentionMs > nowMs,
+  );
+  const seenRecordedAtMs: Record<string, number> = {};
+  for (const key of retainedKeys) {
+    seenRecordedAtMs[key] = parsed.seenRecordedAtMs[key] ?? nowMs;
+  }
+
+  return AutomationTriggerStateSchema.parse({
+    version: 1,
+    seenIdempotencyKeys: retainedKeys,
+    pendingDebounceByKey: parsed.pendingDebounceByKey,
+    seenRecordedAtMs,
+  });
 }

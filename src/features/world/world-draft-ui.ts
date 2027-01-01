@@ -10,11 +10,15 @@ import {
 import type { LocationAccessibilityLevel, LocationCard, LocationType } from "../../core/world/location-card";
 import {
   buildScrapbookEntry,
+  buildScrapbookHotkeyCapturePlan,
   buildScrapbookInsertText,
+  buildScrapbookSceneWritePlan,
   normalizeScrapbookCaptureDraft,
   parseScrapbookTags,
   type ScrapbookCaptureNormalization,
+  type ScrapbookCaptureWritePlan,
   type ScrapbookEntry,
+  type ScrapbookHotkeyCapturePlan,
   type ScrapbookInsertText,
 } from "../../core/world/scrapbook-capture";
 
@@ -145,6 +149,40 @@ export function buildScrapbookDragInsertText(
   delimiter?: string,
 ): ScrapbookInsertText {
   return buildScrapbookInsertText(entry, delimiter === undefined ? {} : { delimiter });
+}
+
+export interface ScrapbookHotkeyFormInput {
+  readonly text: string;
+  readonly tags: string;
+  readonly sourceSceneId: string | null;
+  readonly sourceScenePath: string | null;
+}
+
+export function buildScrapbookHotkeyCaptureFromForm(
+  form: ScrapbookHotkeyFormInput,
+  options: { readonly entryId: string; readonly createdAt?: string },
+): { ok: true; plan: ScrapbookHotkeyCapturePlan } | { ok: false; issues: string[] } {
+  return buildScrapbookHotkeyCapturePlan(
+    {
+      text: form.text,
+      tags: parseScrapbookTags(form.tags),
+      sourceSceneId: form.sourceSceneId,
+      sourceScenePath: form.sourceScenePath,
+    },
+    options,
+  );
+}
+
+export function buildScrapbookDragWritePlan(
+  entry: ScrapbookEntry,
+  options: {
+    readonly sceneRelativePath: string;
+    readonly sceneText: string;
+    readonly utf16InsertOffset: number;
+    readonly delimiter?: string;
+  },
+): { ok: true; plan: ScrapbookCaptureWritePlan } | { ok: false; issues: string[] } {
+  return buildScrapbookSceneWritePlan(entry, options);
 }
 
 export function locationCardToExistingAlias(card: LocationCard): ExistingLocationAlias {

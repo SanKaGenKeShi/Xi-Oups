@@ -786,6 +786,29 @@ export const RestoreCardSnapshotResultSchema = z.strictObject({
 });
 export type RestoreCardSnapshotResult = z.infer<typeof RestoreCardSnapshotResultSchema>;
 
+export const EventLogEntrySchema = z.strictObject({
+  eventId: StableIdSchema,
+  entityId: z.string().min(1),
+  entityType: z.string().min(1),
+  version: z.number().int().positive(),
+  occurredAt: z.string().datetime(),
+  source: z.enum(['human', 'ai']),
+  autonomyLevel: z.enum(['L0', 'L1', 'L2', 'L3', 'L4']),
+  adoptionStatus: z.enum(['pending', 'accepted', 'rejected', 'edited', 'not_applicable']),
+  sourceOperationId: z.string().nullable(),
+  summary: z.string(),
+});
+export type EventLogEntry = z.infer<typeof EventLogEntrySchema>;
+
+export const ListProjectEventLogArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  limit: z.number().int().positive().max(500).optional(),
+});
+export type ListProjectEventLogArgs = z.infer<typeof ListProjectEventLogArgsSchema>;
+
+export const ListProjectEventLogResultSchema = z.array(EventLogEntrySchema);
+export type ListProjectEventLogResult = z.infer<typeof ListProjectEventLogResultSchema>;
+
 export interface PlatformCommandContract {
   check_backend_connection: {
     args: CheckBackendConnectionArgs;
@@ -955,6 +978,10 @@ export interface PlatformCommandContract {
     args: RestoreCardSnapshotArgs;
     result: RestoreCardSnapshotResult;
   };
+  list_project_event_log: {
+    args: ListProjectEventLogArgs;
+    result: ListProjectEventLogResult;
+  };
 }
 
 export type PlatformCommandName = keyof PlatformCommandContract;
@@ -997,6 +1024,7 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'set_snapshot_lock',
   'create_card_snapshot',
   'restore_card_snapshot',
+  'list_project_event_log',
   'archive_project_backup',
   'check_index_integrity',
   'set_provider_secret',
@@ -1050,6 +1078,7 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   set_snapshot_lock: SetSnapshotLockArgsSchema,
   create_card_snapshot: CreateCardSnapshotArgsSchema,
   restore_card_snapshot: RestoreCardSnapshotArgsSchema,
+  list_project_event_log: ListProjectEventLogArgsSchema,
   archive_project_backup: ArchiveProjectBackupArgsSchema,
   check_index_integrity: CheckIndexIntegrityArgsSchema,
   set_provider_secret: SetProviderSecretArgsSchema,
@@ -1095,6 +1124,7 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   set_snapshot_lock: SetSnapshotLockResultSchema,
   create_card_snapshot: CreateCardSnapshotResultSchema,
   restore_card_snapshot: RestoreCardSnapshotResultSchema,
+  list_project_event_log: ListProjectEventLogResultSchema,
   archive_project_backup: ArchiveProjectBackupResultSchema,
   check_index_integrity: CheckIndexIntegrityResultSchema,
   set_provider_secret: SetProviderSecretResultSchema,

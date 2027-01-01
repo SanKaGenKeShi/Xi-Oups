@@ -5,7 +5,13 @@ import type { ConsistencyIssue } from '../../core/consistency/rule-engine';
 import { DEFAULT_PANEL_VISIBILITY } from '../app-state/store-types';
 import { deduplicateSuppressionKeys } from '../review/consistency-ui';
 import { sortContextSegmentsForPreview, totalSnapshotTokens } from './context-preview-ui';
-import { isSidebarVisibleUnderLevel, shutdownAiState } from './task-slot-ui';
+import { listDefaultTaskSlots } from '../../core/ai/task-slots';
+import {
+  NO_MODEL_AUTONOMY_NOTICE,
+  buildAutonomyGuidance,
+  isSidebarVisibleUnderLevel,
+  shutdownAiState,
+} from './task-slot-ui';
 
 describe('自主度降级到 L0 关闭侧栏', () => {
   it('一键关闭 AI 后回到 L0 且关停 AI 侧栏与待确认队列', () => {
@@ -20,6 +26,43 @@ describe('自主度降级到 L0 关闭侧栏', () => {
   it('L0 下即使面板标记仍为开启，AI 侧栏也不显示', () => {
     expect(isSidebarVisibleUnderLevel('L0', DEFAULT_PANEL_VISIBILITY)).toBe(false);
     expect(isSidebarVisibleUnderLevel('L1', DEFAULT_PANEL_VISIBILITY)).toBe(true);
+  });
+
+  it('无模型时仅允许 L0 并给出明确提示', () => {
+    const guidance = buildAutonomyGuidance(listDefaultTaskSlots(), [], 'L3', DEFAULT_PANEL_VISIBILITY);
+    expect(guidance.selectableLevels).toEqual(['L0']);
+    expect(guidance.noModelOnlyL0).toBe(true);
+    expect(guidance.notice).toBe(NO_MODEL_AUTONOMY_NOTICE);
+    expect(guidance.downgradeTargets).toEqual(['L0', 'L1', 'L2']);
+    expect(guidance.canShutdown).toBe(true);
+  });
+
+  it('有模型时按槽位上限开放档位，并列出当前档位以下的降级目标', () => {
+    const slots = listDefaultTaskSlots();
+    const guidance = buildAutonomyGuidance(
+      slots,
+      ['deepseek', 'anthropic'],
+      'L3',
+      DEFAULT_PANEL_VISIBILITY,
+    );
+    expect(guidance.selectableLevels).toEqual(['L0', 'L1', 'L2', 'L3', 'L4']);
+    expect(guidance.downgradeTargets).toEqual(['L0', 'L1', 'L2']);
+    expect(guidance.notice).toBeNull();
+    expect(guidance.humanDuty).toContain('批量审阅');
+    expect(guidance.currentLabel).toBe('自动流水线');
+  });
+
+  it('已关闭 AI 时不再提供一键关闭，但保留升档入口', () => {
+    const closedPanels = shutdownAiState(DEFAULT_PANEL_VISIBILITY).panels;
+    const guidance = buildAutonomyGuidance(
+      listDefaultTaskSlots(),
+      ['deepseek'],
+      'L0',
+      closedPanels,
+    );
+    expect(guidance.canShutdown).toBe(false);
+    expect(guidance.selectableLevels).toContain('L1');
+    expect(guidance.downgradeTargets).toEqual([]);
   });
 });
 

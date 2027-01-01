@@ -184,6 +184,20 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
     fileCount: 2,
     beforeRestoreManifestHash: manifestHash,
   },
+  list_project_event_log: [
+    {
+      eventId: snapshotId,
+      entityId: sceneId,
+      entityType: 'scene',
+      version: 1,
+      occurredAt: timestamp,
+      source: 'human',
+      autonomyLevel: 'L1',
+      adoptionStatus: 'accepted',
+      sourceOperationId: operationId,
+      summary: '保存场景正文',
+    },
+  ],
   archive_project_backup: 'D:/备份/长夜录.zip',
   check_index_integrity: { consistent: true, discrepancyCount: 0, detail: '索引与正文一致' },
   set_provider_secret: { providerId: 'deepseek', status: 'configured' },
@@ -280,7 +294,7 @@ afterEach(() => {
 
 describe('IPC 命令契约与入参校验', () => {
   it('全部声明命令均有入参与返回 schema', () => {
-    expect(PLATFORM_COMMAND_NAMES).toHaveLength(42);
+    expect(PLATFORM_COMMAND_NAMES).toHaveLength(43);
   });
 
   it('按命令名发送参数并返回经校验的结果', async () => {
@@ -468,6 +482,7 @@ describe('IPC 命令契约与入参校验', () => {
     await platformClient.setSnapshotLock({ projectId, snapshotId, locked: true });
     await platformClient.createCardSnapshot({ projectId });
     await platformClient.restoreCardSnapshot({ projectId, manifestHash });
+    await platformClient.listProjectEventLog({ projectId, limit: 10 });
     await platformClient.archiveProjectBackup({
       projectId,
       targetPath: 'D:/备份/长夜录.zip',
@@ -511,6 +526,7 @@ describe('IPC 命令契约与入参校验', () => {
       'set_snapshot_lock',
       'create_card_snapshot',
       'restore_card_snapshot',
+      'list_project_event_log',
       'archive_project_backup',
       'check_index_integrity',
       'set_provider_secret',
@@ -1195,6 +1211,38 @@ describe('草稿恢复候选、快照保留策略与锁定', () => {
     await expect(platformClient.createCardSnapshot({ projectId: '不是UUID' }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     await expect(platformClient.restoreCardSnapshot({ projectId, manifestHash: 'deadbeef' }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    expect(recordedCalls).toHaveLength(2);
+  });
+
+  it('事件日志只读查询透传限流并返回 camelCase 条目', async () => {
+    const { recordedCalls } = installCommandRecorder();
+
+    const entries = await platformClient.listProjectEventLog({ projectId, limit: 20 });
+    expect(entries).toEqual([
+      {
+        eventId: snapshotId,
+        entityId: sceneId,
+        entityType: 'scene',
+        version: 1,
+        occurredAt: timestamp,
+        source: 'human',
+        autonomyLevel: 'L1',
+        adoptionStatus: 'accepted',
+        sourceOperationId: operationId,
+        summary: '保存场景正文',
+      },
+    ]);
+    expect(recordedCalls[0]).toEqual({
+      command: 'list_project_event_log',
+      args: { projectId, limit: 20 },
+    });
+    await expect(platformClient.listProjectEventLog({ projectId })).resolves.toHaveLength(1);
+    await expect(platformClient.listProjectEventLog({ projectId: '不是UUID' }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.listProjectEventLog({ projectId, limit: 0 }))
+      .rejects.toBeInstanceOf(PlatformCommandValidationError);
+    await expect(platformClient.listProjectEventLog({ projectId, limit: 1000 }))
       .rejects.toBeInstanceOf(PlatformCommandValidationError);
     expect(recordedCalls).toHaveLength(2);
   });

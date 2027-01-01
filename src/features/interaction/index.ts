@@ -36,6 +36,16 @@ export type {
 } from "./dialogue-polish-review";
 export { SuggestionReviewPane } from "./suggestion-review";
 export type { SuggestionReviewActions, SuggestionReviewPaneProps } from "./suggestion-review";
+export {
+  KeymapCheatSheet,
+  buildKeymapCheatSheetEntries,
+  filterKeymapCheatSheetEntries,
+} from "./KeymapCheatSheet";
+export type {
+  KeymapCheatSheetEntry,
+  KeymapCheatSheetProps,
+  KeymapCommandGroup,
+} from "./KeymapCheatSheet";
 export { ReviewQueuePane } from "./review-queue";
 export type { ReviewQueueActions, ReviewQueueItem, ReviewQueuePaneProps, ReviewRiskLevel } from "./review-queue";
 export { useCommandHotkey } from "./use-command-hotkey";

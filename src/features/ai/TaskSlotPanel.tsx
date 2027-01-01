@@ -3,7 +3,9 @@ import type { TaskSlotConfig } from '../../core/ai/task-slots';
 import type { PanelVisibility } from '../app-state/store-types';
 import {
   AUTONOMY_LEVEL_DESCRIPTIONS,
-  allowedAutonomyLevels,
+  AUTONOMY_LEVEL_HUMAN_DUTIES,
+  AUTONOMY_LEVELS,
+  buildAutonomyGuidance,
   isSlotAvailableAtLevel,
   shutdownAiState,
 } from './task-slot-ui';
@@ -20,8 +22,6 @@ export interface TaskSlotPanelProps {
   readonly onRunSlot?: (slotId: TaskSlotConfig['slotId']) => void;
 }
 
-const AUTONOMY_LEVELS: readonly AutonomyLevel[] = ['L0', 'L1', 'L2', 'L3', 'L4'];
-
 export function TaskSlotPanel({
   slots,
   availableModels,
@@ -32,34 +32,82 @@ export function TaskSlotPanel({
   onModelChange,
   onRunSlot,
 }: TaskSlotPanelProps) {
-  const selectableLevels = allowedAutonomyLevels(slots, availableModels);
-  const isShutDown = autonomyLevel === 'L0' && !panels.aiAssistant;
+  const guidance = buildAutonomyGuidance(slots, availableModels, autonomyLevel, panels);
+  const isShutDown = !guidance.canShutdown;
+  const showLevels = guidance.noModelOnlyL0 ? ['L0' as const] : [...AUTONOMY_LEVELS];
 
   return (
     <section className="ai-ui" aria-label="任务槽位与自主度">
       <div className="ai-ui__section">
         <div className="ai-ui__section-header">
-          <h3>自主度等级</h3>
-          <span className="ai-ui__hint">当前：<span className="xi-numeric">{autonomyLevel}</span> · {AUTONOMY_LEVEL_DESCRIPTIONS[autonomyLevel]}</span>
+          <h3>F8.12 自主度等级说明</h3>
+          <span className={`ai-ui__badge${guidance.noModelOnlyL0 ? ' ai-ui__badge--over' : ' ai-ui__badge--within'}`}>
+            当前 <span className="xi-numeric">{autonomyLevel}</span> · {guidance.currentLabel}
+          </span>
         </div>
-        <div className="ai-ui__actions" role="group" aria-label="自主度档位切换">
-          {AUTONOMY_LEVELS.map((level) => (
-            <button
-              key={level}
-              type="button"
-              aria-pressed={autonomyLevel === level}
-              disabled={!selectableLevels.includes(level)}
-              onClick={() => onAutonomyLevelChange(level)}
-            >
-              <span className="xi-numeric">{level}</span> · {AUTONOMY_LEVEL_DESCRIPTIONS[level].split('：')[0]}
+        <p className="ai-ui__hint">
+          {guidance.currentDescription} 人工职责：{guidance.humanDuty}
+        </p>
+
+        {guidance.notice !== null && (
+          <p className="ai-ui__badge ai-ui__badge--over" role="status">
+            {guidance.notice}
+          </p>
+        )}
+
+        <ul className="ai-ui__list" aria-label="L0–L4 语义">
+          {showLevels.map((level) => {
+            const isCurrent = autonomyLevel === level;
+            const isSelectable = guidance.selectableLevels.includes(level);
+            return (
+              <li className="ai-ui__item" key={level}>
+                <div className="ai-ui__item-header">
+                  <strong>
+                    <span className="xi-numeric">{level}</span> · {AUTONOMY_LEVEL_DESCRIPTIONS[level].split('：')[0]}
+                  </strong>
+                  <span className={`ai-ui__badge${isCurrent ? ' ai-ui__badge--included' : ' ai-ui__badge--excluded'}`}>
+                    {isCurrent ? '当前档位' : isSelectable ? '可切换' : '未开放'}
+                  </span>
+                </div>
+                <p className="ai-ui__hint">
+                  {AUTONOMY_LEVEL_DESCRIPTIONS[level]} 人工职责：{AUTONOMY_LEVEL_HUMAN_DUTIES[level]}
+                </p>
+                <div className="ai-ui__actions">
+                  <button
+                    type="button"
+                    aria-pressed={isCurrent}
+                    disabled={isCurrent || !isSelectable}
+                    onClick={() => onAutonomyLevelChange(level)}
+                  >
+                    {isCurrent ? '已选用' : `切换到 ${level}`}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="ai-ui__section">
+          <h4>降级与关闭</h4>
+          <div className="ai-ui__actions">
+            {guidance.downgradeTargets.map((level) => (
+              <button
+                key={level}
+                type="button"
+                disabled={!guidance.selectableLevels.includes(level)}
+                onClick={() => onAutonomyLevelChange(level)}
+              >
+                降级到 <span className="xi-numeric">{level}</span> · {AUTONOMY_LEVEL_DESCRIPTIONS[level].split('：')[0]}
+              </button>
+            ))}
+            <button type="button" disabled={isShutDown} onClick={() => onShutdownAi(shutdownAiState(panels))}>
+              一键关闭 AI（回到 L0 纯手写）
             </button>
-          ))}
-        </div>
-        <div className="ai-ui__actions">
-          <button type="button" disabled={isShutDown} onClick={() => onShutdownAi(shutdownAiState(panels))}>
-            一键关闭 AI
-          </button>
-          {isShutDown && <span className="ai-ui__hint">AI 已关闭，仅可在手动点按时执行只读任务</span>}
+          </div>
+          {isShutDown && (
+            <span className="ai-ui__hint">AI 已关闭，仅可在手动点按时执行只读任务；配置模型后可在上方升档。</span>
+          )}
+          <p className="ai-ui__hint">正文与角色卡绝不静默改动；所有档位切换与关闭动作仅回调父层执行。</p>
         </div>
       </div>
 
@@ -73,7 +121,7 @@ export function TaskSlotPanel({
         ) : (
           <ul className="ai-ui__list">
             {slots.map((slot) => {
-              const isEnabled = isSlotAvailableAtLevel(slot, autonomyLevel);
+              const isEnabled = isSlotAvailableAtLevel(slot, autonomyLevel) && !guidance.noModelOnlyL0;
               const choices = availableModels.includes(slot.modelId)
                 ? availableModels
                 : [slot.modelId, ...availableModels];
@@ -109,7 +157,7 @@ export function TaskSlotPanel({
                       >
                         运行此任务槽位
                       </button>
-                      {!isEnabled && <span className="ai-ui__hint">当前自主度档位不允许运行此任务槽位</span>}
+                      {!isEnabled && <span className="ai-ui__hint">当前自主度档位或模型配置不允许运行此任务槽位</span>}
                     </div>
                   )}
                 </li>

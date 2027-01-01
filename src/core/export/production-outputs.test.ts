@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { assertValidFormatPreset } from "../manuscript/format-preset";
 import filmScreenplayPreset from "../../../presets/formats/film-screenplay.json";
-import { buildCallSheet, buildDialogueStats, buildSceneList, formatNodeStatusLabel } from "./production-outputs";
+import {
+  buildCallSheet,
+  buildCallSheetPrintPreview,
+  buildDialogueStats,
+  buildSceneList,
+  formatNodeStatusLabel,
+} from "./production-outputs";
+import { PRINT_COMMAND_NAME, PRINT_MARGIN_MM, PRINT_PAPER_SIZE } from "./pdf-print-flow";
 import { CHINESE_SCENE_RELATIVE_PATH, TWO_CHAR_PERSON_NAMES } from "../../../tests/fixtures/chinese-manuscript";
 
 const preset = assertValidFormatPreset(filmScreenplayPreset);
@@ -99,5 +106,47 @@ describe("F6.6 制片输出", () => {
     expect(callSheet.printableHtml).toContain('<html lang="zh-CN">');
     expect(callSheet.printableHtml).not.toContain("window.print");
     expect(callSheet.printableHtml).not.toContain("<script");
+  });
+
+  it("标准 PDF 打印预览按 shootDay 分组并给出 A4 系统打印调用约定，不生成 PDF 文件", () => {
+    const twoDayManuscript = {
+      ...manuscript,
+      volumes: manuscript.volumes.map((volume) => ({
+        ...volume,
+        chapters: volume.chapters.map((chapter) => ({
+          ...chapter,
+          scenes: [
+            ...chapter.scenes,
+            {
+              ...chapter.scenes[0],
+              sceneId: "019a0000-0000-7000-8000-000000000004",
+              title: "次日晨谈",
+              text: "INT. 茶寮 - 晨\n\n@沈砚\n天亮了。",
+            },
+          ],
+        })),
+      })),
+    };
+    const options = {
+      title: "长夜录",
+      sceneMeta: {
+        1: { sceneId: "1", shootDay: "2027-01-03" },
+        2: { sceneId: "2", shootDay: "2027-01-04" },
+      },
+    };
+    const preview = buildCallSheetPrintPreview(twoDayManuscript, preset, options);
+    expect(preview.documentTitle).toBe("拍摄通告单：长夜录");
+    expect(preview.html).toContain("拍摄日：2027-01-03");
+    expect(preview.html).toContain("拍摄日：2027-01-04");
+    expect(preview.html).not.toContain("<script");
+    expect(preview.html).not.toContain("window.print");
+    expect(preview.callContract.commandName).toBe(PRINT_COMMAND_NAME);
+    expect(preview.callContract.deliveryMode).toBe("system_print_save_as_pdf");
+    expect(preview.callContract.htmlDocument).toBe(preview.html);
+    expect(preview.callContract.pageSettings.paperSize).toBe(PRINT_PAPER_SIZE);
+    expect(preview.callContract.pageSettings.marginMm).toEqual(PRINT_MARGIN_MM);
+    expect(preview.callContract.outputExtension).toBe(".pdf");
+    expect(preview.callContract.outputProducedByCore).toBe(false);
+    expect(preview.callContract.printApiAvailableInFrontend).toBe(false);
   });
 });

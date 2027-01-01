@@ -4,6 +4,7 @@ import type { DecorationSet } from '@codemirror/view';
 import type { AutomationRule } from '../../core/ai/automation-rule';
 import type { PromptTemplate } from '../../core/ai/prompt-template';
 import type { CharacterCard } from '../../core/character/character-card';
+import type { RelationConflict } from '../../core/character/relation-conflicts';
 import type { RelationshipChangeEvent } from '../../core/character/relation-events';
 import type { StateEvent, StateEventStream } from '../../core/character/state-event-stream';
 import type { ContextSegment, ContextSnapshot } from '../../core/context/context-snapshot';
@@ -19,7 +20,7 @@ import { useWorkspaceStore, type WorkspaceStore } from '../app-state/workspace-s
 import type { PanelCollapsed, PanelVisibility, SaveStatus as StoreSaveStatus, ThemeName } from '../app-state/store-types';
 import { AiAssistantPanel, AutomationRulePanel, ContextPreviewPane, PromptTemplatePanel } from '../ai';
 import { CardImportExportPanel } from '../characters/CardImportExportPanel';
-import { CharacterCardPanel } from '../characters';
+import { CharacterCardPanel, RelationConflictNotice } from '../characters';
 import type { CharacterCardChange } from '../characters/CharacterCardEditor';
 import { EditorPanel } from '../editor';
 import type { EditorAppearanceSettings, MentionEntry } from '../editor-infra';
@@ -150,6 +151,8 @@ export interface AppShellProps {
   readonly onAddStateEvent?: (event: StateEvent) => void;
   readonly onDeleteStateEvent?: (eventId: string) => void;
   readonly relationEvents?: readonly RelationshipChangeEvent[];
+  readonly relationConflicts?: readonly RelationConflict[];
+  readonly characterNamesById?: Readonly<Record<string, string>>;
   readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
   readonly onDeleteRelationEvent?: (eventId: string) => void;
   readonly onAutonomyLevelChange?: (level: AutonomyLevel) => void;
@@ -356,6 +359,8 @@ export function AppShell({
   onAddStateEvent,
   onDeleteStateEvent,
   relationEvents,
+  relationConflicts = [],
+  characterNamesById: characterNamesByIdProp,
   onAddRelationEvent,
   onDeleteRelationEvent,
   onAutonomyLevelChange,
@@ -501,7 +506,7 @@ export function AppShell({
   };
   const selectedSceneNarrativeOrder = nodes.find((node) => node.nodeId === selectedNodeId)?.narrativeOrder;
   const currentSceneId = selectedNodeId ?? null;
-  const characterNamesById = characterNamesByIdFromCards(characterCards);
+  const characterNamesById = characterNamesByIdProp ?? characterNamesByIdFromCards(characterCards);
 
   const handleThemeToggle = () => {
     const nextTheme: ThemeMode = activeTheme === 'light' ? 'dark' : 'light';
@@ -546,6 +551,9 @@ export function AppShell({
           onAddRelationEvent={onAddRelationEvent}
           onDeleteRelationEvent={onDeleteRelationEvent}
         />
+      )}
+      {activeSidebarTab === 'characters' && (
+        <RelationConflictNotice conflicts={relationConflicts} characterNamesById={characterNamesById} />
       )}
       {activeSidebarTab === 'ai' && (
         <>
@@ -735,6 +743,9 @@ export function AppShell({
               onAddRelationEvent={onAddRelationEvent}
               onDeleteRelationEvent={onDeleteRelationEvent}
             />
+            )}
+            {activeCharacterCardTab === 'card' && (
+              <RelationConflictNotice conflicts={relationConflicts} characterNamesById={characterNamesById} />
             )}
             {activeCharacterCardTab === 'import-export' && (
               <CardImportExportPanel

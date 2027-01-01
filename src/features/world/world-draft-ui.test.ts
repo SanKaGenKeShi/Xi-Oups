@@ -4,6 +4,8 @@ import { defaultLocationDraft } from "../../core/world/location-card-drafts";
 import {
   buildScrapbookCaptureFromForm,
   buildScrapbookDragInsertText,
+  buildScrapbookDragWritePlan,
+  buildScrapbookHotkeyCaptureFromForm,
   formatListField,
   locationCardToExistingAlias,
   locationDraftToFormFields,
@@ -95,5 +97,42 @@ describe("世界设定草稿与素材捕获界面辅助", () => {
     expect(insert.text).not.toContain("Assistant:");
     expect(insert.text).toContain("{{SceneTitle}}");
     expect(insert.utf16Length).toBe(insert.text.length);
+  });
+
+  it("全局快捷键表单与拖放写盘计划串联标签规范化与 UTF-16 插入位置", () => {
+    const entryId = uuidv7();
+    const hotkeyCapture = buildScrapbookHotkeyCaptureFromForm(
+      {
+        text: "  沈砚🏮在茶寮檐下避雨  ",
+        tags: "灵感、备用桥段，灵感",
+        sourceSceneId: uuidv7(),
+        sourceScenePath: SCENE_PATH,
+      },
+      { entryId, createdAt: CREATED_AT },
+    );
+    expect(hotkeyCapture.ok).toBe(true);
+    if (!hotkeyCapture.ok) {
+      return;
+    }
+    expect(hotkeyCapture.plan.entry.tags).toEqual(["灵感", "备用桥段"]);
+    expect(hotkeyCapture.plan.requestedInsert).toBe(true);
+
+    const sceneText = "茶寮门外雨声未歇🏮";
+    const delimiter = "XIOPUS_MANUSCRIPT_BOUNDARY_FEDCBA9876543210";
+    const writePlan = buildScrapbookDragWritePlan(hotkeyCapture.plan.entry, {
+      sceneRelativePath: SCENE_PATH,
+      sceneText,
+      utf16InsertOffset: 5,
+      delimiter,
+    });
+    expect(writePlan.ok).toBe(true);
+    if (writePlan.ok) {
+      expect(writePlan.plan.resultingText.slice(0, 5)).toBe(sceneText.slice(0, 5));
+      expect(writePlan.plan.resultingText.endsWith(sceneText.slice(5))).toBe(true);
+      expect(writePlan.plan.resultingText).toContain(delimiter);
+      expect(writePlan.plan.resultingText).not.toContain("Assistant:");
+      expect(writePlan.plan.requiresSnapshotBeforeWrite).toBe(true);
+      expect(writePlan.plan.overwritesSourceOfTruth).toBe(false);
+    }
   });
 });

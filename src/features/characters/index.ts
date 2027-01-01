@@ -6,6 +6,8 @@ export { VoiceSampleEditor } from './VoiceSampleEditor';
 export type { VoiceSampleEditorProps } from './VoiceSampleEditor';
 export { StateEventTimeline } from './StateEventTimeline';
 export type { StateEventTimelineProps } from './StateEventTimeline';
+export { RelationConflictNotice, formatRelationConflictLabel } from './RelationConflictNotice';
+export type { RelationConflictNoticeProps } from './RelationConflictNotice';
 export {
   CHARACTER_TEMPLATE_KINDS,
   CHARACTER_TEMPLATE_LABELS,

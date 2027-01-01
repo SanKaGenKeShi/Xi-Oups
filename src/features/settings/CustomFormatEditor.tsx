@@ -7,12 +7,20 @@ import {
   type TransitionGraphReport,
 } from '../../core/manuscript/custom-format-schema';
 import { ScriptModeSchema, TransitionKeySchema, type LineElement, type TransitionKey } from '../../core/manuscript/format-preset';
+import type { WorkspaceStorageAdapter } from '../app-state/workspace-persistence';
+import {
+  CUSTOM_FORMAT_STORAGE_KEY,
+  loadCustomFormat,
+  resolveCustomFormatStorage,
+  saveCustomFormat,
+} from './custom-format-storage';
 import '../editor/feature-ui.css';
 
 export interface CustomFormatEditorProps {
   readonly initialFormat?: CustomFormat;
   readonly availablePresets?: readonly CustomFormat[];
   readonly onSave?: (format: CustomFormat) => void;
+  readonly storage?: WorkspaceStorageAdapter | null;
 }
 
 const TRANSITION_KEYS: readonly TransitionKey[] = TransitionKeySchema.options;
@@ -262,8 +270,19 @@ export function CustomFormatEditor({
   initialFormat,
   availablePresets = [],
   onSave,
+  storage,
 }: CustomFormatEditorProps) {
-  const seed = initialFormat ?? availablePresets[0] ?? createFallbackFormat();
+  const defaultStorage = useMemo(() => resolveCustomFormatStorage(), []);
+  const activeStorage = storage === undefined ? defaultStorage : storage;
+  const [seed, setSeed] = useState<CustomFormat>(() => {
+    if (activeStorage !== null) {
+      const stored = loadCustomFormat(activeStorage);
+      if (stored.format !== null) {
+        return stored.format;
+      }
+    }
+    return initialFormat ?? availablePresets[0] ?? createFallbackFormat();
+  });
   const [format, setFormat] = useState<CustomFormat>(() => cloneFormat(seed));
   const [jsonDraft, setJsonDraft] = useState<string>(() => toEditableJson(seed));
   const [jsonError, setJsonError] = useState<string | null>(null);
@@ -282,6 +301,7 @@ export function CustomFormatEditor({
   );
 
   const applyFormat = (next: CustomFormat): void => {
+    setSeed(next);
     setFormat(next);
     setJsonDraft(toEditableJson(next));
     setJsonError(null);
@@ -351,8 +371,16 @@ export function CustomFormatEditor({
       setStatusMessage(`保存前需修复 ${validation.issues.length} 项校验问题`);
       return;
     }
+    if (activeStorage !== null) {
+      const saved = saveCustomFormat(activeStorage, validation.format, CUSTOM_FORMAT_STORAGE_KEY);
+      if (saved.format === null) {
+        setStatusMessage(`本地保存失败：${saved.issues.join('；')}`);
+        return;
+      }
+      setSeed(saved.format);
+    }
     onSave?.(validation.format);
-    setStatusMessage('当前格式已通过全部校验，可交由上层持久化');
+    setStatusMessage(activeStorage === null ? '当前格式已通过校验' : `自定义格式已保存至 ${CUSTOM_FORMAT_STORAGE_KEY}`);
   };
 
   const handleTransitionTargetChange = (
@@ -401,7 +429,7 @@ export function CustomFormatEditor({
         </span>
       </div>
       <p className="xi-feature-section__hint">
-        按 CustomFormatSchema 编辑元素、缩进、三键流转与编号；导入导出均为 UTF-8 JSON，真源仍为场景纯文本。
+        按 CustomFormatSchema 编辑元素、缩进、三键流转与编号；保存写入 {CUSTOM_FORMAT_STORAGE_KEY}，导入导出均为 UTF-8 JSON，真源仍为场景纯文本。
       </p>
 
       <div className="xi-feature-toolbar">

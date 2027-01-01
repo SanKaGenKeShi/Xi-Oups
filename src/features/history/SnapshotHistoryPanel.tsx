@@ -5,10 +5,12 @@ import {
   REASON_LABELS,
   describeSnapshot,
   isSnapshotLockToggleAllowed,
+  recentCardSnapshotHashes,
   renderSnapshotDiff,
   restoreRequiresBackup,
   selectSnapshotsForRetention,
   sortSnapshotsNewestFirst,
+  type CardSnapshotArchive,
   type SnapshotListItem,
   type SnapshotRetentionPolicy,
 } from './snapshot-ui';
@@ -26,6 +28,7 @@ export interface SnapshotHistoryPanelProps {
   readonly onRetentionPolicyChange?: (policy: SnapshotRetentionPolicy) => void;
   readonly onApplyRetentionPolicy?: (snapshotIds: readonly string[]) => void;
   readonly onArchiveCardSnapshot?: () => void;
+  readonly cardSnapshotArchives?: readonly CardSnapshotArchive[];
   readonly onRestoreCardSnapshot?: (manifestHash: string) => void;
   readonly onToggleSnapshotLock?: (snapshotId: string, locked: boolean) => void;
   readonly scheduledCheckpointEnabled?: boolean;
@@ -44,6 +47,7 @@ export function SnapshotHistoryPanel({
   onRetentionPolicyChange,
   onApplyRetentionPolicy,
   onArchiveCardSnapshot,
+  cardSnapshotArchives = [],
   onRestoreCardSnapshot,
   onToggleSnapshotLock,
   scheduledCheckpointEnabled,
@@ -75,6 +79,7 @@ export function SnapshotHistoryPanel({
 
   const candidateSnapshots = selectSnapshotsForRetention(snapshots, retentionPolicy, Date.now());
   const lockedCount = snapshots.filter((snapshot) => snapshot.isLocked).length;
+  const recentCardArchives = recentCardSnapshotHashes(cardSnapshotArchives);
 
   const handleCheckpoint = () => {
     if (currentSceneId === null || newLabel.trim().length === 0) {
@@ -204,15 +209,16 @@ export function SnapshotHistoryPanel({
             disabled={disabled || onArchiveCardSnapshot === undefined}
             onClick={() => onArchiveCardSnapshot?.()}
           >
-            归档当前卡片状态
+            归档当前卡片状态（归档后可填入回退框）
           </button>
           <label>
             回退清单哈希
             <input
               type="text"
+              aria-label="回退清单哈希"
               value={cardManifestHash}
               onChange={(event) => setCardManifestHash(event.target.value.trim())}
-              placeholder="64 位十六进制清单哈希"
+              placeholder="64 位十六进制清单哈希，或从下方最近归档填入"
             />
           </label>
           <button
@@ -223,6 +229,42 @@ export function SnapshotHistoryPanel({
             回退卡片快照
           </button>
         </div>
+        <p className="history-ui__meta">
+          最近归档哈希（点击填入回退框，不会自动回退；回退前强制留档的提示保持不变）：
+        </p>
+        {recentCardArchives.length === 0 ? (
+          <p className="history-ui__meta">暂无卡片归档记录，先归档当前卡片状态。</p>
+        ) : (
+          <ul className="history-ui__list" aria-label="最近卡片归档哈希">
+            {recentCardArchives.map((archive, index) => (
+              <li className="history-ui__item" key={archive.manifestHash}>
+                <div className="history-ui__row">
+                  <strong>
+                    {index === 0 ? '最近归档' : `归档 #${recentCardArchives.length - index}`}
+                  </strong>
+                  {archive.fileCount !== undefined && (
+                    <span className="history-ui__meta">
+                      文件 <span className="xi-numeric">{archive.fileCount}</span>
+                    </span>
+                  )}
+                  {archive.archivedAt !== undefined && (
+                    <span className="history-ui__meta">{archive.archivedAt}</span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={disabled || onRestoreCardSnapshot === undefined}
+                    onClick={() => setCardManifestHash(archive.manifestHash)}
+                  >
+                    填入回退框
+                  </button>
+                </div>
+                <p className="history-ui__meta">
+                  <span className="xi-numeric">{archive.manifestHash}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="history-ui__section">

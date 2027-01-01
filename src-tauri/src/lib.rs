@@ -545,6 +545,17 @@ fn restore_card_snapshot(
     })
 }
 
+#[tauri::command]
+fn list_project_event_log(
+    project_id: String,
+    limit: Option<u32>,
+) -> Result<Vec<events::EventLogEntry>, String> {
+    let (connection, _) = commands::open_project_by_id(&project_id)?;
+    let bounded_limit = limit.unwrap_or(200).clamp(1, 500) as i64;
+    events::list_project_event_log(&connection, &project_id, bounded_limit)
+        .map_err(|cause| cause.to_string())
+}
+
 fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
     use tauri::{Emitter, Manager};
 
@@ -657,7 +668,8 @@ pub fn run() {
             set_snapshot_lock,
             clear_dirty_marker,
             create_card_snapshot,
-            restore_card_snapshot
+            restore_card_snapshot,
+            list_project_event_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1080,5 +1092,50 @@ mod tests {
         state.stop_external_watches();
         fs::remove_dir_all(parent).unwrap();
         });
+    }
+
+    #[test]
+    fn list_project_event_log_command_reads_camel_case_entries_with_limit() {
+        let (project_id, parent, _) = setup_trash_command_project("event-log-cmd");
+        let project_directory = parent.join("长夜·回收站");
+        let mut connection = db::open_project_db(&project_directory).unwrap();
+        let entity_id = db::new_stable_id();
+        let operation_id = db::new_stable_id();
+        for (version, summary) in ["首次事件", "二次事件", "三次事件"].iter().enumerate() {
+            let transaction = connection.transaction().unwrap();
+            db::append_event_log(
+                &transaction,
+                &project_id,
+                &entity_id,
+                "scene",
+                (version + 1) as i64,
+                "human",
+                "L1",
+                "accepted",
+                Some(operation_id.as_str()),
+                summary,
+            )
+            .unwrap();
+            transaction.commit().unwrap();
+        }
+        drop(connection);
+
+        let all = list_project_event_log(project_id.clone(), None).unwrap();
+        assert_eq!(all.len(), 3);
+        let serialized = serde_json::to_value(&all[0]).unwrap();
+        assert!(serialized.get("eventId").is_some());
+        assert!(serialized.get("entityId").is_some());
+        assert!(serialized.get("entityType").is_some());
+        assert!(serialized.get("occurredAt").is_some());
+        assert!(serialized.get("sourceOperationId").is_some());
+        assert!(serialized.get("event_id").is_none());
+        assert_eq!(all[0].source_operation_id.as_deref(), Some(operation_id.as_str()));
+
+        let limited = list_project_event_log(project_id.clone(), Some(2)).unwrap();
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[0].event_id, all[0].event_id);
+        assert_eq!(list_project_event_log(project_id.clone(), Some(1000)).unwrap().len(), 3);
+        assert!(list_project_event_log("不是UUID".to_string(), None).is_err());
+        fs::remove_dir_all(parent).unwrap();
     }
 }

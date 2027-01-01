@@ -148,6 +148,52 @@ pub fn find_event_by_idempotency_key(
         .optional()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventLogEntry {
+    pub event_id: String,
+    pub entity_id: String,
+    pub entity_type: String,
+    pub version: i64,
+    pub occurred_at: String,
+    pub source: String,
+    pub autonomy_level: String,
+    pub adoption_status: String,
+    pub source_operation_id: Option<String>,
+    pub summary: String,
+}
+
+/// 只读查询事件日志，按发生时间倒序并限流；不修改历史，回退只能通过新事件实现。
+pub fn list_project_event_log(
+    connection: &Connection,
+    project_id: &str,
+    limit: i64,
+) -> rusqlite::Result<Vec<EventLogEntry>> {
+    let mut statement = connection.prepare(
+        "SELECT event_id, entity_id, entity_type, version, occurred_at,
+                source, autonomy_level, adoption_status, source_operation_id, summary
+         FROM event_log
+         WHERE project_id = ?1
+         ORDER BY occurred_at DESC, event_id DESC
+         LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![project_id, limit], |row| {
+        Ok(EventLogEntry {
+            event_id: row.get(0)?,
+            entity_id: row.get(1)?,
+            entity_type: row.get(2)?,
+            version: row.get(3)?,
+            occurred_at: row.get(4)?,
+            source: row.get(5)?,
+            autonomy_level: row.get(6)?,
+            adoption_status: row.get(7)?,
+            source_operation_id: row.get(8)?,
+            summary: row.get(9)?,
+        })
+    })?;
+    rows.collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct ExecutionQueueConfig {
     pub queue_capacity: usize,
@@ -466,6 +512,58 @@ mod tests {
                 .unwrap();
         transaction.commit().unwrap();
         assert!(matches!(outcome, EventAppendOutcome::Appended { version: 1, .. }));
+        drop(connection);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn list_project_event_log_is_read_only_ordered_and_limited() {
+        let directory = std::env::temp_dir().join(format!("xiopus-events-list-{}", new_stable_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut connection = open_project_db(&directory).unwrap();
+        ensure_event_log_idempotency_index(&mut connection).unwrap();
+        let project_id = new_stable_id();
+        let other_project_id = new_stable_id();
+        upsert_project(&connection, &project_id, "事件作品", "novel", "film", &directory).unwrap();
+        upsert_project(&connection, &other_project_id, "其他作品", "novel", "film", &directory).unwrap();
+        let entity_id = new_stable_id();
+        let operation_id = new_stable_id();
+
+        for summary in ["第一条事件", "第二条事件", "第三条事件"] {
+            let transaction = connection.transaction().unwrap();
+            let mut input = test_input(&project_id, &entity_id, None);
+            input.summary = summary.to_string();
+            input.source_operation_id = Some(operation_id.clone());
+            append_idempotent_event(&transaction, &input).unwrap();
+            transaction.commit().unwrap();
+        }
+        let other_transaction = connection.transaction().unwrap();
+        append_idempotent_event(&other_transaction, &test_input(&other_project_id, &entity_id, None))
+            .unwrap();
+        other_transaction.commit().unwrap();
+
+        let all = list_project_event_log(&connection, &project_id, 50).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].summary, "第三条事件");
+        assert_eq!(all[0].version, 3);
+        assert_eq!(all[0].source, "ai");
+        assert_eq!(all[0].autonomy_level, "L1");
+        assert_eq!(all[0].adoption_status, "pending");
+        assert_eq!(all[0].source_operation_id.as_deref(), Some(operation_id.as_str()));
+        assert!(all[0].occurred_at >= all[2].occurred_at);
+        let serialized = serde_json::to_value(&all[0]).unwrap();
+        assert!(serialized.get("eventId").is_some());
+        assert!(serialized.get("sourceOperationId").is_some());
+        assert!(serialized.get("event_id").is_none());
+
+        let limited = list_project_event_log(&connection, &project_id, 2).unwrap();
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[0].event_id, all[0].event_id);
+        assert_eq!(
+            list_project_event_log(&connection, &project_id, 50).unwrap().len(),
+            3,
+            "read-only query must not delete history"
+        );
         drop(connection);
         std::fs::remove_dir_all(directory).unwrap();
     }

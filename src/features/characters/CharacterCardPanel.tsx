@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CharacterCard } from "../../core/character/character-card";
+import type { RelationConflict } from "../../core/character/relation-conflicts";
 import type { RelationshipChangeEvent } from "../../core/character/relation-events";
 import type { StateEvent, StateEventStream } from "../../core/character/state-event-stream";
 import { CharacterCardEditor, type CharacterCardChange } from "./CharacterCardEditor";
@@ -17,6 +18,7 @@ import {
   IMPORTANCE_LABELS,
   IMPORTANCE_ORDER,
 } from "./character-card-view";
+import { RelationConflictNotice } from "./RelationConflictNotice";
 import { StateEventTimeline } from "./StateEventTimeline";
 import { VoiceSampleEditor } from "./VoiceSampleEditor";
 import "./character-card-ui.css";
@@ -49,6 +51,8 @@ export interface CharacterCardPanelProps {
   readonly relationEvents?: readonly RelationshipChangeEvent[];
   readonly onAddRelationEvent?: (event: RelationshipChangeEvent) => void;
   readonly onDeleteRelationEvent?: (eventId: string) => void;
+  readonly relationConflicts?: readonly RelationConflict[];
+  readonly characterNamesById?: Readonly<Record<string, string>>;
 }
 
 export function CharacterCardPanel({
@@ -70,6 +74,8 @@ export function CharacterCardPanel({
   relationEvents,
   onAddRelationEvent,
   onDeleteRelationEvent,
+  relationConflicts,
+  characterNamesById,
 }: CharacterCardPanelProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [importanceFilter, setImportanceFilter] = useState<CharacterCard["identityLayer"]["importance"] | "all">("all");
@@ -381,6 +387,13 @@ export function CharacterCardPanel({
           )}
         </div>
       </div>
+      {relationConflicts !== undefined && (
+        <RelationConflictNotice
+          conflicts={relationConflicts}
+          characterNamesById={characterNamesById}
+          disabled={disabled}
+        />
+      )}
     </section>
   );
 }

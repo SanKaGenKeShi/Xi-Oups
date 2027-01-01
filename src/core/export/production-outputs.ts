@@ -4,6 +4,11 @@ import type { NodeStatus } from "../workspace/project-model";
 import { flattenExportEntries } from "./export-manuscript";
 import { escapeHtmlText, exportToHtml } from "./html-exporter";
 import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
+import {
+  buildPrintableDocument,
+  type PdfPrintFlowOptions,
+  type PrintableDocument,
+} from "./pdf-print-flow";
 import { parsePresetScreenplayLines } from "./preset-line-parser";
 
 export interface ProductionSceneMeta {
@@ -298,5 +303,29 @@ export function buildCallSheet(
     groups,
     plainText: textLines.join("\n") + "\n",
     printableHtml,
+  };
+}
+
+/**
+ * 打印预览仅把通告单排版结果交给系统打印另存为 PDF，不产出 PDF 字节，也不自动触发打印。
+ */
+export function buildCallSheetPrintPreview(
+  manuscript: ExportManuscript,
+  preset: FormatPreset,
+  options: ProductionOptions & PdfPrintFlowOptions = {},
+): PrintableDocument {
+  const callSheet = buildCallSheet(manuscript, preset, options);
+  const printable = buildPrintableDocument(manuscript, preset, {
+    ...options,
+    format: "pdf-html",
+    documentTitle: options.documentTitle ?? `拍摄通告单：${callSheet.projectTitle}`,
+  });
+  return {
+    ...printable,
+    html: callSheet.printableHtml,
+    callContract: {
+      ...printable.callContract,
+      htmlDocument: callSheet.printableHtml,
+    },
   };
 }
