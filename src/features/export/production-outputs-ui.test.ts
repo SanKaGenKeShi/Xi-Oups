@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import { assertValidFormatPreset } from '../../core/manuscript/format-preset';
 import filmScreenplayPreset from '../../../presets/formats/film-screenplay.json';
 import {
@@ -9,6 +11,11 @@ import {
 } from '../../core/export/production-outputs';
 import type { ExportManuscript } from '../../core/export/export-options';
 import { CHINESE_SCENE_RELATIVE_PATH } from '../../../tests/fixtures/chinese-manuscript';
+import {
+  PRINT_PREVIEW_ACTIONS,
+  PRINT_PREVIEW_HINT,
+  ProductionOutputsPanel,
+} from './ProductionOutputsPanel';
 
 const preset = assertValidFormatPreset(filmScreenplayPreset);
 
@@ -112,5 +119,32 @@ describe('制片输出面板只读预览依赖的 core 载荷', () => {
     expect(preview.callContract.pageSettings.paperSize).toBe('A4');
     expect(preview.callContract.deliveryMode).toBe('system_print_save_as_pdf');
     expect(preview.callContract.outputProducedByCore).toBe(false);
+  });
+
+  it('标准 PDF 打印预览旁提供保存 HTML 载荷与打开系统打印对话框按钮及明确文案', () => {
+    const onSavePrintableHtml = vi.fn();
+    const onPrintPrintableHtml = vi.fn();
+    const html = renderToStaticMarkup(createElement(ProductionOutputsPanel, {
+      manuscript,
+      preset,
+      options: {
+        title: '雨夜渡口',
+        sceneMeta: {
+          [CHINESE_SCENE_RELATIVE_PATH]: { sceneId: CHINESE_SCENE_RELATIVE_PATH, shootDay: '第 1 拍摄日' },
+        },
+      },
+      onSavePrintableHtml,
+      onPrintPrintableHtml,
+      initialTab: 'call-sheet',
+      initialPayloadFormat: 'pdfPrintPreview',
+    }));
+    expect(html).toContain(PRINT_PREVIEW_ACTIONS.saveHtml);
+    expect(html).toContain(PRINT_PREVIEW_ACTIONS.openSystemPrint);
+    expect(html).toContain(PRINT_PREVIEW_HINT);
+    expect(html).toContain('系统打印对话框可手动另存为 PDF，不生成 PDF 二进制');
+    expect(`data-action="${PRINT_PREVIEW_ACTIONS.saveHtmlAction}"`).toBe('data-action="save-printable-html"');
+    expect(`data-action="${PRINT_PREVIEW_ACTIONS.printHtmlAction}"`).toBe('data-action="print-printable-html"');
+    expect(onSavePrintableHtml).not.toHaveBeenCalled();
+    expect(onPrintPrintableHtml).not.toHaveBeenCalled();
   });
 });

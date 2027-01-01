@@ -13,6 +13,13 @@ import '../editor/feature-ui.css';
 
 export type ProductionOutputTab = 'scene-list' | 'dialogue-stats' | 'call-sheet';
 export type CallSheetPreviewFormat = 'plainText' | 'printableHtml' | 'pdfPrintPreview';
+export { PRINT_PREVIEW_HINT };
+export const PRINT_PREVIEW_ACTIONS = {
+  saveHtml: '保存 HTML 载荷',
+  openSystemPrint: '打开系统打印对话框',
+  saveHtmlAction: 'save-printable-html',
+  printHtmlAction: 'print-printable-html',
+} as const;
 
 export interface ProductionOutputsPanelProps {
   readonly manuscript?: ExportManuscript;
@@ -21,6 +28,10 @@ export interface ProductionOutputsPanelProps {
   readonly onExportPlainText?: (fileName: string, content: string) => void;
   readonly onExportPrintableHtml?: (fileName: string, content: string) => void;
   readonly onCallSheetShootDayChange?: (sceneId: string, shootDay: string) => void;
+  readonly onSavePrintableHtml?: (html: string) => void;
+  readonly onPrintPrintableHtml?: (html: string) => void;
+  readonly initialTab?: ProductionOutputTab;
+  readonly initialPayloadFormat?: CallSheetPreviewFormat;
 }
 
 const OUTPUT_TABS: ReadonlyArray<{ id: ProductionOutputTab; label: string; scope: string }> = [
@@ -30,6 +41,7 @@ const OUTPUT_TABS: ReadonlyArray<{ id: ProductionOutputTab; label: string; scope
 ];
 
 const UNSCHEDULED_SHOOT_DAY = '待排期';
+const PRINT_PREVIEW_HINT = '系统打印对话框可手动另存为 PDF，不生成 PDF 二进制；保存 HTML 载荷仅写 HTML，不写真源。';
 
 function sceneKeyFromMeta(
   meta: Readonly<Record<string, ProductionSceneMeta>>,
@@ -64,9 +76,13 @@ export function ProductionOutputsPanel({
   onExportPlainText,
   onExportPrintableHtml,
   onCallSheetShootDayChange,
+  onSavePrintableHtml,
+  onPrintPrintableHtml,
+  initialTab = 'scene-list',
+  initialPayloadFormat = 'plainText',
 }: ProductionOutputsPanelProps) {
-  const [activeTab, setActiveTab] = useState<ProductionOutputTab>('scene-list');
-  const [payloadFormat, setPayloadFormat] = useState<CallSheetPreviewFormat>('plainText');
+  const [activeTab, setActiveTab] = useState<ProductionOutputTab>(initialTab);
+  const [payloadFormat, setPayloadFormat] = useState<CallSheetPreviewFormat>(initialPayloadFormat);
   const [shootDayOverrides, setShootDayOverrides] = useState<Readonly<Record<string, string>>>({});
 
   const effectiveOptions = useMemo(
@@ -316,6 +332,27 @@ export function ProductionOutputsPanel({
                   <span className="xi-feature-badge">
                     {`${pdfPrintPreview.callContract.commandName} · ${pdfPrintPreview.callContract.deliveryMode}`}
                   </span>
+                  {onSavePrintableHtml !== undefined && (
+                    <button
+                      className="xi-feature-button"
+                      type="button"
+                      data-action={PRINT_PREVIEW_ACTIONS.saveHtmlAction}
+                      onClick={() => onSavePrintableHtml(pdfPrintPreview.callContract.htmlDocument)}
+                    >
+                      {PRINT_PREVIEW_ACTIONS.saveHtml}
+                    </button>
+                  )}
+                  {onPrintPrintableHtml !== undefined && (
+                    <button
+                      className="xi-feature-button xi-feature-button--active"
+                      type="button"
+                      data-action={PRINT_PREVIEW_ACTIONS.printHtmlAction}
+                      onClick={() => onPrintPrintableHtml(pdfPrintPreview.callContract.htmlDocument)}
+                    >
+                      {PRINT_PREVIEW_ACTIONS.openSystemPrint}
+                    </button>
+                  )}
+                  <p className="xi-feature-section__hint">{PRINT_PREVIEW_HINT}</p>
                 </div>
               )}
               <pre className="xi-feature-note">{activePayload ?? ''}</pre>

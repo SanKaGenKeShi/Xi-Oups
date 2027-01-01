@@ -3,14 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { AppShell, type AppShellProps } from './features/app-shell';
 import { useWorkspaceStore } from './features/app-state/workspace-store';
-import type { PanelVisibility } from './features/app-state/store-types';
-import type { AutonomyLevel } from './core/automation/autonomy-policy';
 import { CharacterCardSchema, type CharacterCard } from './core/character/character-card';
+import { TavernCardImportPanel } from './features/characters';
+import type { TavernCardImportDraft } from './core/character/tavern-card-import';
 import { buildGenerationPrompt, type GenerationMode } from './core/ai/generation-modes';
 import { PromptTemplateSchema, renderPromptTemplate, validatePromptTemplate, type PromptTemplate } from './core/ai/prompt-template';
-import { ReviewReportSchema, type ReviewReport } from './core/ai/review-report';
-import { buildDialoguePolishPrompt, scoreDialogueVoiceConsistency, type DialoguePolishTask, type DialogueSample, type VoiceSampleInjectionInput } from './core/ai/dialogue-polish';
-import { diagnosePacing } from './core/consistency/pacing-diagnostics';
+import { buildDialoguePolishPrompt, type VoiceSampleInjectionInput } from './core/ai/dialogue-polish';
 import { createKeymapRuntime, type KeymapRuntime } from './features/interaction/keymap-runtime';
 import { useCredentialsAndSettings, loadPersistedKeymapBindings } from './App/use-credentials-and-settings';
 import { useEditorHistory } from './App/use-editor-history';
@@ -19,6 +17,9 @@ import { useImportExport, buildExportManuscript, suggestedExportTargetPath } fro
 import { useOutlineActions } from './App/use-outline-actions';
 import { useCardActions } from './App/use-card-actions';
 import { useWorkspaceData } from './App/use-workspace-data';
+import { useReviewDerivations } from './App/use-review-derivations';
+import { useAutonomyContext } from './App/use-autonomy-context';
+import { useAutomationEvents } from './App/use-automation-events';
 import type { GlobalRenameUndoPlan } from './core/character/global-rename';
 import type { AnyCard, CardKind } from './features/characters/card-import-export';
 import type { OutlineGenerationStepId } from './features/outline/outline-p1-helpers';
@@ -43,18 +44,12 @@ import {
   type SummaryRequest,
 } from './core/ai/summary-suggestions';
 import { ExtractionResultSchema, mapExtractionResultsToPendingQueue } from './core/ai/card-extraction-queue';
-import {
-  createAutomationTriggerState,
-  evaluateAutomationTrigger,
-  pruneAutomationTriggerState,
-  type AutomationTriggerState,
-} from './core/automation/automation-runtime';
+import { createAutomationTriggerState, type AutomationTriggerState } from './core/automation/automation-runtime';
 import { diagnoseViewpointViolations } from './features/editor-infra/viewpoint-diagnostics';
 import type { ContextLayer, LayerTextInput, LayeredContextSnapshot } from './core/context/context-assembler';
 import type { ContextSegment } from './core/context/context-snapshot';
 import { buildReviewIssueSummary, reviewIssueCounts, type ReviewBundleInput } from './core/consistency/review-inputs';
 import type { ConsistencyIssue } from './core/consistency/rule-engine';
-import { scanBookConsistency, type BookScanMode } from './core/consistency/book-scan';
 import { deriveKnowledgeMentions } from './core/consistency/knowledge-mentions';
 import { CharacterStateEventSchema, type CharacterStateEvent } from './core/consistency/rule-engine';
 import { RelationshipChangeEventSchema, type RelationshipChangeEvent } from './core/character/relation-events';
@@ -702,6 +697,14 @@ function App() {
   const flushPendingSaveRef = useRef<() => void>(() => {});
   const aiHandleRef = useRef<AiStreamHandle | null>(null);
   const streamedDraftRef = useRef('');
+  const emitAutomationEvent = useAutomationEvents({
+    projectRef,
+    automationRules,
+    automationStateRef,
+    workspaceStore,
+    setAutomationQueueItems,
+    setSlotStatusText,
+  });
 
   const selectedNode = useMemo(
     () => nodes.find((node) => node.nodeId === selectedNodeId) ?? null,
@@ -963,175 +966,6 @@ function App() {
   const reviewSummary = useMemo(() => buildReviewIssueSummary(reviewBundleInput), [reviewBundleInput]);
 
   const [bookScanStatusText, setBookScanStatusText] = useState<string | null>(null);
-  const emitAutomationEvent = useCallback((eventType: 'scene_saved' | 'chapter_completed' | 'suggestion_accepted' | 'card_updated' | 'consistency_issue_found' | 'schedule_tick') => {
-    const currentProject = projectRef.current;
-    if (currentProject === null || automationRules.length === 0) return;
-    const nowMs = Date.now();
-    const outcome = evaluateAutomationTrigger({
-      eventId: uuidv7(),
-      projectId: currentProject.projectId,
-      eventType,
-      occurredAtMs: nowMs,
-      nowMs,
-      autonomyLevel: workspaceStore.autonomyLevel,
-      rules: [],
-      state: automationStateRef.current,
-    }, automationRules);
-    automationStateRef.current = pruneAutomationTriggerState(outcome.state, nowMs, 24 * 60 * 60 * 1000);
-    if (outcome.candidates.length > 0) {
-      setAutomationQueueItems((previous) => [
-        ...previous,
-        ...outcome.candidates.map((candidate) => ({
-          itemId: candidate.idempotencyKey,
-          riskLevel: 'low' as const,
-          reviewNote: `自动化候选（${candidate.kind}）：须人工确认，不写真源`,
-        })),
-      ]);
-    }
-    if (outcome.writeGates.length > 0) {
-      setSlotStatusText(`自动化有 ${outcome.writeGates.length} 项写真源动作被拦截，须人工裁决`);
-    }
-  }, [automationRules, workspaceStore.autonomyLevel]);
-
-  const handleScanBook = useCallback((mode: BookScanMode) => {
-    // 全书扫描结果必须回到审稿列表，light 与实时汇总同源，full 跑全规则并带出抑制键。
-    const report = scanBookConsistency(reviewBundleInput, { mode });
-    setBookScanIssues(report.issues);
-    setBookScanSuppressionKeys(report.suppressionKeys);
-    setBookScanStatusText(
-      `全书扫描（${mode === 'full' ? '批量全规则' : '实时轻量'}）：${report.progress.totalScenes} 场景 · 错误 ${report.counts.error} / 警告 ${report.counts.warning} / 提示 ${report.counts.info} · ${report.suppressionKeys.length} 个抑制键`,
-    );
-    emitAutomationEvent('consistency_issue_found');
-  }, [emitAutomationEvent, reviewBundleInput]);
-  const pacingPoints = useMemo(() => diagnosePacing(
-    nodes.filter((node) => node.levelKind === 'scene')
-      .sort((left, right) => left.narrativeOrder - right.narrativeOrder)
-      .map((node) => ({
-        sceneId: node.nodeId,
-        chapterLabel: node.displayTitle,
-        narrativeOrder: node.narrativeOrder,
-        text: sceneTextByNode[node.nodeId] ?? '',
-        tension: cardBundle.sceneCards[node.nodeId]?.tension ?? null,
-        viewpointCharacterId: cardBundle.sceneCards[node.nodeId]?.viewpointCharacterId ?? null,
-      })),
-  ).pacingPoints, [cardBundle.sceneCards, nodes, sceneTextByNode]);
-  const reviewReport: ReviewReport = useMemo(() => {
-    const dimensions = ['motivation', 'logic', 'setting', 'pacing', 'dialogue', 'viewpoint'] as const;
-    const issues: ReviewReport['issues'][number][] = reviewSummary.issues.map((issue) => ({
-      issueId: issue.suppressionKey,
-      dimension: issue.ruleId.includes('knowledge') ? 'setting' : issue.ruleId.includes('foreshadow') ? 'logic' : 'viewpoint',
-      severity: issue.severity,
-      sceneId: issue.sceneId ?? '',
-      narrativeAnchor: `${issue.narrativeOrder}`,
-      excerpt: issue.message,
-      explanation: issue.title,
-      suggestedRevision: '',
-      suppressionKey: issue.suppressionKey,
-    }));
-    return ReviewReportSchema.parse({
-      reportId: 'workspace-review-report',
-      operationId: 'workspace-review',
-      projectId: project?.projectId ?? 'local',
-      generatedAt: new Date().toISOString(),
-      dimensions: [...dimensions],
-      issues,
-      summary: `共 ${issues.length} 项一致性问题（错误 ${reviewSummary.issuesBySeverity.error.length}、警告 ${reviewSummary.issuesBySeverity.warning.length}）`,
-    });
-  }, [project?.projectId, reviewSummary]);
-  const dialogueContext = useMemo(() => {
-    const character = cardBundle.characterCards.find((card) => card.id === selectedCharacterId) ?? cardBundle.characterCards[0];
-    if (character === undefined) return null;
-    const toSample = (item: typeof character.voiceSampleLibrary.positiveSamples[number], polarity: 'positive' | 'negative'): DialogueSample => ({
-      sampleId: item.id,
-      characterId: character.id,
-      characterName: character.canonicalName,
-      polarity,
-      utterance: item.text,
-      sceneAnchor: null,
-      note: null,
-    });
-    const positiveSamples = character.voiceSampleLibrary.positiveSamples.map((item) => toSample(item, 'positive'));
-    const negativeSamples = character.voiceSampleLibrary.negativeSamples.map((item) => toSample(item, 'negative'));
-    if (positiveSamples.length === 0) return null;
-    const candidateUtterance = positiveSamples[0].utterance;
-    const voiceScore = scoreDialogueVoiceConsistency({
-      characterId: character.id,
-      characterName: character.canonicalName,
-      candidateUtterance,
-      positiveSamples,
-      negativeSamples,
-    });
-    const task: DialoguePolishTask = {
-      operationId: 'workspace-dialogue-polish',
-      slotId: 'dialogue-polish',
-      characterId: character.id,
-      characterName: character.canonicalName,
-      sceneText: activeSceneText,
-      originalUtterance: candidateUtterance,
-      candidateUtterances: [candidateUtterance],
-      positiveSamples,
-      negativeSamples,
-      styleConstraints: [],
-    };
-    return { task, voiceScore };
-  }, [activeSceneText, cardBundle.characterCards, selectedCharacterId]);
-  const incrementalFactQueueItems: readonly ReviewQueueItem[] = useMemo(() =>
-    (bookScanIssues.length > 0 ? bookScanIssues : reviewSummary.issues)
-      .filter((issue) => issue.characterId !== null && issue.ruleId.includes('identity'))
-      .slice(0, 8)
-      .map((issue) => ({
-        itemId: issue.suppressionKey,
-        riskLevel: 'high' as const,
-        incrementalFact: {
-          factId: issue.suppressionKey,
-          kind: 'identity-addition',
-          characterId: issue.characterId as string,
-          claim: issue.message,
-          narrativeAnchor: { sceneId: issue.sceneId ?? '', narrativeOrder: issue.narrativeOrder },
-        },
-        reviewNote: '仅身份事实候选，须人工确认后写入卡片',
-      })),
-    [bookScanIssues, reviewSummary.issues],
-  );
-
-  const handleSavePromptTemplate = useCallback((template: PromptTemplate) => {
-    try {
-      validatePromptTemplate(template);
-      setPromptTemplates((previous) => [
-        ...previous.filter((entry) => entry.templateId !== template.templateId),
-        template,
-      ]);
-      setSelectedPromptTemplateId(template.templateId);
-      setSlotStatusText(`提示词模板「${template.displayName}」已保存`);
-    } catch (error: unknown) {
-      setAiErrorText(`提示词模板校验失败：${String(error)}`);
-    }
-  }, [promptTemplates]);
-
-  const handleSaveAutomationRule = useCallback((rule: AutomationRule) => {
-    if (rule.minAutonomyLevel === 'L0') {
-      setAiErrorText('自动化规则校验失败：L0 纯手写档位不允许自动化任务');
-      return;
-    }
-    const parsed = AutomationRuleSchema.parse(rule);
-    setAutomationRules((previous) => [
-      ...previous.filter((entry) => entry.ruleId !== parsed.ruleId),
-      parsed,
-    ]);
-    setSlotStatusText(`自动化规则「${parsed.displayName}」已保存`);
-  }, [automationRules]);
-
-  const handleIssueToSuggestion = useCallback((suggestion: SuggestionBlock) => {
-    setActiveSuggestion(suggestion);
-    setDraftSuggestion(suggestion);
-    setSlotStatusText(`综合审稿问题已转为待审阅建议块 ${suggestion.id}，须人工裁决后才写入真源`);
-  }, []);
-
-  const handleDialogueSubmitSuggestion = useCallback((suggestion: SuggestionBlock) => {
-    setActiveSuggestion(suggestion);
-    setDraftSuggestion(suggestion);
-    setSlotStatusText(`对白打磨候选已转为待审阅建议块 ${suggestion.id}，须人工裁决后才写入真源`);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1271,33 +1105,6 @@ function App() {
     if (quickCaptureOpen) quickCaptureInputRef.current?.focus();
   }, [quickCaptureOpen]);
 
-  const handleAutonomyLevelChange = useCallback((level: AutonomyLevel) => {
-    workspaceStore.setAutonomyLevel(level);
-  }, [workspaceStore]);
-
-  const handleShutdownAi = useCallback((next: { readonly level: AutonomyLevel; readonly panels: PanelVisibility }) => {
-    workspaceStore.setAutonomyLevel(next.level);
-    (Object.keys(next.panels) as Array<keyof PanelVisibility>).forEach((panelName) => {
-      workspaceStore.setPanelVisible(panelName, next.panels[panelName]);
-    });
-  }, [workspaceStore]);
-
-  const handleToggleContextSegment = useCallback((segmentId: string, included: boolean) => {
-    // 排除项记入预设设置，预览快照与生成 prompt 才能共用同一份过滤结果。
-    setContextPresetSettings((previous) => ({
-      ...previous,
-      excludedSegmentIds: included
-        ? previous.excludedSegmentIds.filter((entry) => entry !== segmentId)
-        : [...new Set([...previous.excludedSegmentIds, segmentId])],
-    }));
-    setSlotStatusText(included ? `已恢复上下文段 ${segmentId}` : `已从上下文快照排除 ${segmentId}`);
-  }, []);
-
-  const handleAddManualContextSegment = useCallback((segment: ContextSegment) => {
-    setManualContextSegments((previous) => [...previous, segment]);
-  }, []);
-
-  // F5.5：只读诊断，不修改正文真源；告警按行号拼接供状态条与编辑区核对。
   const viewpointViolations = useMemo(() => diagnoseViewpointViolations(
     activeSceneText,
     activeSceneCard?.viewpointCharacterId ?? null,
@@ -2056,6 +1863,49 @@ function App() {
     setExportTargetPath,
     setBackupTargetPath,
     setExportStatusText,
+  });
+  const {
+    handleScanBook,
+    pacingPoints,
+    reviewReport,
+    dialogueContext,
+    incrementalFactQueueItems,
+    handleSavePromptTemplate,
+    handleSaveAutomationRule,
+    handleIssueToSuggestion,
+    handleDialogueSubmitSuggestion,
+  } = useReviewDerivations({
+    project,
+    nodes,
+    sceneTextByNode,
+    cardBundle,
+    reviewBundleInput,
+    reviewSummary,
+    bookScanIssues,
+    selectedCharacterId,
+    activeSceneText,
+    setBookScanIssues,
+    setBookScanSuppressionKeys,
+    setBookScanStatusText,
+    setPromptTemplates,
+    setSelectedPromptTemplateId,
+    setAutomationRules,
+    setActiveSuggestion,
+    setDraftSuggestion,
+    setSlotStatusText,
+    setAiErrorText,
+    emitAutomationEvent,
+  });
+  const {
+    handleAutonomyLevelChange,
+    handleShutdownAi,
+    handleToggleContextSegment,
+    handleAddManualContextSegment,
+  } = useAutonomyContext({
+    workspaceStore,
+    setContextPresetSettings,
+    setManualContextSegments,
+    setSlotStatusText,
   });
 
   const shellProps: AppShellProps = {
@@ -2850,6 +2700,33 @@ function App() {
             }}
             onSelectFocusedCharacter={setSelectedCharacterId}
           />
+          <TavernCardImportPanel
+            existingCanonicalNames={cardBundle.characterCards.map((card) => card.canonicalName)}
+            onConfirmImport={(draft: TavernCardImportDraft) => {
+              const currentProject = projectRef.current;
+              if (currentProject === null) {
+                setSlotStatusText(`酒馆角色卡草稿「${draft.card.canonicalName}」已预览，但作品尚未落盘，未写入真源`);
+                return;
+              }
+              void platformClient.createSnapshot({
+                projectDirectory: currentProject.projectDirectory,
+                projectId: currentProject.projectId,
+                sceneId: activeSceneId ?? draft.card.id,
+                label: `导入酒馆角色卡前快照 · ${draft.card.canonicalName}`,
+                reason: 'before_ai_acceptance',
+              }).then(() => {
+                const nextBundle: CardBundle = {
+                  ...cardBundleRef.current,
+                  characterCards: [...cardBundleRef.current.characterCards, draft.card],
+                };
+                setCardBundle(nextBundle);
+                markCardsChanged();
+                return persistCardBundle(nextBundle, currentProject.projectId);
+              }).then(() => {
+                setSlotStatusText(`酒馆角色卡「${draft.card.canonicalName}」经人工确认写入角色卡，采纳前已留快照`);
+              }).catch((error: unknown) => setAiErrorText(`酒馆角色卡导入失败：${String(error)}`));
+            }}
+          />
         </div>
       ),
       review: (
@@ -3358,6 +3235,18 @@ function App() {
                 content,
               }).then(() => setExportStatusText(`制片打印页已落盘：exports/${fileName}`))
                 .catch((error: unknown) => setExportStatusText(`制片打印页落盘失败：${String(error)}`));
+            }}
+            onSavePrintableHtml={(html) => {
+              if (project === null) return;
+              const outputPath = `${project.projectDirectory}/exports/printable-preview.html`;
+              void platformClient.savePrintableHtmlPayload({ html, outputPath })
+                .then((result) => setExportStatusText(`HTML 打印载荷已落盘：${result.outputPath}（${result.htmlBytes} 字节，未生成 PDF）`))
+                .catch((error: unknown) => setExportStatusText(`HTML 打印载荷落盘失败：${String(error)}`));
+            }}
+            onPrintPrintableHtml={(html) => {
+              void platformClient.printPrintableHtml({ html })
+                .then(() => setExportStatusText('已打开系统打印对话框，可手动另存为 PDF'))
+                .catch((error: unknown) => setExportStatusText(`系统打印对话框调用失败：${String(error)}`));
             }}
           />
           <section className="xi-feature-panel" aria-label="导出与备份落盘路径">
