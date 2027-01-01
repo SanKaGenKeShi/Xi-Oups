@@ -1,6 +1,6 @@
-import type { FormatPreset } from "../manuscript/format-preset";
-import { calculateSceneDuration } from "../manuscript/screenplay-duration";
-import type { NodeStatus } from "../workspace/project-model";
+import type { FormatPreset } from "../manuscript";
+import { calculateSceneDuration } from "../manuscript";
+import type { NodeStatus } from "../workspace";
 import { flattenExportEntries } from "./export-manuscript";
 import { escapeHtmlText, exportToHtml } from "./html-exporter";
 import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";

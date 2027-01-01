@@ -2,12 +2,12 @@ import { z } from "zod";
 import {
   assembleContextSnapshot,
   type AssembleContextInput,
-} from "../context/context-assembler";
+} from "../context";
 import {
   ContextSegmentSchema,
   type ContextSegment,
   type ContextSnapshot,
-} from "../context/context-snapshot";
+} from "../context";
 import { inferProviderCapabilities } from "./provider-capabilities";
 import {
   DEFAULT_TASK_SLOTS,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NarrativeOrderSchema } from "../storytime/story-time-key";
+import { NarrativeOrderSchema } from "../storytime";
 import { PowerDifferenceSchema, TrustLevelSchema } from "./character-card";
 
 const StableIdSchema = z.uuidv7();

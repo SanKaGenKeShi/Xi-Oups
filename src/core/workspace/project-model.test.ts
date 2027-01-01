@@ -4,7 +4,7 @@ import {
   ProjectMetadataSchema,
   StructureNodeSchema,
 } from "./project-model";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
 
 const PROJECT_ID = "01900000-0000-7000-8000-000000000001";
 const ACT_NODE_ID = "01900000-0000-7000-8000-000000000002";

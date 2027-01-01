@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
 import type { StructureNode } from "./project-model";
 import {
   countSmartViewMatches,

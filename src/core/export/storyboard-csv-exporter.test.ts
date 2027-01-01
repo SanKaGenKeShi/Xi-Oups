@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertValidFormatPreset } from "../manuscript/format-preset";
+import { assertValidFormatPreset } from "../manuscript";
 import storyboardPreset from "../../../presets/formats/storyboard.json";
 import {
   escapeStoryboardCsvCell,

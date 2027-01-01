@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
-import type { ResolvedTick, StoryTimeKey } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
+import type { ResolvedTick, StoryTimeKey } from "../storytime";
 import { compareDualViewOrders, sortStructureNodesForDualView } from "./dual-view";
 import type { StoryTimeResolutionContext } from "./dual-view";
 import type { StructureNode } from "./project-model";

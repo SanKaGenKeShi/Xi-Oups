@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { AutonomyLevelSchema } from "../automation/autonomy-policy";
+import { AutonomyLevelSchema } from "../automation";
 
 export { AutonomyLevelSchema };
-export type { AutonomyLevel } from "../automation/autonomy-policy";
+export type { AutonomyLevel } from "../automation";
 
 const StableIdSchema = z.uuidv7();
 

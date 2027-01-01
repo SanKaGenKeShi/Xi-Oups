@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ActBlueprintSchema, SceneCardConsistencySchema, SceneCardSchema } from "./scene-card";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
 
 const CARD_ID = "01900000-0000-7000-8000-000000000010";
 const NODE_ID = "01900000-0000-7000-8000-000000000011";

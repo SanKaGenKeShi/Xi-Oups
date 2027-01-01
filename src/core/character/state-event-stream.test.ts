@@ -6,7 +6,7 @@ import {
   StateEventSchema,
 } from "./state-event-stream";
 import type { StateEvent, StateEventStream } from "./state-event-stream";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
 
 const SHEN_YAN = "01900000-0000-7000-8000-000000000001";
 const OTHER_CHARACTER = "01900000-0000-7000-8000-000000000002";

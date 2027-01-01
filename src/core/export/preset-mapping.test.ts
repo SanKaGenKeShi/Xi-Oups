@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertValidFormatPreset } from "../manuscript/format-preset";
+import { assertValidFormatPreset } from "../manuscript";
 import storyboardPresetJson from "../../../presets/formats/storyboard.json";
 import { exportByPresetMapping, mapSceneLinesByPreset, serializeCsvCell } from "./preset-mapping";
 import { CHINESE_SCENE_RELATIVE_PATH } from "../../../tests/fixtures/chinese-manuscript";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { generateHighEntropyDelimiter, neutralizeRoleMarkers } from "../context/prompt-guard";
+import { generateHighEntropyDelimiter, neutralizeRoleMarkers } from "../context";
 
 const StableIdSchema = z.uuidv7();
 const SafeRelativePathSchema = z

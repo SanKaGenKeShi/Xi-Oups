@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { wrapManuscriptForPrompt, type WrappedManuscript } from "../context/prompt-guard";
+import { wrapManuscriptForPrompt, type WrappedManuscript } from "../context";
 import { TaskSlotSchema } from "./task-slots";
 
 export const DialogueSamplePolaritySchema = z.enum(["positive", "negative"]);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime/story-time-key";
+import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime";
 
 const StableIdSchema = z.uuidv7();
 const NonEmptyTextSchema = z.string().trim().min(1);

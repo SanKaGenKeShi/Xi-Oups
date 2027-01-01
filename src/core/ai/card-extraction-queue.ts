@@ -2,12 +2,12 @@ import { z } from "zod";
 import {
   IncrementalFactKindSchema,
   validateIncrementalFact,
-} from "../consistency/incremental-fact-validator";
+} from "../consistency";
 import {
   IncrementalFactProposalSchema,
   buildIncrementalFactFromProposal,
   validateIncrementalFactProposal,
-} from "../character/incremental-fact-proposals";
+} from "../character";
 
 export const ExtractionQueueEntityKindSchema = z.enum([
   "character_card",

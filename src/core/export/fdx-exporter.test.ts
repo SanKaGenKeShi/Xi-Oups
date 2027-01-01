@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertValidFormatPreset } from "../manuscript/format-preset";
+import { assertValidFormatPreset } from "../manuscript";
 import storyboardPreset from "../../../presets/formats/storyboard.json";
 import { escapeFdxText, exportToFdx, sanitizeFdxParagraphType } from "./fdx-exporter";
 import { CHINESE_SCENE_RELATIVE_PATH, TWO_CHAR_PERSON_NAMES } from "../../../tests/fixtures/chinese-manuscript";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
-import type { ResolvedTick } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
+import type { ResolvedTick } from "../storytime";
 import { compareTimelineAxes, TimelineEventSchema } from "./timeline";
 import type { TimelineAxisContext } from "./timeline";
 

@@ -307,6 +307,36 @@ export function checkVagueVariableDeclarations(filePath, lines, collector) {
   }
 }
 
+// 跨目录引用必须经目标领域目录的 index.ts；同层基元模块与循环依赖桥接需显式登记。
+const allowedCoreDeepImportTargets = new Set([
+  "ai/automation-rule",
+  "automation/autonomy-policy",
+  "character/address-context",
+  "character/state-event-stream",
+  "context/context-snapshot",
+]);
+
+export function checkCoreDeepImportLines(filePath, lines, collector) {
+  const deepImportPattern = /\bfrom\s*["']\.\.\/([a-z][a-z0-9-]*)\/([^"']+)["']/g;
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    if (isCommentOrBlank(line)) {
+      continue;
+    }
+    deepImportPattern.lastIndex = 0;
+    let match = deepImportPattern.exec(line);
+    while (match !== null) {
+      const targetDomain = match[1];
+      const targetFile = match[2];
+      const targetKey = `${targetDomain}/${targetFile}`;
+      if (targetFile !== "index" && targetFile !== "index.ts" && !allowedCoreDeepImportTargets.has(targetKey)) {
+        collector.add(filePath, lineIndex + 1, line, `src/core 禁止跨目录深层引用 "../${targetKey}"，须经 "../${targetDomain}"`);
+      }
+      match = deepImportPattern.exec(line);
+    }
+  }
+}
+
 export function formatViolation(violation) {
   const location = violation.lineNumber > 0
     ? `${violation.filePath}:${violation.lineNumber}`
@@ -482,6 +512,7 @@ export function runBoundaryChecks() {
     checkTemporalCommentLines(filePath, lines, collector);
     if (filePath.startsWith("src/core/")) {
       checkCoreFileContent(filePath, lines, collector);
+      checkCoreDeepImportLines(filePath, lines, collector);
     }
     if (filePath.startsWith("src/features/")) {
       checkFeatureFileContent(filePath, lines, collector);

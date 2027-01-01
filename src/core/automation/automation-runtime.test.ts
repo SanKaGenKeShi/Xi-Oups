@@ -9,7 +9,7 @@ import {
   pruneAutomationTriggerState,
 } from "./automation-runtime";
 import { createInitialRuleState, type AutomationRule } from "./rule-state-machine";
-import { AutomationRuleSchema, type AutomationRule as ConfiguredAutomationRule } from "../ai/automation-rule";
+import { AutomationRuleSchema, type AutomationRule as ConfiguredAutomationRule } from "../ai";
 
 const chapterRule: AutomationRule = {
   ruleId: "rule-chapter-finished",

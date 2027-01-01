@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { wrapManuscriptForPrompt } from "../context/prompt-guard";
+import { wrapManuscriptForPrompt } from "../context";
 import {
   buildCommonSubsetJsonSchema,
   validateStructuredOutput,

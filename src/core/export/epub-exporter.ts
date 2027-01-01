@@ -1,5 +1,5 @@
 import { ZipReader, ZipWriter, Uint8ArrayReader, Uint8ArrayWriter, TextReader, TextWriter } from "@zip.js/zip.js";
-import type { FormatPreset } from "../manuscript/format-preset";
+import type { FormatPreset } from "../manuscript";
 import { buildAppendixLines, computeExportWordCount, flattenExportEntries } from "./export-manuscript";
 import { CJK_EAST_ASIA_FONT_NAME, resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
 import { escapeHtmlText } from "./html-exporter";

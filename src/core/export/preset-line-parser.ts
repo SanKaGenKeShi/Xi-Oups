@@ -1,4 +1,4 @@
-import { getLineElementById, type FormatPreset, type LineElement, type RecognitionRule } from "../manuscript/format-preset";
+import { getLineElementById, type FormatPreset, type LineElement, type RecognitionRule } from "../manuscript";
 import type { ScreenplayLine } from "./fountain-exporter";
 
 const CJK_PUNCTUATION_PATTERN = /[，。！？；：、（）【】《》“”‘’]/;

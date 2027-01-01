@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertValidFormatPreset } from "../manuscript/format-preset";
+import { assertValidFormatPreset } from "../manuscript";
 import filmScreenplayPreset from "../../../presets/formats/film-screenplay.json";
 import {
   buildCallSheet,

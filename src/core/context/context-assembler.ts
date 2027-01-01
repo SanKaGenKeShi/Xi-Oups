@@ -12,7 +12,7 @@ import {
   compileAddressContext,
   type AddressConstraintInput,
 } from "../character/address-context";
-import type { StoryTimeKey, StoryTimeRelation } from "../storytime/story-time-key";
+import type { StoryTimeKey, StoryTimeRelation } from "../storytime";
 
 export { assembleContextSnapshot, type AssembleContextInput };
 export type { ContextSegment, ContextSnapshot };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assembleSevenLayerContext, DEFAULT_CONTEXT_LAYERS, type LayerTextInput } from "./context-assembler";
-import type { StateEvent } from "../character/state-event-stream";
-import type { AddressConstraintInput } from "../character/address-context";
+import type { StateEvent } from "../character";
+import type { AddressConstraintInput } from "../character";
 
 const VIEWPOINT_ID = "0198e5c0-0000-7000-8000-000000000001";
 const COMPANION_ID = "0198e5c0-0000-7000-8000-000000000002";

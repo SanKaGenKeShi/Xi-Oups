@@ -8,7 +8,7 @@ import {
 } from "./project-templates";
 import { StructureNodeSchema } from "./project-model";
 import { listAncestors } from "./structure-tree";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
 
 const PROJECT_ID = "01900000-0000-7000-8000-000000000091";
 

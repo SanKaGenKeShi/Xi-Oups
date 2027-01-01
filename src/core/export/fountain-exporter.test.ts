@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertValidFormatPreset, type FormatPreset } from "../manuscript/format-preset";
+import { assertValidFormatPreset, type FormatPreset } from "../manuscript";
 import { escapeCsvCell, exportStoryboardCsv, exportToFountain, serializeCsv } from "./fountain-exporter";
 import { CHINESE_SCENE_RELATIVE_PATH, TWO_CHAR_PERSON_NAMES } from "../../../tests/fixtures/chinese-manuscript";
 

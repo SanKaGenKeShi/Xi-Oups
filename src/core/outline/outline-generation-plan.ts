@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
-import { NodeStatusSchema, StructureNodeSchema } from "../workspace/project-model";
-import type { StructureNode, StoryTimeReference } from "../workspace/project-model";
+import { StoryTimeKeySchema } from "../storytime";
+import { NodeStatusSchema, StructureNodeSchema } from "../workspace";
+import type { StructureNode, StoryTimeReference } from "../workspace";
 import { ActBlueprintSchema, SceneCardSchema } from "./scene-card";
 import type { ActBlueprint, SceneCard } from "./scene-card";
 

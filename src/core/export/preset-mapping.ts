@@ -1,4 +1,4 @@
-import type { FormatPreset } from "../manuscript/format-preset";
+import type { FormatPreset } from "../manuscript";
 import { escapeCsvCell } from "./fountain-exporter";
 import type { ExportManuscript, ExportOptions } from "./export-options";
 import { flattenExportEntries } from "./export-manuscript";

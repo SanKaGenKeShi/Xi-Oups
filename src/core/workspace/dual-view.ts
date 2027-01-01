@@ -1,8 +1,8 @@
 import {
   compareStoryTimeKeys,
   resolveStoryTimeKey,
-} from "../storytime/story-time-key";
-import type { ResolvedTick, StoryTimeKey } from "../storytime/story-time-key";
+} from "../storytime";
+import type { ResolvedTick, StoryTimeKey } from "../storytime";
 import { isInlineStoryTimeKey } from "./project-model";
 import type { StructureNode, StoryTimeReference } from "./project-model";
 

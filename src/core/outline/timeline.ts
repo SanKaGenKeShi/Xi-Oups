@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { StoryTimeKeySchema } from "../storytime/story-time-key";
-import type { ResolvedTick, StoryTimeKey, StoryTimeRelation } from "../storytime/story-time-key";
+import { StoryTimeKeySchema } from "../storytime";
+import type { ResolvedTick, StoryTimeKey, StoryTimeRelation } from "../storytime";
 
 const StableIdSchema = z.uuidv7();
 const NonEmptyTextSchema = z.string().trim().min(1);

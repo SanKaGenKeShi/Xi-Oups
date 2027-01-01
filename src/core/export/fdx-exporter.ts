@@ -1,4 +1,4 @@
-import type { FormatPreset } from "../manuscript/format-preset";
+import type { FormatPreset } from "../manuscript";
 import { classifyScreenplayScene } from "./fountain-exporter";
 import { flattenExportEntries } from "./export-manuscript";
 import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";

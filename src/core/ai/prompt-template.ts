@@ -3,7 +3,7 @@ import {
   renderTemplate,
   validateTemplateVariables,
   type TemplateVariableValidation,
-} from "../context/prompt-guard";
+} from "../context";
 
 export const PromptTemplateSchema = z.strictObject({
   templateId: z.string().min(1),

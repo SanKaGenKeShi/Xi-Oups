@@ -4,8 +4,8 @@ import {
   validateIncrementalFact,
   type IncrementalFact,
   type RejectionReasonCode,
-} from "../consistency/incremental-fact-validator";
-import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime/story-time-key";
+} from "../consistency";
+import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime";
 
 const StableIdSchema = z.uuidv7();
 const NonEmptyTextSchema = z.string().trim().min(1);

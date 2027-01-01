@@ -1,4 +1,4 @@
-import type { FormatPreset } from "../manuscript/format-preset";
+import type { FormatPreset } from "../manuscript";
 import { parsePresetScreenplayLines } from "./preset-line-parser";
 import {
   applyChineseLineBreakRules,

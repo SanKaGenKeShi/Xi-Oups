@@ -3,7 +3,7 @@ import {
   evaluateEventTriggerRuntime,
   type EventTriggerInput,
 } from "./event-trigger-runtime";
-import type { AutomationRule } from "../ai/automation-rule";
+import type { AutomationRule } from "../ai";
 
 function makeRule(overrides: Partial<AutomationRule> & { ruleId: string }): AutomationRule {
   return {

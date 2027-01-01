@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SuggestionBlockSchema, type SuggestionBlock } from "../diff/suggestion-block";
+import { SuggestionBlockSchema, type SuggestionBlock } from "../diff";
 
 export const ReviewDimensionSchema = z.enum([
   "motivation",

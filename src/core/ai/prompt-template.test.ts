@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wrapManuscriptForPrompt } from "../context/prompt-guard";
+import { wrapManuscriptForPrompt } from "../context";
 import {
   PromptTemplateRenderError,
   PromptTemplateSchema,

@@ -103,7 +103,7 @@ mod tests {
         let marker_hash = db::sha256_hex(body.as_bytes());
         let project_id = db::new_stable_id();
         fs::create_dir_all(project_directory.join("scenes")).unwrap();
-        unsafe { std::env::set_var("XIOPUS_PROJECTS_ROOT", &project_directory) };
+        crate::commands::set_test_projects_root_override(Some(project_directory.clone()));
         {
             let connection = db::open_project_db(&project_directory).unwrap();
             db::upsert_project(
@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(modified[0].status, DraftRecoveryStatus::Modified);
         assert_eq!(modified[0].marker_hash, marker_hash);
 
-        unsafe { std::env::remove_var("XIOPUS_PROJECTS_ROOT") };
+        crate::commands::set_test_projects_root_override(None);
         fs::remove_dir_all(root).unwrap();
     }
 }

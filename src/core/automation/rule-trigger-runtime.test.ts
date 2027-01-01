@@ -4,7 +4,7 @@ import {
   planAutomationRuntimeForEvent,
   type AutomationRuntimeEvent,
 } from "./rule-trigger-runtime";
-import type { AutomationRule } from "../ai/automation-rule";
+import type { AutomationRule } from "../ai";
 
 function makeRule(overrides: Partial<AutomationRule> & { ruleId: string }): AutomationRule {
   return {

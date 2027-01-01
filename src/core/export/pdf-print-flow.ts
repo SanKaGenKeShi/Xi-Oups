@@ -1,4 +1,4 @@
-import type { FormatPreset } from "../manuscript/format-preset";
+import type { FormatPreset } from "../manuscript";
 import { exportPrintHtml, type PrintHtmlOptions } from "./print-html-exporter";
 import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
 import { flattenExportEntries } from "./export-manuscript";

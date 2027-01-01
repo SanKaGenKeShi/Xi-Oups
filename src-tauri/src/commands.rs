@@ -605,7 +605,6 @@ fn validate_stable_id(identifier: &str, field_name: &str) -> Result<(), String> 
 
 fn discover_project_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    let _env_guard = crate::db::lock_projects_root_env().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let configured = std::env::var_os("XIOPUS_PROJECTS_ROOT").map(PathBuf::from);
     if let Some(root) = configured {
         roots.push(root);
@@ -622,17 +621,40 @@ fn discover_project_roots() -> Vec<PathBuf> {
     roots
 }
 
+#[cfg(test)]
+static TEST_PROJECT_ROOT_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) fn set_test_projects_root_override(directory: Option<PathBuf>) {
+    *TEST_PROJECT_ROOT_OVERRIDE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = directory;
+}
+
 pub(crate) fn candidate_project_directories() -> BTreeMap<String, PathBuf> {
     let mut discovered = BTreeMap::new();
     #[cfg(test)]
-    for directory in TEST_PROJECT_DIRECTORIES
+    {
+        let registered = TEST_PROJECT_DIRECTORIES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !registered.is_empty() {
+            return registered
+                .values()
+                .map(|directory| (directory.to_string_lossy().into_owned(), directory.clone()))
+                .collect();
+        }
+    }
+    #[cfg(test)]
+    let test_roots = TEST_PROJECT_ROOT_OVERRIDE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .values()
-    {
-        discovered.insert(directory.to_string_lossy().into_owned(), directory.clone());
-    }
-    for root in discover_project_roots() {
+        .clone();
+    #[cfg(test)]
+    let roots: Vec<PathBuf> = test_roots.into_iter().collect();
+    #[cfg(not(test))]
+    let roots = discover_project_roots();
+    for root in roots {
         let mut stack = vec![root];
         let mut visited = 0usize;
         while let Some(directory) = stack.pop() {
@@ -645,6 +667,7 @@ pub(crate) fn candidate_project_directories() -> BTreeMap<String, PathBuf> {
             }
             if directory.join(db::INDEX_FILE_NAME).is_file() {
                 discovered.insert(directory.to_string_lossy().into_owned(), directory.clone());
+                continue;
             }
             if let Ok(entries) = fs::read_dir(&directory) {
                 for entry in entries.flatten() {
@@ -2847,6 +2870,7 @@ mod tests {
         .unwrap();
         transaction.commit().unwrap();
         register_test_project_directory(&project_id, project_directory.clone());
+        set_test_projects_root_override(Some(project_directory.clone()));
         let directory_string = project_directory.to_string_lossy().into_owned();
         (
             project_id,
@@ -3005,6 +3029,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn list_projects_returns_project_level_default_format_preset() {
         let (project_id, _, parent, connection) = setup_command_project("preset-summary");
         connection

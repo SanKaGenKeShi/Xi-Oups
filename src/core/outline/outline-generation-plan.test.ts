@@ -5,7 +5,7 @@ import {
   OutlineConfirmedDraftsSchema,
   parseOutlineDraftHeadings,
 } from "./outline-generation-plan";
-import { listAncestors } from "../workspace/structure-tree";
+import { listAncestors } from "../workspace";
 
 const PLAN_ID = "01900000-0000-7000-8000-000000000131";
 const ROOT_PARENT_ID = "01900000-0000-7000-8000-000000000132";

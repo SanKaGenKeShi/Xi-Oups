@@ -7,7 +7,7 @@ import {
 import {
   mapExtractionResultsToPendingQueue,
   type ExtractionProposalBatch,
-} from "../ai/card-extraction-queue";
+} from "../ai";
 
 const CHARACTER_ID = "01900000-0000-7000-8000-000000000001";
 const SCENE_ID = "01900000-0000-7000-8000-000000000011";

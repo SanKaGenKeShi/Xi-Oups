@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NodeStatusSchema, StoryTimeReferenceSchema } from "../workspace/project-model";
+import { NodeStatusSchema, StoryTimeReferenceSchema } from "../workspace";
 
 const StableIdSchema = z.uuidv7();
 
