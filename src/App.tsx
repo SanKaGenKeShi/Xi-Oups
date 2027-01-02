@@ -6,9 +6,8 @@ import { useWorkspaceStore } from './features/app-state/workspace-store';
 import { CharacterCardSchema, type CharacterCard } from './core/character/character-card';
 import { TavernCardImportPanel } from './features/characters';
 import type { TavernCardImportDraft } from './core/character/tavern-card-import';
-import { buildGenerationPrompt, type GenerationMode } from './core/ai/generation-modes';
-import { PromptTemplateSchema, renderPromptTemplate, validatePromptTemplate, type PromptTemplate } from './core/ai/prompt-template';
-import { buildDialoguePolishPrompt, type VoiceSampleInjectionInput } from './core/ai/dialogue-polish';
+import type { GenerationMode } from './core/ai/generation-modes';
+import { PromptTemplateSchema, type PromptTemplate } from './core/ai/prompt-template';
 import { createKeymapRuntime, type KeymapRuntime } from './features/interaction/keymap-runtime';
 import { useCredentialsAndSettings, loadPersistedKeymapBindings } from './App/use-credentials-and-settings';
 import { useEditorHistory } from './App/use-editor-history';
@@ -20,10 +19,12 @@ import { useWorkspaceData } from './App/use-workspace-data';
 import { useReviewDerivations } from './App/use-review-derivations';
 import { useAutonomyContext } from './App/use-autonomy-context';
 import { useAutomationEvents } from './App/use-automation-events';
+import { useAiGeneration, type StreamState } from './App/use-ai-generation';
+import { useSuggestionActions } from './App/use-suggestion-actions';
+import { useSearchReplace } from './App/use-search-replace';
 import type { GlobalRenameUndoPlan } from './core/character/global-rename';
 import type { AnyCard, CardKind } from './features/characters/card-import-export';
 import type { OutlineGenerationStepId } from './features/outline/outline-p1-helpers';
-import { wrapManuscriptForPrompt } from './core/context/prompt-guard';
 import {
   DEFAULT_CONTEXT_PRESET_SETTINGS,
   filterManualSegmentsByPreset,
@@ -32,28 +33,20 @@ import {
   type ContextPresetSettings,
 } from './features/ai/context-preset-ui';
 import type { IncrementalFact } from './core/consistency/incremental-fact-validator';
-import { appendOperationHistory, buildRetryOperationParams, queryOperationHistory, type OperationHistoryEntry } from './core/ai/operation-history';
+import { queryOperationHistory, type OperationHistoryEntry } from './core/ai/operation-history';
 import { AutomationRuleSchema, type AutomationRule } from './core/ai/automation-rule';
 import { StateEventSchema, type StateEvent, type StateEventStream } from './core/character/state-event-stream';
-import { assembleSevenLayerContext } from './core/context/context-assembler';
+import { assembleSevenLayerContext, type ContextLayer, type LayerTextInput, type LayeredContextSnapshot } from './core/context/context-assembler';
 import { buildAddressContextForPrompt } from './core/character/address-context';
-import {
-  buildSummaryTaskPrompt,
-  formatSummarySuggestions,
-  parseSummaryModelOutputs,
-  type SummaryRequest,
-} from './core/ai/summary-suggestions';
-import { ExtractionResultSchema, mapExtractionResultsToPendingQueue } from './core/ai/card-extraction-queue';
 import { createAutomationTriggerState, type AutomationTriggerState } from './core/automation/automation-runtime';
 import { diagnoseViewpointViolations } from './features/editor-infra/viewpoint-diagnostics';
-import type { ContextLayer, LayerTextInput, LayeredContextSnapshot } from './core/context/context-assembler';
 import type { ContextSegment } from './core/context/context-snapshot';
 import { buildReviewIssueSummary, reviewIssueCounts, type ReviewBundleInput } from './core/consistency/review-inputs';
 import type { ConsistencyIssue } from './core/consistency/rule-engine';
 import { deriveKnowledgeMentions } from './core/consistency/knowledge-mentions';
 import { CharacterStateEventSchema, type CharacterStateEvent } from './core/consistency/rule-engine';
 import { RelationshipChangeEventSchema, type RelationshipChangeEvent } from './core/character/relation-events';
-import { markSnapshotBeforeAcceptance, SuggestionBlockSchema, type PartialAcceptance, type SuggestionBlock } from './core/diff/suggestion-block';
+import type { SuggestionBlock } from './core/diff/suggestion-block';
 import { ItemCardSchema, type ItemCard } from './core/item/item-card';
 import { ScrapbookEntrySchema, type ScrapbookEntry } from './core/world/scrapbook-capture';
 import { locationCardToExistingAlias } from './features/world/world-draft-ui';
@@ -110,17 +103,16 @@ import { DEFAULT_WEB_NOVEL_EXPORT_OPTIONS, type WebNovelExportOptions } from './
 import { SettingsPanel, type CredentialProviderStatus, type EditorPaperSettings } from './features/settings';
 import type { CharacterAppearanceRow } from './features/characters/character-card-hub';
 import type { WorldEntrySummary } from './features/world';
-import { createMentionEntriesFromCardBundle, createSearchRangeDecorations, type EditorAppearanceSettings, type MentionEntry } from './features/editor-infra';
-import { formatReplaceUndoStatus, resolveSearchNarrativeRange } from './features/editor/editor-ui';
+import { createMentionEntriesFromCardBundle, type EditorAppearanceSettings, type MentionEntry } from './features/editor-infra';
+import { resolveSearchNarrativeRange } from './features/editor/editor-ui';
 import { EditorPanel, ParallelDraftPanel } from './features/editor';
 import { CharacterGroupPanel } from './features/characters/CharacterGroupPanel';
 import type { CharacterGroupBatchSettingPlan } from './core/character/character-group';
 import type { ParallelDraftPreviewPlan } from './core/manuscript/parallel-draft';
 import type { EditorWritingMode } from './features/editor';
 import type { DecorationSet } from '@codemirror/view';
-import { platformClient, startAiStream, listenExternalSceneChanges, type AiStreamHandle } from './platform';
+import { platformClient, listenExternalSceneChanges, type AiStreamHandle } from './platform';
 import type {
-  AiStreamCompletion,
   TrashEntryPayload,
   SearchScope,
   CardFileRecord,
@@ -171,8 +163,6 @@ const PROVIDER_IDS = ['deepseek', 'openai', 'anthropic', 'qwen', 'moonshot', 'zh
 
 const CONTEXT_TOKEN_BUDGET = 4096;
 const CONTEXT_RESERVED_OUTPUT_TOKENS = 512;
-const DEFAULT_AI_PROVIDER_ID = 'deepseek';
-const MAX_SEARCH_HITS = 50;
 
 interface WorkspaceProject {
   readonly projectId: string;
@@ -330,14 +320,6 @@ function buildSnapshot(
     narrativeOrder,
   });
 }
-
-function slotToTaskKind(slotId: string): 'continue_writing' | 'consistency_review' | 'incremental_fact_extraction' | 'summary' {
-  if (slotId === 'long-form-review') return 'consistency_review';
-  if (slotId === 'card-fact-extraction') return 'incremental_fact_extraction';
-  if (slotId === 'summary-extraction') return 'summary';
-  return 'continue_writing';
-}
-
 
 function restoreCardBundleFromRecords(records: readonly CardFileRecord[]): {
   readonly bundle: CardBundle;
@@ -644,11 +626,7 @@ function App() {
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isComparisonVisible, setIsComparisonVisible] = useState(false);
   const [modelBySlot, setModelBySlot] = useState<Record<string, string>>({});
-  const [streamState, setStreamState] = useState<{
-    readonly operationId: string;
-    readonly slotId: string;
-    readonly draftText: string;
-  } | null>(null);
+  const [streamState, setStreamState] = useState<StreamState | null>(null);
   const [aiErrorText, setAiErrorText] = useState<string | null>(null);
   const [searchState, setSearchState] = useState<SearchState>(EMPTY_SEARCH_STATE);
   const [importState, setImportState] = useState<ExternalImportState>(EMPTY_IMPORT_STATE);
@@ -1124,513 +1102,6 @@ function App() {
     { viewpointCharacterName: viewpointCharacter ?? undefined },
   ), [activeSceneCard, activeSceneText, cardBundle.characterCards, viewpointCharacter]);
 
-  // F8.7/F8.6：模型输出只走待确认建议，绝不直接写回正文或卡片真源。
-  const buildSummaryRequest = useCallback((operationId: string): SummaryRequest | null => {
-    if (activeSceneId === null) return null;
-    const summaryRequest: SummaryRequest = {
-      operationId,
-      snapshotId: `xiopus-context-${contextPresetSettings.selectedPresetName ?? 'default'}`,
-      slotId: 'summary-extraction',
-      sources: [{
-        sourceId: activeSceneId,
-        scope: activeSceneNode?.parentNodeId === null ? 'volume' : 'chapter',
-        displayTitle: activeSceneNode?.displayTitle ?? '当前场景',
-        manuscriptText: activeSceneText,
-        characterNames: cardBundle.characterCards.map((card) => card.canonicalName),
-        styleConstraints: [],
-      }],
-      candidateCount: 3,
-    };
-    return summaryRequest;
-  }, [activeSceneId, activeSceneNode, activeSceneText, cardBundle.characterCards, contextPresetSettings.selectedPresetName]);
-
-  const createSuggestionBlockFromDraft = useCallback((rawOutput: string): SuggestionBlock | null => {
-    const draftText = rawOutput.trim();
-    if (draftText.length === 0 || activeSceneId === null) return null;
-    return SuggestionBlockSchema.parse({
-      id: uuidv7(),
-      sceneId: activeSceneId,
-      originalText: activeSceneText,
-      suggestedText: draftText,
-      status: 'pending',
-      origin: 'ai',
-      snapshotBeforeAcceptance: null,
-      acceptedText: null,
-    });
-  }, [activeSceneId, activeSceneText]);
-
-  const handleModelSuggestionOutput = useCallback((slotId: string, rawOutput: string) => {
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawOutput);
-    } catch {
-      const suggestion = createSuggestionBlockFromDraft(rawOutput);
-      if (suggestion === null) {
-        setAiErrorText(`${slotId} 输出为空或未选择场景，未生成建议块`);
-        return;
-      }
-      setActiveSuggestion(suggestion);
-      setDraftSuggestion(suggestion);
-      setSlotStatusText(`任务槽位 ${slotId} 普通文本输出已转为待审阅建议块，未改动正文真源`);
-      return;
-    }
-    if (slotId === 'summary-extraction') {
-      const summaryRequest = buildSummaryRequest(uuidv7());
-      if (summaryRequest === null) {
-        setAiErrorText('未选择场景，无法构造摘要建议');
-        return;
-      }
-      let summaryOutputs;
-      try {
-        summaryOutputs = parseSummaryModelOutputs(rawOutput, summaryRequest.candidateCount);
-      } catch {
-        setAiErrorText('摘要输出未通过 schema 校验，未生成建议');
-        return;
-      }
-      const bundle = formatSummarySuggestions(summaryRequest, summaryOutputs);
-      setPendingSummarySuggestions(bundle.candidates.flatMap((candidate) => candidate.titleSuggestions));
-      setPendingSummaryTexts(bundle.candidates.map((candidate) => candidate.summaryText));
-      setSlotStatusText(`摘要建议 ${bundle.candidates.length} 条已入待确认队列，未改动正文真源`);
-      return;
-    }
-    if (slotId === 'card-fact-extraction') {
-      const parsedResult = ExtractionResultSchema.safeParse(parsedJson);
-      if (!parsedResult.success) {
-        setAiErrorText('卡片抽取输出未通过 schema 校验，未入队');
-        return;
-      }
-      const mapping = mapExtractionResultsToPendingQueue(parsedResult.data);
-      const queuedItems: ReviewQueueItem[] = [];
-      const rejectedReasons: string[] = mapping.rejectedClaims.map((claim) => `${claim.claimId}：${claim.reason}`);
-      for (const entry of mapping.pendingEntries) {
-        const matchedCard = entry.entityId !== null
-          ? cardBundle.characterCards.find((card) => card.id === entry.entityId)
-          : cardBundle.characterCards.find((card) =>
-            card.canonicalName === entry.entityName || card.displayName === entry.entityName ||
-            card.aliasTable.some((alias) => alias.text === entry.entityName));
-        if (matchedCard === undefined) {
-          rejectedReasons.push(`${entry.entryId}：无法按实体标识解析真实角色卡 UUID，拒绝入队`);
-          continue;
-        }
-        queuedItems.push({
-          itemId: entry.entryId,
-          riskLevel: 'high' as const,
-          incrementalFact: {
-            factId: entry.entryId,
-            kind: entry.factKind,
-            characterId: matchedCard.id,
-            claim: entry.claimText,
-            narrativeAnchor: entry.narrativeAnchor === null
-              ? { sceneId: activeSceneId ?? '', narrativeOrder: selectedNode?.narrativeOrder ?? 0 }
-              : entry.narrativeAnchor,
-          },
-          reviewNote: `待确认抽取条目（${entry.entityKind}）须人工裁决，不写真源`,
-        });
-      }
-      setAutomationQueueItems((previous) => [...previous, ...queuedItems]);
-      setPendingExtractionRejections(rejectedReasons);
-      setSlotStatusText(`抽取候选 ${queuedItems.length} 条待确认，拒绝 ${rejectedReasons.length} 条，未改卡片真源`);
-    }
-  }, [activeSceneId, buildSummaryRequest, cardBundle.characterCards, selectedNode?.narrativeOrder]);
-
-  const handleRunSearch = useCallback(() => {
-    if (project === null || searchState.query.trim().length === 0) {
-      setSearchState((previous) => ({ ...previous, statusText: '请输入检索词后再搜索' }));
-      return;
-    }
-    const range = resolveSearchNarrativeRange(searchState.fromNarrativeOrder, searchState.toNarrativeOrder);
-    if (range !== undefined
-      && range.fromNarrativeOrder !== undefined
-      && range.toNarrativeOrder !== undefined
-      && range.fromNarrativeOrder > range.toNarrativeOrder) {
-      setSearchState((previous) => ({ ...previous, statusText: '起始叙事顺序不得大于结束叙事顺序' }));
-      return;
-    }
-    setSearchState((previous) => ({ ...previous, statusText: '检索中…' }));
-    void platformClient.searchManuscript({
-      projectId: project.projectId,
-      query: searchState.query,
-      useRegex: searchState.useRegex,
-      matchWholeWord: searchState.matchWholeWord,
-      scopes: [...searchScopes],
-      range,
-      limit: MAX_SEARCH_HITS,
-      replacementPreview: searchState.replacementText.length > 0 ? searchState.replacementText : undefined,
-    }).then((result) => {
-      setSearchState((previous) => ({
-        ...previous,
-        hits: result.hits,
-        selectedHitIds: result.hits.map((hit) => hit.hitId),
-        totalCount: result.totalCount,
-        statusText: `命中 ${result.totalCount} 处（显示前 ${result.hits.length} 处）`,
-      }));
-      const currentSceneId = activeSceneIdRef.current;
-      if (currentSceneId !== null) {
-        const visibleRanges = result.hits
-          .filter((hit) => hit.sceneId === currentSceneId)
-          .map((hit) => ({ from: hit.startUtf16Offset, to: hit.endUtf16Offset }));
-        setActiveSearchDecorations(
-          createSearchRangeDecorations(visibleRanges, activeSceneTextRef.current, 'xiopus-search-hit'),
-        );
-      }
-    }).catch((error: unknown) => {
-      setSearchState((previous) => ({ ...previous, statusText: `检索失败：${String(error)}` }));
-    });
-  }, [project, searchScopes, searchState]);
-
-  const handleReplaceHits = useCallback(() => {
-    if (project === null) {
-      setSearchState((previous) => ({ ...previous, statusText: '作品尚未创建，无法替换' }));
-      return;
-    }
-    if (searchState.selectedHitIds.length === 0) {
-      setSearchState((previous) => ({ ...previous, statusText: '请先选择要替换的命中项' }));
-      return;
-    }
-    flushPendingSaveRefCallback();
-    void platformClient.replaceManuscript({
-      projectId: project.projectId,
-      hitIds: [...searchState.selectedHitIds],
-      replacementText: searchState.replacementText,
-    }).then((result) => {
-      setUndoHistory([]);
-      setRedoHistory([]);
-      setActiveSearchDecorations(undefined);
-      const affectedSet = new Set(result.affectedSceneIds);
-      void Promise.all(result.affectedSceneIds.map((sceneId) => {
-        const node = nodes.find((candidate) => candidate.nodeId === sceneId) ?? null;
-        return platformClient.loadSceneText({
-          projectDirectory: project.projectDirectory,
-          sceneRelativePath: sceneRelativePathForNode(node, sceneId),
-        }).then((refreshedText) => ({ sceneId, refreshedText }));
-      })).then((refreshed) => {
-        setSceneTextByNode((previous) => {
-          const updated = { ...previous };
-          for (const item of refreshed) {
-            updated[item.sceneId] = item.refreshedText;
-          }
-          return updated;
-        });
-      }).catch((error: unknown) => {
-        setSaveErrorText(`替换后重读正文失败：${String(error)}`);
-      });
-      setSearchState((previous) => ({
-        ...previous,
-        hits: previous.hits.filter((hit) => !affectedSet.has(hit.sceneId)),
-        selectedHitIds: [],
-        undoSnapshotId: result.undoSnapshotId,
-        statusText: formatReplaceUndoStatus(result.undoSnapshotId, result.replacedCount),
-      }));
-      setSnapshotStatusText(`批量替换已留撤销快照 ${result.undoSnapshotId}`);
-      workspaceStore.setSaveStatus('saved');
-    }).catch((error: unknown) => {
-      setSearchState((previous) => ({ ...previous, statusText: `替换失败：${String(error)}` }));
-    });
-  }, [flushPendingSaveRefCallback, nodes, project, searchState, workspaceStore]);
-
-  const handleRetryOperation = useCallback((failedEntry: OperationHistoryEntry) => {
-    const params = buildRetryOperationParams(failedEntry, uuidv7(), 'user_regenerate');
-    void startAiStream({
-      operationId: params.operationId,
-      projectId: params.projectId,
-      providerId: params.providerId,
-      taskKind: slotToTaskKind(params.slotId),
-      slotId: params.slotId,
-      baseUrl: customBaseUrlByProvider[params.providerId],
-      prompt: '重试上次失败或取消的 AI 任务；仅输出建议文本，不得直接改写正文。',
-      onChunk: (chunk) => setStreamState((previous) => previous === null ? previous : { ...previous, draftText: previous.draftText + chunk.deltaText }),
-      onCompletion: (completion) => setSlotStatusText(`重试任务 ${params.operationId}：${completion.reason}`),
-    }).catch((error: unknown) => setAiErrorText(`重试失败：${String(error)}`));
-  }, [customBaseUrlByProvider]);
-
-  const createSnapshotBeforeAcceptance = useCallback(async (suggestion: SuggestionBlock) => {
-    if (project === null) {
-      throw new Error('作品尚未落盘，无法生成采纳前快照');
-    }
-    const result = await platformClient.createSnapshot({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      sceneId: suggestion.sceneId,
-      label: `采纳前快照 · ${suggestion.id}`,
-      reason: 'before_ai_acceptance',
-    });
-    return markSnapshotBeforeAcceptance(suggestion, result.snapshot_id);
-  }, [project]);
-
-  const writeAcceptedTextToSource = useCallback(async (sceneId: string, acceptedText: string) => {
-    if (project === null) {
-      throw new Error('作品尚未落盘，无法写回真源');
-    }
-    const relativePath = sceneId === activeSceneId
-      ? activeSceneRelativePath
-      : sceneRelativePathForNode(nodes.find((node) => node.nodeId === sceneId) ?? null, sceneId);
-    await platformClient.saveSceneText({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      sceneId,
-      sceneRelativePath: relativePath,
-      text: acceptedText,
-    });
-  }, [activeSceneId, activeSceneRelativePath, nodes, project]);
-
-  const handleAcceptSuggestion = useCallback((suggestion: SuggestionBlock, acceptedText: string) => {
-    void (async () => {
-      try {
-        const withSnapshot = await createSnapshotBeforeAcceptance(suggestion);
-        const beforeText = sceneTextByNodeRef.current[suggestion.sceneId] ?? '';
-        await writeAcceptedTextToSource(suggestion.sceneId, acceptedText);
-        setLastAcceptedSuggestion({ suggestion, beforeText });
-        setUndoHistory([]);
-        setRedoHistory([]);
-        setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: acceptedText }));
-        setActiveSuggestion(null);
-        setDraftSuggestion(null);
-        setSlotStatusText(`建议块已留快照 ${withSnapshot.snapshotBeforeAcceptance} 并人工采纳写回真源`);
-        workspaceStore.setSaveStatus('saved');
-        emitAutomationEvent('suggestion_accepted');
-      } catch (error: unknown) {
-        setAiErrorText(`建议块采纳失败，正文真源未改动：${String(error)}`);
-      }
-    })();
-  }, [createSnapshotBeforeAcceptance, emitAutomationEvent, workspaceStore, writeAcceptedTextToSource]);
-
-
-  const handleUndoAcceptedSuggestion = useCallback(() => {
-    if (lastAcceptedSuggestion === null || project === null) {
-      setSlotStatusText('没有可单事务撤销的建议块采纳');
-      return;
-    }
-    const { suggestion, beforeText } = lastAcceptedSuggestion;
-    void (async () => {
-      try {
-        const snapshot = await platformClient.createSnapshot({
-          projectDirectory: project.projectDirectory,
-          projectId: project.projectId,
-          sceneId: suggestion.sceneId,
-          label: `撤销采纳前留档 · ${suggestion.id}`,
-          reason: 'before_restore',
-        });
-        await platformClient.saveSceneText({
-          projectDirectory: project.projectDirectory,
-          projectId: project.projectId,
-          sceneId: suggestion.sceneId,
-          sceneRelativePath: sceneRelativePathForNode(nodes.find((node) => node.nodeId === suggestion.sceneId) ?? null, suggestion.sceneId),
-          text: beforeText,
-        });
-        setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: beforeText }));
-        setLastAcceptedSuggestion(null);
-        setSlotStatusText(`已采纳建议块 ${suggestion.id} 已留快照 ${snapshot.snapshot_id} 并单事务撤销写回原正文`);
-      } catch (error: unknown) {
-        setAiErrorText(`建议块撤销失败，正文真源未改动：${String(error)}`);
-      }
-    })();
-  }, [lastAcceptedSuggestion, nodes, project]);
-
-  const handleRejectSuggestion = useCallback((suggestion: SuggestionBlock) => {
-    setActiveSuggestion(null);
-    setDraftSuggestion(null);
-    setSlotStatusText(`建议块 ${suggestion.id} 已拒绝，正文真源未改动`);
-  }, []);
-
-  const handlePartialAcceptSuggestion = useCallback((
-    suggestion: SuggestionBlock,
-    acceptance: PartialAcceptance,
-  ) => {
-    if (acceptance.status === 'rejected') {
-      handleRejectSuggestion(suggestion);
-      return;
-    }
-    void (async () => {
-      try {
-        const withSnapshot = await createSnapshotBeforeAcceptance(suggestion);
-        const beforeText = sceneTextByNodeRef.current[suggestion.sceneId] ?? '';
-        await writeAcceptedTextToSource(suggestion.sceneId, acceptance.acceptedText);
-        setLastAcceptedSuggestion({ suggestion, beforeText });
-        setUndoHistory([]);
-        setRedoHistory([]);
-        setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: acceptance.acceptedText }));
-        setActiveSuggestion(null);
-        setSlotStatusText(
-          `建议块部分采纳（${acceptance.acceptedSegmentIds.length} 段）并留快照 ${withSnapshot.snapshotBeforeAcceptance}`,
-        );
-        workspaceStore.setSaveStatus('saved');
-      } catch (error: unknown) {
-        setAiErrorText(`建议块部分采纳失败，正文真源未改动：${String(error)}`);
-      }
-    })();
-  }, [createSnapshotBeforeAcceptance, handleRejectSuggestion, workspaceStore, writeAcceptedTextToSource]);
-
-  const handleCancelAiOperation = useCallback(() => {
-    const handle = aiHandleRef.current;
-    if (handle === null) {
-      setSlotStatusText('当前没有运行中的 AI 流式任务');
-      return;
-    }
-    void handle.cancel().then((cancelled) => {
-      setSlotStatusText(cancelled ? 'AI 流式任务已显式取消' : 'AI 流式任务已结束或无法取消');
-    }).catch((error: unknown) => {
-      setAiErrorText(`取消 AI 操作失败：${String(error)}`);
-    });
-  }, []);
-
-  const handleRunSlot = useCallback((slotId: string) => {
-    if (project === null) {
-      setAiErrorText('作品尚未创建，无法启动 AI 操作');
-      return;
-    }
-    if (aiHandleRef.current !== null) {
-      setAiErrorText('已有 AI 流式任务运行中，请先取消或等待完成');
-      return;
-    }
-    // L0/L1 无模型时仍允许通过默认 provider 发起显式人工请求；档位在调用历史与审阅门槛中生效。
-    const currentAutonomyLevel = workspaceStore.autonomyLevel;
-    const streamedProviderId = modelBySlot[slotId] ?? DEFAULT_AI_PROVIDER_ID;
-    // 实际发送内容与七层上下文预览同源，正文只作为变量值经高熵分隔符包裹发送。
-    const generationBundle = buildGenerationPrompt({
-      mode: generationMode,
-      sceneText: activeSceneText,
-      characterSheet: contextSnapshot.includedSegments.map((segment) => segment.text).join('\n'),
-      targetViewpointName: viewpointCharacter,
-      tenseTarget: null,
-      emotionTarget: null,
-      styleConstraints: [],
-    });
-    const activeTemplate = promptTemplates.find((template) => template.templateId === selectedPromptTemplateId);
-    let systemPrompt = generationBundle.systemPrompt;
-    if (activeTemplate !== undefined) {
-      validatePromptTemplate(activeTemplate);
-      const guarded = wrapManuscriptForPrompt(activeSceneText);
-      const rendered = renderPromptTemplate(
-        activeTemplate,
-        { SceneText: activeSceneText, CharacterSheet: generationBundle.systemPrompt },
-        activeTemplate.wrapManuscriptWithDelimiter ? guarded : null,
-      );
-      systemPrompt = `${rendered.systemPrompt}\n${generationBundle.systemPrompt}`;
-    }
-    const summaryRequest = slotId === 'summary-extraction' ? buildSummaryRequest(uuidv7()) : null;
-    const summaryPrompt = summaryRequest === null ? null : buildSummaryTaskPrompt(summaryRequest);
-    const dialoguePrompt = slotId === 'dialogue-polish' && dialogueContext !== null
-      ? buildDialoguePolishPrompt({
-          operationId: uuidv7(),
-          slotId: 'dialogue-polish',
-          characterId: dialogueContext.task.characterId,
-          characterName: dialogueContext.task.characterName,
-          sceneText: dialogueContext.task.sceneText,
-          originalUtterance: dialogueContext.task.originalUtterance,
-          voiceSamples: [...dialogueContext.task.positiveSamples, ...dialogueContext.task.negativeSamples].map(
-            (sample): VoiceSampleInjectionInput => ({
-              sampleId: sample.sampleId,
-              characterId: sample.characterId,
-              characterName: sample.characterName,
-              polarity: sample.polarity,
-              utterance: sample.utterance,
-              context: sample.note,
-              emotion: null,
-            }),
-          ),
-          styleConstraints: dialogueContext.task.styleConstraints,
-          candidateCount: 3,
-        })
-      : null;
-    const prompt = summaryPrompt !== null
-      ? [summaryPrompt.systemPrompt, summaryPrompt.wrappedManuscript].join('\n')
-      : dialoguePrompt !== null
-        ? [dialoguePrompt.systemPrompt, dialoguePrompt.wrappedSceneText].join('\n')
-        : [
-            ...contextSnapshot.includedSegments.map((segment) => `[${segment.sourceLabel}]\n${segment.text}`),
-            systemPrompt,
-            generationBundle.wrappedManuscript,
-          ].join('\n');
-    const operationId = uuidv7();
-    streamedDraftRef.current = '';
-    void (async () => {
-      try {
-        const handle = await startAiStream({
-          operationId,
-          projectId: project.projectId,
-          providerId: streamedProviderId,
-          taskKind: slotToTaskKind(slotId),
-          slotId,
-          baseUrl: customBaseUrlByProvider[streamedProviderId],
-          autonomyLevel: workspaceStore.autonomyLevel,
-          prompt,
-          onChunk: (chunk) => {
-            streamedDraftRef.current += chunk.deltaText;
-            setStreamState((previous) => previous === null ? previous : {
-              ...previous,
-              draftText: previous.draftText + chunk.deltaText,
-            });
-          },
-          onCompletion: (completion: AiStreamCompletion) => {
-            aiHandleRef.current = null;
-            if (completion.reason === 'completed') {
-              setSlotStatusText(`任务槽位 ${slotId} 流式完成，建议在审阅区人工裁决`);
-            } else if (completion.reason === 'cancelled') {
-              setSlotStatusText(`任务槽位 ${slotId} 已取消`);
-            } else {
-              setAiErrorText(`任务槽位 ${slotId} 失败：${completion.errorMessage ?? '未知错误'}`);
-            }
-            if (completion.reason === 'completed') {
-              handleModelSuggestionOutput(slotId, streamedDraftRef.current);
-            }
-            setStreamState(null);
-          },
-        });
-        aiHandleRef.current = handle;
-        setOperationHistory((previous) => appendOperationHistory(previous, {
-          entryId: uuidv7(),
-          operationId: handle.operationId,
-          projectId: project.projectId,
-          rootOperationId: handle.operationId,
-          attemptNumber: 1,
-          slotId: slotId as OperationHistoryEntry['slotId'],
-          providerId: streamedProviderId,
-          modelId: streamedProviderId,
-          snapshotId: '',
-          autonomyLevel: currentAutonomyLevel,
-          status: 'running',
-          startedAt: new Date().toISOString(),
-          finishedAt: null,
-          usage: null,
-          retryReason: null,
-          parentOperationId: null,
-          errorMessage: null,
-          idempotencyKey: handle.operationId,
-        }));
-        setStreamState({ operationId: handle.operationId, slotId, draftText: '' });
-        setSlotStatusText(`任务槽位 ${slotId} 已通过 ${streamedProviderId} 启动真实流式请求`);
-      } catch (error: unknown) {
-        aiHandleRef.current = null;
-        setStreamState(null);
-        setAiErrorText(`任务槽位 ${slotId} 启动失败：${String(error)}`);
-      }
-    })();
-  }, [activeSceneText, contextSnapshot.includedSegments, customBaseUrlByProvider, generationMode, modelBySlot, project, promptTemplates, selectedPromptTemplateId, viewpointCharacter, workspaceStore.autonomyLevel]);
-
-  const handleFinalizeStreamDraft = useCallback(() => {
-    if (streamState === null || activeSceneId === null) return;
-    const draftText = streamState.draftText.trim();
-    if (draftText.length === 0) {
-      setAiErrorText('流式输出为空，无法生成建议块');
-      return;
-    }
-    setActiveSuggestion(
-      SuggestionBlockSchema.parse({
-        id: uuidv7(),
-        sceneId: activeSceneId,
-        originalText: activeSceneText,
-        suggestedText: draftText,
-        status: 'pending',
-        origin: 'ai',
-        snapshotBeforeAcceptance: null,
-        acceptedText: null,
-      }),
-    );
-    setStreamState(null);
-    setDraftSuggestion(activeSuggestion);
-    setSlotStatusText('已生成待审阅建议块草稿；请逐条人工裁决，采纳前会先留快照');
-  }, [activeSceneId, activeSceneText, streamState]);
-
   // 左侧结构树沿用既有 SmartViewDefinition 形态；标签存储与智能视图管理器共用同一份文档。
   const smartViews: SmartViewDefinition[] = useMemo(() => [
     { viewId: 'drafting', label: '写作中', statuses: ['draft', 'revising', 'needs_patch'], tags: [] },
@@ -2008,6 +1479,93 @@ function App() {
     setContextPresetSettings,
     setManualContextSegments,
     setSlotStatusText,
+  });
+
+  const {
+    handleModelSuggestionOutput,
+    handleAcceptSuggestion,
+    handleUndoAcceptedSuggestion,
+    handleRejectSuggestion,
+    handlePartialAcceptSuggestion,
+  } = useSuggestionActions({
+    project,
+    activeSceneId,
+    activeSceneText,
+    activeSceneRelativePath,
+    selectedNode,
+    nodes,
+    characterCards: cardBundle.characterCards,
+    selectedPresetName: contextPresetSettings.selectedPresetName,
+    sceneTextByNodeRef,
+    lastAcceptedSuggestion,
+    setLastAcceptedSuggestion,
+    setActiveSuggestion,
+    setDraftSuggestion,
+    setUndoHistory,
+    setRedoHistory,
+    setSceneTextByNode,
+    setSlotStatusText,
+    setAiErrorText,
+    setPendingSummarySuggestions,
+    setPendingSummaryTexts,
+    setAutomationQueueItems,
+    setPendingExtractionRejections,
+    workspaceStore,
+    emitAutomationEvent,
+    sceneRelativePathForNode,
+  });
+
+  const {
+    handleRetryOperation,
+    handleCancelAiOperation,
+    handleRunSlot,
+    handleFinalizeStreamDraft,
+  } = useAiGeneration({
+    project,
+    activeSceneId,
+    activeSceneText,
+    activeSceneNode,
+    contextSnapshot,
+    activeSuggestion,
+    viewpointCharacter,
+    characterNames: cardBundle.characterCards.map((card) => card.canonicalName),
+    selectedPresetName: contextPresetSettings.selectedPresetName,
+    customBaseUrlByProvider,
+    modelBySlot,
+    generationMode,
+    promptTemplates,
+    selectedPromptTemplateId,
+    workspaceStore,
+    dialogueContext,
+    aiHandleRef,
+    streamedDraftRef,
+    streamState,
+    setStreamState,
+    setOperationHistory,
+    setActiveSuggestion,
+    setDraftSuggestion,
+    setSlotStatusText,
+    setAiErrorText,
+    handleModelSuggestionOutput,
+  });
+
+  const { handleRunSearch, handleReplaceHits } = useSearchReplace({
+    project,
+    nodes,
+    searchState,
+    searchScopes,
+    activeSceneIdRef,
+    activeSceneTextRef,
+    setSearchState,
+    setActiveSearchDecorations,
+    setUndoHistory,
+    setRedoHistory,
+    setSceneTextByNode,
+    setSaveErrorText,
+    setSnapshotStatusText,
+    flushPendingSaveRefCallback,
+    workspaceStore,
+    sceneRelativePathForNode,
   });
 
   const shellProps: AppShellProps = {
