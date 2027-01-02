@@ -223,12 +223,14 @@ fn save_scene_text_with_state(
     let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
     db::upsert_scene_projection(&transaction, &project_id, &scene_id, &scene_relative_path, &text, &content_hash)
         .map_err(|cause| cause.to_string())?;
+    let version = events::next_entity_version(&transaction, &project_id, &scene_id)
+        .map_err(|cause| cause.to_string())?;
     db::append_event_log(
         &transaction,
         &project_id,
         &scene_id,
         "scene",
-        1,
+        version,
         "human",
         "L1",
         "accepted",
@@ -239,7 +241,26 @@ fn save_scene_text_with_state(
     transaction.commit().map_err(|cause| cause.to_string())?;
     write_dirty_marker_safely(&project_id, &scene_relative_path, &content_hash);
     state.update_external_watch_baseline(directory, &scene_relative_path, Some(&content_hash));
+    refresh_external_watch_baseline_from_disk(state, directory);
     Ok(content_hash)
+}
+
+fn refresh_external_watch_baseline_from_disk(
+    state: &commands::CommandState,
+    project_directory: &std::path::Path,
+) {
+    if !state.has_external_watch(project_directory) {
+        return;
+    }
+    let Ok(files) = db::list_scene_files(project_directory) else {
+        return;
+    };
+    for (relative_path, scene_path) in files {
+        if let Ok(body) = std::fs::read_to_string(&scene_path) {
+            let hash = db::sha256_hex(body.as_bytes());
+            state.update_external_watch_baseline(project_directory, &relative_path, Some(&hash));
+        }
+    }
 }
 
 #[tauri::command]
@@ -306,16 +327,29 @@ fn restore_snapshot(
     let body = snapshot::read_snapshot_body(directory, &record).map_err(|cause| cause.to_string())?;
     let relative_path = snapshot::resolve_scene_relative_path(&connection, &project_id, &record.scene_id)
         .map_err(|cause| cause.to_string())?;
-    let current_disk_body = files::read_scene_text(directory, &relative_path).unwrap_or_default();
-    snapshot::archive_before_restore(&connection, directory, &project_id, &record.scene_id, &current_disk_body)
-        .map_err(|cause| cause.to_string())?;
     files::write_scene_text(directory, &relative_path, &body).map_err(|cause| cause.to_string())?;
     let mut mutable_connection = connection;
     let transaction = mutable_connection.transaction().map_err(|cause| cause.to_string())?;
     let content_hash = db::sha256_hex(body.as_bytes());
     db::upsert_scene_projection(&transaction, &project_id, &record.scene_id, &relative_path, &body, &content_hash)
         .map_err(|cause| cause.to_string())?;
+    events::append_idempotent_event(
+        &transaction,
+        &events::EventLogInput {
+            project_id: project_id.clone(),
+            entity_id: record.scene_id.clone(),
+            entity_type: "scene".to_string(),
+            source: events::EventSource::Human,
+            autonomy_level: "L1".to_string(),
+            adoption_status: events::AdoptionStatus::NotApplicable,
+            source_operation_id: None,
+            summary: format!("回退到快照 {snapshot_id}"),
+            idempotency_key: Some(format!("restore-snapshot:{snapshot_id}")),
+        },
+    )
+    .map_err(|cause| cause.to_string())?;
     transaction.commit().map_err(|cause| cause.to_string())?;
+    write_dirty_marker_safely(&project_id, &relative_path, &content_hash);
     Ok(1)
 }
 
@@ -544,21 +578,92 @@ fn apply_snapshot_retention_policy(
     keep_locked: Option<bool>,
 ) -> Result<RetentionReportPayload, String> {
     let (mut connection, project_directory) = commands::open_project_by_id(&project_id)?;
-    let policy = snapshot::SnapshotRetentionPolicy {
-        recent_versions_per_scene: max_count_per_scene.unwrap_or(20) as usize,
-        keep_daily: retain_days.unwrap_or(7) as usize,
-        keep_weekly: retain_days.unwrap_or(7) as usize / 7,
-    };
-    let report = snapshot::apply_retention_policy(&mut connection, &project_directory, &policy)
+    let keep_locked = keep_locked.unwrap_or(true);
+    let retain_days = retain_days.unwrap_or(90);
+    let max_count_per_scene = max_count_per_scene.unwrap_or(20) as usize;
+    let now = chrono::Utc::now();
+    let mut statement = connection
+        .prepare(
+            "SELECT snapshot_id, scene_id, content_hash, is_locked, reason, created_at
+               FROM snapshots WHERE project_id = ?1
+              ORDER BY created_at DESC, rowid DESC",
+        )
         .map_err(|cause| cause.to_string())?;
+    let rows = statement
+        .query_map([&project_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)? != 0,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })
+        .map_err(|cause| cause.to_string())?;
+    let mut records = Vec::new();
+    for row in rows {
+        records.push(row.map_err(|cause| cause.to_string())?);
+    }
+    drop(statement);
+
+    let mut candidate_ids = std::collections::HashSet::new();
+    let mut content_hashes_by_id = std::collections::HashMap::new();
+    let age_limit = now - chrono::Duration::days(i64::from(retain_days));
+    let mut index_by_scene: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (snapshot_id, scene_id, content_hash, is_locked, reason, created_at) in &records {
+        let kept_count = *index_by_scene.entry(scene_id.as_str()).or_insert(0);
+        if (keep_locked && *is_locked) || reason.as_deref() == Some("before_restore") {
+            index_by_scene.insert(scene_id.as_str(), kept_count + 1);
+            continue;
+        }
+        let is_expired = created_at
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .ok()
+            .is_some_and(|created| created < age_limit);
+        if kept_count >= max_count_per_scene || is_expired {
+            content_hashes_by_id.insert(snapshot_id.clone(), content_hash.clone());
+            candidate_ids.insert(snapshot_id.clone());
+        } else {
+            index_by_scene.insert(scene_id.as_str(), kept_count + 1);
+        }
+    }
+
+    let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
+    let mut removed_ids = Vec::new();
+    for snapshot_id in &candidate_ids {
+        transaction
+            .execute(
+                "DELETE FROM snapshots WHERE project_id = ?1 AND snapshot_id = ?2",
+                [&project_id, snapshot_id],
+            )
+            .map_err(|cause| cause.to_string())?;
+        if let Some(content_hash) = content_hashes_by_id.get(snapshot_id) {
+            let remaining_references: i64 = transaction
+                .query_row(
+                    "SELECT COUNT(*) FROM snapshots WHERE content_hash = ?1",
+                    [content_hash],
+                    |row| row.get(0),
+                )
+                .map_err(|cause| cause.to_string())?;
+            if remaining_references == 0 {
+                let content_path = snapshot::snapshots_directory(&project_directory)
+                    .join(format!("{content_hash}.zst"));
+                if content_path.exists() {
+                    std::fs::remove_file(&content_path).map_err(|cause| cause.to_string())?;
+                }
+            }
+        }
+        removed_ids.push(snapshot_id.clone());
+    }
+    transaction.commit().map_err(|cause| cause.to_string())?;
     let remaining: i64 = connection
         .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
         .map_err(|cause| cause.to_string())?;
-    let _ = keep_locked;
     Ok(RetentionReportPayload {
-        removed_count: report.deleted_snapshot_ids.len(),
+        removed_count: removed_ids.len(),
         remaining_count: remaining as usize,
-        removed_snapshot_ids: report.deleted_snapshot_ids,
+        removed_snapshot_ids: removed_ids,
     })
 }
 
@@ -708,11 +813,15 @@ fn start_scheduled_checkpoint_worker<R: tauri::Runtime>(app_handle: &tauri::AppH
 fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) {
     use tauri::{Emitter, Manager};
 
-    let Some(state) = app_handle.try_state::<std::sync::Arc<commands::CommandState>>() else {
+    let Some(state) = app_handle
+        .try_state::<std::sync::Arc<commands::CommandState>>()
+        .map(|shared| std::sync::Arc::clone(shared.inner()))
+    else {
         return;
     };
     for project_directory in commands::candidate_project_directories().into_values() {
         let baseline = state.scene_hash_baseline(&project_directory);
+        let callback_state = std::sync::Arc::clone(&state);
         let event_handle = app_handle.clone();
         let watch_handle = external_watch::start_external_watch(
             project_directory.clone(),
@@ -729,6 +838,13 @@ fn start_external_watches_for_app<R: tauri::Runtime>(app_handle: &tauri::AppHand
                     relative_path = %logging::redact_sensitive_text(&event.relative_path),
                     "external scene change detected"
                 );
+                if event.status != external_watch::ExternalSceneChangeKind::Unchanged {
+                    callback_state.update_external_watch_baseline(
+                        std::path::Path::new(&event.project_directory),
+                        &event.relative_path,
+                        event.observed_content_hash.as_deref(),
+                    );
+                }
                 let _ = event_handle.emit(
                     commands::EXTERNAL_SCENE_CHANGE_EVENT_NAME,
                     event,
@@ -830,11 +946,12 @@ pub fn run() {
 }
 
 #[cfg(test)]
+pub(crate) static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-
-    static DATA_DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn with_isolated_data_dir(label: &str, action: impl FnOnce(&std::path::Path)) {
         let data_directory = std::env::temp_dir().join(format!(
@@ -915,6 +1032,76 @@ mod tests {
         drop(connection);
         commands::register_test_project_directory(&project_id, project_directory.clone());
         (project_id, parent, relative_path.to_string())
+    }
+
+    #[test]
+    fn repeated_non_empty_scene_saves_increment_event_version_and_refresh_projection() {
+        let (project_id, parent, relative_path) = setup_trash_command_project("repeated-saves");
+        let project_directory = parent.join("长夜·回收站");
+        let scene_id: String = db::open_project_db(&project_directory)
+            .unwrap()
+            .query_row(
+                "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
+                [&project_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap();
+        let state = commands::CommandState::default();
+        let first_body = "沈砚推开门，林清抬起头。";
+        let second_body = "沈砚把茶杯放在桌上，林清轻声问起旧信。";
+        let first_hash = save_scene_text_with_state(
+            &state,
+            project_directory.to_string_lossy().into_owned(),
+            project_id.clone(),
+            scene_id.clone(),
+            relative_path.clone(),
+            first_body.to_string(),
+        )
+        .unwrap();
+        assert_eq!(first_hash, db::sha256_hex(first_body.as_bytes()));
+        let second_hash = save_scene_text_with_state(
+            &state,
+            project_directory.to_string_lossy().into_owned(),
+            project_id.clone(),
+            scene_id.clone(),
+            relative_path.clone(),
+            second_body.to_string(),
+        )
+        .unwrap();
+        assert_eq!(second_hash, db::sha256_hex(second_body.as_bytes()));
+
+        let connection = db::open_project_db(&project_directory).unwrap();
+        let versions: Vec<i64> = connection
+            .prepare(
+                "SELECT version FROM event_log
+                 WHERE project_id = ?1 AND entity_id = ?2 ORDER BY version",
+            )
+            .unwrap()
+            .query_map([&project_id, &scene_id], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(versions, vec![1, 2]);
+        let projection: (String, String) = connection
+            .query_row(
+                "SELECT body, content_sha256 FROM scene_fts WHERE project_id = ?1 AND scene_id = ?2",
+                [&project_id, &scene_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(projection.0, second_body);
+        assert_eq!(projection.1, second_hash);
+        let node_version: i64 = connection
+            .query_row(
+                "SELECT version FROM structure_nodes WHERE node_id = ?1",
+                [&scene_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(node_version, 3);
+        drop(connection);
+        assert_eq!(files::read_scene_text(&project_directory, &relative_path).unwrap(), second_body);
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
@@ -1388,6 +1575,175 @@ mod tests {
             drop(connection);
             fs::remove_dir_all(parent).unwrap();
         });
+    }
+
+    #[test]
+    fn restore_snapshot_appends_event_log_without_duplicate_before_restore_archive() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        with_isolated_data_dir("restore-event", |data_directory| {
+            let (project_id, parent, relative_path) = setup_trash_command_project("restore-event");
+            let project_directory = parent.join("长夜·回收站");
+            let first_body = "沈砚推开门，林清抬起头。";
+            let second_body = "沈砚把茶杯放在桌上，林清轻声问起旧信。";
+            let scene_id: String = db::open_project_db(&project_directory)
+                .unwrap()
+                .query_row(
+                    "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
+                    [&project_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let first_snapshot = snapshot::create_snapshot(
+                &db::open_project_db(&project_directory).unwrap(),
+                &project_directory,
+                &project_id,
+                &scene_id,
+                first_body,
+                Some("定稿前留档"),
+                snapshot::SnapshotReason::Manual,
+                true,
+            )
+            .unwrap();
+            files::write_scene_text(&project_directory, &relative_path, second_body).unwrap();
+            recovery::mark_scene_dirty(
+                data_directory,
+                &project_id,
+                &relative_path,
+                &db::sha256_hex(second_body.as_bytes()),
+                &db::now_rfc3339(),
+            )
+            .unwrap();
+
+            assert_eq!(
+                restore_snapshot(
+                    project_directory.to_string_lossy().into_owned(),
+                    project_id.clone(),
+                    first_snapshot.snapshot_id.clone(),
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                files::read_scene_text(&project_directory, &relative_path).unwrap(),
+                first_body
+            );
+            let connection = db::open_project_db(&project_directory).unwrap();
+            let snapshot_count: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+                    [&project_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            // 回退前留档由前端 before_restore 快照负责，后端不再重复留档。
+            assert_eq!(snapshot_count, 1);
+            let restore_events: Vec<String> = {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT summary FROM event_log
+                          WHERE project_id = ?1 AND summary LIKE '回退到快照%' ORDER BY version",
+                    )
+                    .unwrap();
+                statement
+                    .query_map([&project_id], |row| row.get(0))
+                    .unwrap()
+                    .map(|row| row.unwrap())
+                    .collect()
+            };
+            assert_eq!(
+                restore_events,
+                vec![format!("回退到快照 {}", first_snapshot.snapshot_id)]
+            );
+            let drafts = recovery::list_unclean_drafts(data_directory).unwrap();
+            assert_eq!(drafts.len(), 1);
+            assert_eq!(drafts[0].content_hash, db::sha256_hex(first_body.as_bytes()));
+            drop(connection);
+            fs::remove_dir_all(parent).unwrap();
+        });
+    }
+
+    #[test]
+    fn apply_snapshot_retention_policy_honors_keep_locked_and_retain_days() {
+        let (project_id, parent, _relative_path) = setup_trash_command_project("retention-policy");
+        let project_directory = parent.join("长夜·回收站");
+        let scene_id: String = db::open_project_db(&project_directory)
+            .unwrap()
+            .query_row(
+                "SELECT node_id FROM structure_nodes WHERE project_id = ?1",
+                [&project_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let connection = db::open_project_db(&project_directory).unwrap();
+        for index in 0..4 {
+            let body = format!("沈砚第 {index} 次改写正文。");
+            snapshot::create_snapshot(
+                &connection,
+                &project_directory,
+                &project_id,
+                &scene_id,
+                &body,
+                None,
+                snapshot::SnapshotReason::BeforeAutosave,
+                false,
+            )
+            .unwrap();
+        }
+        let expired_created = snapshot::create_snapshot(
+            &connection,
+            &project_directory,
+            &project_id,
+            &scene_id,
+            "沈砚很久以前的改写正文。",
+            None,
+            snapshot::SnapshotReason::BeforeAutosave,
+            false,
+        )
+        .unwrap();
+        connection
+            .execute(
+                "UPDATE snapshots SET created_at = ?1 WHERE snapshot_id = ?2",
+                rusqlite::params![
+                    (chrono::Utc::now() - chrono::Duration::days(120)).to_rfc3339(),
+                    expired_created.snapshot_id
+                ],
+            )
+            .unwrap();
+        let locked_created = snapshot::create_snapshot(
+            &connection,
+            &project_directory,
+            &project_id,
+            &scene_id,
+            "沈砚锁定留档正文。",
+            None,
+            snapshot::SnapshotReason::BeforeAutosave,
+            true,
+        )
+        .unwrap();
+        drop(connection);
+
+        let report = apply_snapshot_retention_policy(project_id.clone(), Some(2), Some(90), Some(true))
+            .unwrap();
+        assert!(report.removed_snapshot_ids.contains(&expired_created.snapshot_id));
+        assert!(!report.removed_snapshot_ids.contains(&locked_created.snapshot_id));
+        assert_eq!(report.removed_count, report.removed_snapshot_ids.len());
+        assert_eq!(report.remaining_count, 2);
+        assert_eq!(report.remaining_count + report.removed_count, 6);
+
+        let unlocked_report = apply_snapshot_retention_policy(project_id.clone(), Some(0), Some(90), Some(false))
+            .unwrap();
+        assert!(unlocked_report.removed_snapshot_ids.contains(&locked_created.snapshot_id));
+        let connection = db::open_project_db(&project_directory).unwrap();
+        let remaining: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+                [&project_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining as usize, unlocked_report.remaining_count);
+        drop(connection);
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

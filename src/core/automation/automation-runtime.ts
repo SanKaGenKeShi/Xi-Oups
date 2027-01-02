@@ -60,7 +60,6 @@ export const AutomationTriggerRequestSchema = z.object({
   occurredAtMs: z.number().int().nonnegative(),
   nowMs: z.number().int().nonnegative(),
   autonomyLevel: z.enum(["L0", "L1", "L2", "L3", "L4"]),
-  rules: z.array(z.unknown()),
   state: AutomationTriggerStateSchema,
 });
 export type AutomationTriggerRequest = z.infer<typeof AutomationTriggerRequestSchema>;

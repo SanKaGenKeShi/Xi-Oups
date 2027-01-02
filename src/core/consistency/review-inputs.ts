@@ -126,49 +126,139 @@ export interface ReviewIssueSummary {
 const CJK_WORD = /[\u4e00-\u9fff]+|[A-Za-z0-9_]{2,}/g;
 const SPEECH_LINE = /^[^:：\n]{1,24}[:：]/;
 
-function editDistance(left: string, right: string): number {
-  const leftChars = Array.from(left);
-  const rightChars = Array.from(right);
-  const distances: number[][] = Array.from({ length: leftChars.length + 1 }, () =>
-    Array.from({ length: rightChars.length + 1 }, () => 0),
-  );
-  for (let row = 0; row <= leftChars.length; row += 1) {
-    distances[row][0] = row;
-  }
-  for (let column = 0; column <= rightChars.length; column += 1) {
-    distances[0][column] = column;
-  }
-  for (let row = 1; row <= leftChars.length; row += 1) {
-    for (let column = 1; column <= rightChars.length; column += 1) {
-      const substitutionCost = leftChars[row - 1] === rightChars[column - 1] ? 0 : 1;
-      distances[row][column] = Math.min(
-        distances[row - 1][column] + 1,
-        distances[row][column - 1] + 1,
-        distances[row - 1][column - 1] + substitutionCost,
-      );
+interface RegisteredTerm {
+  readonly text: string;
+  readonly characterId: string | undefined;
+}
+
+interface MentionIndex {
+  readonly termsByLength: readonly (readonly RegisteredTerm[])[];
+  readonly maxTermLength: number;
+  readonly typoKeyToKnownName: ReadonlyMap<string, string>;
+  readonly characterIdByKnownName: ReadonlyMap<string, string>;
+}
+
+function buildMentionIndex(
+  characters: readonly ReviewCharacterCard[],
+  knownSurfaceForms: readonly string[],
+): MentionIndex {
+  const nameToCharacter = new Map<string, string>();
+  const namesByLength = new Map<number, string[]>();
+  const registerName = (name: string, characterId: string): void => {
+    nameToCharacter.set(name, characterId);
+    const length = Array.from(name).length;
+    if (length < 2 || length > 3) {
+      return;
+    }
+    const bucket = namesByLength.get(length) ?? [];
+    if (!bucket.includes(name)) {
+      bucket.push(name);
+    }
+    namesByLength.set(length, bucket);
+  };
+  for (const character of characters) {
+    registerName(character.canonicalName, character.characterId);
+    for (const alias of character.aliases) {
+      registerName(alias, character.characterId);
     }
   }
-  return distances[leftChars.length][rightChars.length];
+
+  const typoKeyToKnownName = new Map<string, string>();
+  for (const [length, knownNames] of namesByLength) {
+    for (const knownName of knownNames) {
+      const chars = Array.from(knownName);
+      for (let position = 0; position < length; position += 1) {
+        const key = makeTypoKey(chars, position);
+        if (!typoKeyToKnownName.has(key)) {
+          typoKeyToKnownName.set(key, knownName);
+        }
+      }
+    }
+  }
+
+  const termsByLength = new Map<number, RegisteredTerm[]>();
+  const seenTerms = new Set<string>();
+  let maxTermLength = 1;
+  const registerTerm = (term: string): void => {
+    if (seenTerms.has(term)) {
+      return;
+    }
+    seenTerms.add(term);
+    const length = Array.from(term).length;
+    if (length < 2) {
+      return;
+    }
+    maxTermLength = Math.max(maxTermLength, length);
+    const bucket = termsByLength.get(length) ?? [];
+    bucket.push({ text: term, characterId: nameToCharacter.get(term) });
+    termsByLength.set(length, bucket);
+  };
+  for (const term of knownSurfaceForms) {
+    registerTerm(term);
+  }
+  for (const character of characters) {
+    registerTerm(character.canonicalName);
+    for (const alias of character.aliases) {
+      registerTerm(alias);
+    }
+  }
+
+  const sortedBuckets = Array.from({ length: maxTermLength + 1 }, (_, length) =>
+    (termsByLength.get(length) ?? []).sort((left, right) =>
+      left.text < right.text ? -1 : left.text > right.text ? 1 : 0,
+    ),
+  );
+
+  return {
+    termsByLength: sortedBuckets,
+    maxTermLength,
+    typoKeyToKnownName,
+    characterIdByKnownName: nameToCharacter,
+  };
+}
+
+const TYPO_KEY_SEPARATOR = "\u0000";
+
+function makeTypoKey(chars: readonly string[], wildcardPosition: number): string {
+  return chars
+    .map((character, position) => (position === wildcardPosition ? TYPO_KEY_SEPARATOR : character))
+    .join(TYPO_KEY_SEPARATOR);
+}
+
+function findTypoMatch(
+  index: MentionIndex,
+  surfaceForm: string,
+  nameLength: number,
+): string | undefined {
+  const chars = Array.from(surfaceForm);
+  for (let position = 0; position < nameLength; position += 1) {
+    const key = makeTypoKey(chars, position);
+    const knownName = index.typoKeyToKnownName.get(key);
+    if (knownName !== undefined && knownName !== surfaceForm) {
+      const knownChars = Array.from(knownName);
+      let differences = 0;
+      for (let indexAt = 0; indexAt < nameLength; indexAt += 1) {
+        if (chars[indexAt] !== knownChars[indexAt]) {
+          differences += 1;
+          if (differences > 1) {
+            break;
+          }
+        }
+      }
+      if (differences === 1) {
+        return knownName;
+      }
+    }
+  }
+  return undefined;
 }
 
 function collectSceneMentions(
   scene: ReviewSceneText,
-  characters: readonly ReviewCharacterCard[],
-  knownNames: readonly string[],
+  index: MentionIndex,
 ): Pick<ConsistencyCheckInput, "appearances" | "nameMentions"> {
   const appearances: ConsistencyCheckInput["appearances"] = [];
   const nameMentions: ConsistencyCheckInput["nameMentions"] = [];
-
-  const nameToCharacter = new Map<string, string>();
-  for (const character of characters) {
-    for (const name of [character.canonicalName, ...character.aliases]) {
-      nameToCharacter.set(name, character.characterId);
-    }
-  }
-  const registeredTerms = [...knownNames].sort(
-    (left, right) => Array.from(right).length - Array.from(left).length ||
-    (left < right ? -1 : left > right ? 1 : 0),
-  );
 
   const lines = scene.text.split(/\r?\n/);
   let mentionIndex = 0;
@@ -177,42 +267,42 @@ function collectSceneMentions(
     const consumed = new Array<boolean>(line.length).fill(false);
     const foundCharacters = new Set<string>();
 
-    for (const term of registeredTerms) {
-      let searchOffset = 0;
-      while (searchOffset < line.length) {
-        const matchOffset = line.indexOf(term, searchOffset);
-        if (matchOffset < 0) {
-          break;
-        }
-        const matchEnd = matchOffset + term.length;
-        let overlaps = false;
-        for (let index = matchOffset; index < matchEnd; index += 1) {
-          if (consumed[index]) {
-            overlaps = true;
+    for (let length = index.maxTermLength; length >= 2; length -= 1) {
+      for (const term of index.termsByLength[length]) {
+        let searchOffset = 0;
+        while (searchOffset < line.length) {
+          const matchOffset = line.indexOf(term.text, searchOffset);
+          if (matchOffset < 0) {
             break;
           }
-        }
-        if (!overlaps) {
-          for (let index = matchOffset; index < matchEnd; index += 1) {
-            consumed[index] = true;
+          const matchEnd = matchOffset + length;
+          let overlaps = false;
+          for (let position = matchOffset; position < matchEnd; position += 1) {
+            if (consumed[position]) {
+              overlaps = true;
+              break;
+            }
           }
-          const boundCharacterId = nameToCharacter.get(term);
-          if (boundCharacterId !== undefined && !foundCharacters.has(boundCharacterId)) {
-            foundCharacters.add(boundCharacterId);
-            appearances.push({
-              sceneId: scene.sceneId,
-              narrativeOrder: scene.narrativeOrder,
-              characterId: boundCharacterId,
-              speaks: isDialogue,
-              heldItemIds: [],
-            });
+          if (!overlaps) {
+            for (let position = matchOffset; position < matchEnd; position += 1) {
+              consumed[position] = true;
+            }
+            if (term.characterId !== undefined && !foundCharacters.has(term.characterId)) {
+              foundCharacters.add(term.characterId);
+              appearances.push({
+                sceneId: scene.sceneId,
+                narrativeOrder: scene.narrativeOrder,
+                characterId: term.characterId,
+                speaks: isDialogue,
+                heldItemIds: [],
+              });
+            }
           }
+          searchOffset = matchOffset + 1;
         }
-        searchOffset = matchOffset + 1;
       }
     }
 
-    const knownNameList = Array.from(nameToCharacter.keys());
     for (const match of line.matchAll(CJK_WORD)) {
       const surfaceForm = match[0];
       const tokenOffset = match.index ?? 0;
@@ -224,20 +314,15 @@ function collectSceneMentions(
           if (Array.from(candidateForm).length !== nameLength) {
             continue;
           }
-          const matchingKnownName = knownNameList.find(
-            (knownName) => Array.from(knownName).length === nameLength,
-          );
-          if (matchingKnownName === undefined || candidateForm === matchingKnownName) {
-            continue;
-          }
-          if (editDistance(candidateForm, matchingKnownName) !== 1) {
+          const matchingKnownName = findTypoMatch(index, candidateForm, nameLength);
+          if (matchingKnownName === undefined || emittedTypo) {
             continue;
           }
           const candidateStart = tokenOffset + start;
           const alreadyConsumed = consumed
             .slice(candidateStart, candidateStart + nameLength)
             .every(Boolean);
-          if (alreadyConsumed || emittedTypo) {
+          if (alreadyConsumed) {
             continue;
           }
           emittedTypo = true;
@@ -247,15 +332,15 @@ function collectSceneMentions(
             sceneId: scene.sceneId,
             narrativeOrder: scene.narrativeOrder,
             surfaceForm: candidateForm,
-            boundCharacterId: nameToCharacter.get(matchingKnownName) ?? null,
+            boundCharacterId: index.characterIdByKnownName.get(matchingKnownName) ?? null,
           });
         }
       }
 
       const startOffset = tokenOffset;
       let consumedLength = 0;
-      for (let index = startOffset; index < startOffset + surfaceForm.length; index += 1) {
-        if (!consumed[index]) {
+      for (let position = startOffset; position < startOffset + surfaceForm.length; position += 1) {
+        if (!consumed[position]) {
           break;
         }
         consumedLength += 1;
@@ -327,8 +412,11 @@ export function buildConsistencyCheckInput(bundle: ReviewBundleInput): Consisten
   ];
 
   for (const scene of parsed.scenes) {
-    knownSurfaceForms.add(scene.sceneId);
-    const derived = collectSceneMentions(scene, parsed.cards.characters, [...knownSubjectForms]);
+    knownSubjectForms.add(scene.sceneId);
+  }
+  const mentionIndex = buildMentionIndex(parsed.cards.characters, [...knownSubjectForms]);
+  for (const scene of parsed.scenes) {
+    const derived = collectSceneMentions(scene, mentionIndex);
     appearances.push(...derived.appearances);
     nameMentions.push(...derived.nameMentions);
   }

@@ -6,6 +6,7 @@ import type { TermCard } from '../../../core/world/term-card';
 import { RULE_VISIBILITY_LABELS } from '../../world/world-card-ui';
 import type { WorldRule, WorldRuleVisibilityLevel } from '../../../core/world/world-rules';
 import type { SettingNetworkEntity, SettingNetworkReference } from '../setting-network-graph';
+import { createDerivationCache } from '../derivation-cache';
 
 export interface SettingWorldCardsInput {
   readonly characterCards?: readonly CharacterCard[];
@@ -47,10 +48,11 @@ function makeReference(
 }
 
 // 设定网络只消费卡片引用字段，不读正文真源；未知引用在布局层被忽略，避免悬空边。
-export function extractSettingNetwork(
-  cards: SettingWorldCardsInput,
-  options: SettingNetworkExtractionOptions = {},
-): SettingNetworkExtraction {
+export const extractSettingNetwork = createDerivationCache(
+  (
+    cards: SettingWorldCardsInput,
+    options: SettingNetworkExtractionOptions = {},
+  ): SettingNetworkExtraction => {
   const entities: SettingNetworkEntity[] = [];
   const references: SettingNetworkReference[] = [];
   const seenEntityIds = new Set<string>();
@@ -142,4 +144,5 @@ export function extractSettingNetwork(
   }
 
   return { entities, references };
-}
+  },
+);

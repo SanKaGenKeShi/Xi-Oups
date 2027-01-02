@@ -258,6 +258,161 @@ export const AiTaskKindSchema = z.enum([
 ]);
 export type AiTaskKind = z.infer<typeof AiTaskKindSchema>;
 
+// 与 provider_runtime.rs::is_restricted_ip_v4 对齐：拒绝 0 段、环回、私网、链路本地与组播。
+function isRestrictedIpV4(address: readonly [number, number, number, number]): boolean {
+  const [first, second] = address;
+  return first === 0
+    || first === 127
+    || first === 10
+    || first === 169 && second === 254
+    || first === 172 && second >= 16 && second <= 31
+    || first === 192 && second === 168
+    || first >= 224;
+}
+
+// WHATWG URL 会把 127.1、0x7f000001、0177.0.0.1 归一为 IPv4，Rust 侧同理。
+function parseIpV4(literal: string): readonly [number, number, number, number] | null {
+  const segments = literal.split('.');
+  if (segments[segments.length - 1] === '') {
+    segments.pop();
+  }
+  if (segments.length === 0 || segments.length > 4) {
+    return null;
+  }
+  const numbers: number[] = [];
+  for (const segment of segments) {
+    let digits = segment;
+    let radix = 10;
+    if (digits.length >= 2 && digits.startsWith('0') && (digits[1] === 'x' || digits[1] === 'X')) {
+      digits = digits.slice(2);
+      radix = 16;
+    } else if (digits.length >= 2 && digits.startsWith('0')) {
+      digits = digits.slice(1);
+      radix = 8;
+    }
+    if (digits.length === 0) {
+      numbers.push(0);
+      continue;
+    }
+    const validDigits = radix === 16 ? /^[0-9a-fA-F]+$/ : radix === 8 ? /^[0-7]+$/ : /^[0-9]+$/;
+    if (!validDigits.test(digits)) {
+      return null;
+    }
+    const value = Number.parseInt(digits, radix);
+    if (!Number.isSafeInteger(value)) {
+      return null;
+    }
+    numbers.push(value);
+  }
+  if (numbers.slice(0, -1).some((value) => value > 255)) {
+    return null;
+  }
+  const lastNumber = numbers[numbers.length - 1];
+  if (lastNumber >= 256 ** (5 - numbers.length)) {
+    return null;
+  }
+  let ipv4 = lastNumber;
+  for (let index = 0; index < numbers.length - 1; index += 1) {
+    ipv4 += numbers[index] * 256 ** (3 - index);
+  }
+  return [(ipv4 >>> 24) & 0xff, (ipv4 >>> 16) & 0xff, (ipv4 >>> 8) & 0xff, ipv4 & 0xff];
+}
+
+function parseIpV6(literal: string): bigint | null {
+  const zoneIndex = literal.indexOf('%');
+  const addressPart = zoneIndex === -1 ? literal : literal.slice(0, zoneIndex);
+  const halves = addressPart.split('::');
+  if (halves.length > 2 || (addressPart.startsWith(':') && !addressPart.startsWith('::'))
+    || (addressPart.endsWith(':') && !addressPart.endsWith('::'))) {
+    return null;
+  }
+  const leftGroups = halves[0] === '' ? [] : halves[0].split(':');
+  let rightGroups = halves.length === 2 && halves[1] !== '' ? halves[1].split(':') : [];
+  const parseGroups = (groups: string[]): number[] | null => {
+    const values: number[] = [];
+    for (const group of groups) {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) {
+        return null;
+      }
+      values.push(Number.parseInt(group, 16));
+    }
+    return values;
+  };
+  const lastLeftGroup = leftGroups[leftGroups.length - 1];
+  const hasEmbeddedIpV4 = lastLeftGroup !== undefined && lastLeftGroup.includes('.');
+  let embeddedIpV4Groups: number[] = [];
+  let explicitLeftGroups = leftGroups;
+  if (hasEmbeddedIpV4) {
+    const embeddedIpV4 = parseIpV4(lastLeftGroup);
+    if (embeddedIpV4 === null) {
+      return null;
+    }
+    explicitLeftGroups = leftGroups.slice(0, -1);
+    embeddedIpV4Groups = [
+      (embeddedIpV4[0] << 8) | embeddedIpV4[1],
+      (embeddedIpV4[2] << 8) | embeddedIpV4[3],
+    ];
+  }
+  // 尾部嵌入 IPv4 时它占两个 16 位组，必须排在左半段末尾、压缩零组之前，
+  // 否则 [::ffff:127.0.0.1] 会把映射前缀挤到错误位置而漏判环回。
+  const leftValues = parseGroups([...explicitLeftGroups, ...embeddedIpV4Groups.map((group) => group.toString(16))]);
+  const rightValues = parseGroups(rightGroups);
+  if (leftValues === null || rightValues === null) {
+    return null;
+  }
+  const missingGroups = 8 - leftValues.length - rightValues.length;
+  if (halves.length === 1 ? missingGroups !== 0 : missingGroups < 1) {
+    return null;
+  }
+  const allGroups = [
+    ...leftValues,
+    ...Array<number>(missingGroups).fill(0),
+    ...rightValues,
+  ];
+  let value = 0n;
+  for (const group of allGroups) {
+    value = (value << 16n) | BigInt(group);
+  }
+  return value;
+}
+
+// 与 provider_runtime.rs::is_restricted_host 对齐：标准化尾点与 IPv6 方括号后再判定。
+export function isRestrictedHost(hostname: string, port: number): boolean {
+  const normalizedHost = hostname.replace(/\.+$/, '').toLowerCase();
+  if (normalizedHost === 'localhost' || normalizedHost.endsWith('.localhost')) {
+    return true;
+  }
+  const ipLiteral = normalizedHost.startsWith('[') && normalizedHost.endsWith(']')
+    ? normalizedHost.slice(1, -1)
+    : normalizedHost;
+  const ipV4 = parseIpV4(ipLiteral);
+  if (ipV4 !== null) {
+    return isRestrictedIpV4(ipV4) || port === 0;
+  }
+  const ipV6 = parseIpV6(ipLiteral);
+  if (ipV6 !== null) {
+    const isIpV4Mapped = (ipV6 >> 32n) === 0xffffn;
+    const mappedIpV4: readonly [number, number, number, number] = [
+      Number((ipV6 >> 24n) & 0xffn),
+      Number((ipV6 >> 16n) & 0xffn),
+      Number((ipV6 >> 8n) & 0xffn),
+      Number(ipV6 & 0xffn),
+    ];
+    // fc00::/7 唯一本地（前 7 位 1111110）、fe80::/10 链路本地（前 10 位 1111111010）、
+    // ff00::/8 组播、::1 环回及 ::/128 未指定地址。
+    const topSevenBits = ipV6 >> 121n;
+    const topTenBits = ipV6 >> 118n;
+    const isRestrictedIpV6 = ipV6 === 0n
+      || ipV6 === 1n
+      || (ipV6 >> 120n) === 0xffn
+      || topSevenBits === 0x7en
+      || topTenBits === 0x3fan
+      || isIpV4Mapped && isRestrictedIpV4(mappedIpV4);
+    return isRestrictedIpV6 || port === 0;
+  }
+  return port === 0;
+}
+
 // 与 provider_runtime.rs::normalize_custom_base_url 对齐：只接受 https、无凭据、无 query/fragment。
 export const CustomBaseUrlSchema = z.string().superRefine((rawUrl, context) => {
   let parsed: URL;
@@ -267,17 +422,13 @@ export const CustomBaseUrlSchema = z.string().superRefine((rawUrl, context) => {
     context.addIssue({ code: 'custom', message: '自定义端点不是合法 URL' });
     return;
   }
+  const port = parsed.port === '' ? 443 : Number(parsed.port);
   const isPublicHttps = parsed.protocol === 'https:'
     && parsed.username.length === 0
     && parsed.password.length === 0
     && parsed.search.length === 0
     && parsed.hash.length === 0
-    && !/^localhost$/i.test(parsed.hostname)
-    && !/^127\./.test(parsed.hostname)
-    && !/^10\./.test(parsed.hostname)
-    && !/^192\.168\./.test(parsed.hostname)
-    && !/^169\.254\./.test(parsed.hostname)
-    && !/^172\.(1[6-9]|2\d|3[01])\./.test(parsed.hostname)
+    && !isRestrictedHost(parsed.hostname, port)
     && !parsed.hostname.endsWith('.local');
   if (!isPublicHttps) {
     context.addIssue({
@@ -425,6 +576,8 @@ export const StructureNodePayloadSchema = z.strictObject({
   status: z.string(),
   narrativeOrder: z.number().int().nonnegative(),
   sceneFileRelativePath: z.string().nullable(),
+  formatPresetId: z.string().nullable().optional(),
+  writingMode: z.enum(['prose', 'screenplay']).nullable().optional(),
 });
 export type StructureNodePayload = z.infer<typeof StructureNodePayloadSchema>;
 
@@ -468,6 +621,8 @@ export const StructureNodeInputSchema = z.strictObject({
   ]),
   narrativeOrder: z.number().int().nonnegative(),
   sceneFileRelativePath: SceneFileRelativePathNullableSchema.nullable(),
+  formatPresetId: z.string().nullable().optional(),
+  writingMode: z.enum(['prose', 'screenplay']).nullable().optional(),
 });
 export type StructureNodeInput = z.infer<typeof StructureNodeInputSchema>;
 
@@ -693,7 +848,7 @@ export type CheckExternalSceneChangesResult = z.infer<typeof CheckExternalSceneC
 
 export const TestProviderConnectionArgsSchema = z.strictObject({
   providerId: z.string().min(1),
-  customBaseUrl: z.string().url().optional(),
+  customBaseUrl: CustomBaseUrlSchema.optional(),
 });
 export type TestProviderConnectionArgs = z.infer<typeof TestProviderConnectionArgsSchema>;
 

@@ -95,6 +95,8 @@ export function useOutlineActions(deps: OutlineActionsDeps) {
         status: node.status,
         narrativeOrder: node.narrativeOrder,
         sceneFileRelativePath: node.sceneFileRelativePath,
+        formatPresetId: node.formatPresetId,
+        writingMode: node.writingMode,
       })),
     });
     for (const node of updatedNodes) {

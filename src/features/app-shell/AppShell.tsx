@@ -672,7 +672,7 @@ export function AppShell({
                   onFocusModeChange?.(enabled);
                 }}
                 onComparisonToggle={(enabled) => onComparisonToggle?.(enabled)}
-                onSceneTextChange={(updatedText) => {
+                onSceneTextChange={(_sceneId, updatedText) => {
                   setActiveSceneText(updatedText);
                   onSceneTextChange?.(updatedText);
                 }}

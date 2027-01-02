@@ -1,11 +1,11 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::params;
 use serde::Serialize;
 
-use crate::db::{self, FileToIndexConsistencyCheck};
-use crate::commands::state::{open_project_by_id, validate_stable_id};
+use crate::db;
+use crate::commands::state::open_project_by_id;
 use crate::files;
 
 #[derive(Debug, Clone, Serialize)]
@@ -30,18 +30,39 @@ pub fn export_manuscript_file(target_path: &str, content: &str) -> Result<String
     Ok(target.to_string_lossy().into_owned())
 }
 
-fn append_directory_to_archive(
-    archive: &mut Vec<u8>,
+fn is_excluded_backup_entry(entry: &Path, target: &Path) -> bool {
+    let name = entry.file_name().and_then(|component| component.to_str());
+    let is_target = entry
+        .canonicalize()
+        .ok()
+        .zip(target.canonicalize().ok())
+        .is_some_and(|(entry_canonical, target_canonical)| entry_canonical == target_canonical);
+    is_target
+        || name == Some("exports")
+        || name.is_some_and(|text| text.starts_with(".xiopus-tmp-backup-"))
+}
+
+fn write_archive_entry(writer: &mut impl Write, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    let header = format!("XiOpusBackupFile\t{relative}\t{}\n", bytes.len());
+    writer.write_all(header.as_bytes())?;
+    writer.write_all(bytes)
+}
+
+fn stream_directory_to_archive(
+    writer: &mut impl Write,
     directory: &Path,
     root: &Path,
+    target: &Path,
 ) -> Result<(), String> {
     let mut entries: Vec<PathBuf> = fs::read_dir(directory)
         .map_err(|cause| cause.to_string())?
-        .flatten()
-        .map(|entry| entry.path())
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
         .collect();
     entries.sort();
     for entry in entries {
+        if is_excluded_backup_entry(&entry, target) {
+            continue;
+        }
         let relative = entry
             .strip_prefix(root)
             .map_err(|cause| cause.to_string())?
@@ -49,13 +70,11 @@ fn append_directory_to_archive(
             .replace('\\', "/");
         if entry.is_dir() {
             let header = format!("XiOpusBackupDir\t{relative}\n");
-            archive.extend_from_slice(header.as_bytes());
-            append_directory_to_archive(archive, &entry, root)?;
+            writer.write_all(header.as_bytes()).map_err(|cause| cause.to_string())?;
+            stream_directory_to_archive(writer, &entry, root, target)?;
         } else if entry.is_file() {
             let bytes = fs::read(&entry).map_err(|cause| cause.to_string())?;
-            let header = format!("XiOpusBackupFile\t{relative}\t{}\n", bytes.len());
-            archive.extend_from_slice(header.as_bytes());
-            archive.extend_from_slice(&bytes);
+            write_archive_entry(writer, &relative, &bytes).map_err(|cause| cause.to_string())?;
         }
     }
     Ok(())
@@ -71,16 +90,30 @@ pub fn archive_project_backup(project_id: &str, target_path: &str) -> Result<Str
         || target_path.contains('\0')
         || target.is_dir()
         || target.file_name().is_none()
+        || target.parent().is_none_or(|parent| parent.as_os_str().is_empty())
     {
         return Err("invalid backup target path".to_string());
     }
-    let mut archive = b"XIOPUS_BACKUP_V1\n".to_vec();
-    append_directory_to_archive(&mut archive, &project_directory, &project_directory)?;
-    files::write_atomic_bytes(target, &archive).map_err(|cause| cause.to_string())?;
+    let temporary_path = target.with_file_name(format!(
+        ".xiopus-tmp-backup-{}-{}",
+        std::process::id(),
+        uuid::Uuid::now_v7()
+    ));
+    let write_result = (|| -> Result<(), String> {
+        let mut file = File::create(&temporary_path).map_err(|cause| cause.to_string())?;
+        file.write_all(b"XIOPUS_BACKUP_V1\n").map_err(|cause| cause.to_string())?;
+        stream_directory_to_archive(&mut file, &project_directory, &project_directory, target)?;
+        file.sync_all().map_err(|cause| cause.to_string())?;
+        drop(file);
+        fs::rename(&temporary_path, target).map_err(|cause| cause.to_string())?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temporary_path);
+    }
+    write_result?;
     Ok(target.to_string_lossy().into_owned())
 }
-
-/// 只读核对磁盘正文哈希与索引投影，绝不修改真源或索引。
 
 /// 只读核对磁盘正文哈希与索引投影，绝不修改真源或索引。
 #[tauri::command]
@@ -102,4 +135,66 @@ pub fn check_index_integrity(project_id: &str) -> Result<IndexIntegrityPayload, 
         discrepancy_count,
         detail,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_backup_excludes_exports_and_target_file() {
+        let root = std::env::temp_dir().join(format!(
+            "xiopus-backup-tests-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        let target = root.join("exports").join("旧备份.xiopus");
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::create_dir_all(root.join("scenes")).unwrap();
+        fs::write(root.join("scenes").join("0001.md"), "沈砚推开门。").unwrap();
+        fs::write(root.join("exports").join("稿件.md"), "导出结果").unwrap();
+        fs::write(&target, "XIOPUS_BACKUP_V1\n旧备份内容").unwrap();
+
+        let mut archive = Vec::new();
+        stream_directory_to_archive(&mut archive, &root, &root, &target).unwrap();
+        let archive_text = String::from_utf8(archive).unwrap();
+
+        assert!(archive_text.contains("scenes/0001.md"));
+        assert!(!archive_text.contains("exports/"));
+        assert!(!archive_text.contains("旧备份内容"));
+        assert!(!archive_text.contains("导出结果"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn repeated_backup_to_project_directory_does_not_accumulate() {
+        let root = std::env::temp_dir().join(format!(
+            "xiopus-backup-tests-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        fs::create_dir_all(root.join("scenes")).unwrap();
+        fs::write(root.join("scenes").join("0001.md"), "沈砚推开门。").unwrap();
+        let target = root.join("作品备份.xiopus");
+
+        let first = (|| -> Result<Vec<u8>, String> {
+            let mut file = File::create(&target).map_err(|cause| cause.to_string())?;
+            file.write_all(b"XIOPUS_BACKUP_V1\n").map_err(|cause| cause.to_string())?;
+            stream_directory_to_archive(&mut file, &root, &root, &target)?;
+            Ok(fs::read(&target).unwrap())
+        })()
+        .unwrap();
+        let second = (|| -> Result<Vec<u8>, String> {
+            let mut file = File::create(&target).map_err(|cause| cause.to_string())?;
+            file.write_all(b"XIOPUS_BACKUP_V1\n").map_err(|cause| cause.to_string())?;
+            stream_directory_to_archive(&mut file, &root, &root, &target)?;
+            Ok(fs::read(&target).unwrap())
+        })()
+        .unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(String::from_utf8_lossy(&second).matches("XIOPUS_BACKUP_V1\n").count(), 1);
+        assert!(!String::from_utf8_lossy(&second).contains(".xiopus-tmp-backup-"));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -2,6 +2,7 @@ import { detectStoryTimeAnchorCycles } from './story-time-evaluation';
 import { compareTimelineAxes } from '../../core/outline/timeline';
 import type { DualAxisComparison, TimelineAxisContext, TimelineEvent } from '../../core/outline/timeline';
 import type { ScriptDurationResult } from '../../core/manuscript/screenplay-duration';
+import { createDerivationCache } from './derivation-cache';
 
 export interface DurationAxisSceneRow {
   sceneId: string;
@@ -43,7 +44,8 @@ function formatMinutes(totalSeconds: number): number {
 }
 
 /** 只读组装时长汇总与叙事/故事时间双轴对照；不写回正文真源，也不修改传入的时长结果。 */
-export function buildDurationAxisView(input: DurationAxisViewInput): DurationAxisView {
+export const buildDurationAxisView = createDerivationCache(
+  (input: DurationAxisViewInput): DurationAxisView => {
   const { duration, timelineEvents, axisContext, episodeOrderById } = input;
   const cycleReport = detectStoryTimeAnchorCycles({
     storyTimeKeysById: new Map(
@@ -127,4 +129,5 @@ export function buildDurationAxisView(input: DurationAxisViewInput): DurationAxi
     flashbackSeconds,
     anchorCycles: cycleReport.cycles,
   };
-}
+  },
+);

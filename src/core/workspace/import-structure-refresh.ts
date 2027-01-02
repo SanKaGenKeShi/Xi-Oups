@@ -255,6 +255,8 @@ export function planImportStructureRefresh(
       storyTimeKey: preview.storyTimeKey,
       tags: [...preview.tags],
       sceneFileRelativePath: relativePath,
+      formatPresetId: null,
+      writingMode: null,
     });
     if (preview.sceneText !== undefined && relativePath !== null) {
       sceneFileActions.push({ nodeId, relativePath, text: preview.sceneText });

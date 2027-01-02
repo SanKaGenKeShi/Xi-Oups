@@ -1,8 +1,9 @@
 import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it, vi } from "vitest";
 import { assertValidFormatPreset, type FormatPreset } from "../../core/manuscript/format-preset";
 import { AutosaveController, DEFAULT_AUTOSAVE_DEBOUNCE_MS } from "./autosave-controller";
-import { createAppearanceExtensions } from "./create-editor-view";
+import { createAppearanceExtensions, createEditorView } from "./create-editor-view";
 import {
   createAutoBracketBindings,
   createFormatKeymap,
@@ -265,6 +266,138 @@ describe("autosave debounce", () => {
     controller.notifyTextChanged("已修改");
     await controller.flush();
     expect(saveText).toHaveBeenCalledExactlyOnceWith("已修改");
+  });
+
+  it("serializes overlapping flushes so an older slow save cannot be overwritten or overwrite newer text", async () => {
+    const resolvers: (() => void)[] = [];
+    const savedTexts: string[] = [];
+    const saveText = vi.fn((sceneText: string) => new Promise<void>((resolve) => {
+      savedTexts.push(sceneText);
+      resolvers.push(resolve);
+    }));
+    const controller = new AutosaveController("初始文本", {
+      debounceMs: 500,
+      saveText,
+      schedule: () => 1,
+      cancelScheduled: () => {},
+    });
+
+    controller.notifyTextChanged("第一稿");
+    const firstFlush = controller.flush();
+    controller.notifyTextChanged("第二稿");
+    const secondFlush = controller.flush();
+    expect(savedTexts).toEqual(["第一稿"]);
+
+    resolvers[0]();
+    await firstFlush;
+    expect(savedTexts).toEqual(["第一稿", "第二稿"]);
+
+    resolvers[1]();
+    await secondFlush;
+    expect(saveText).toHaveBeenCalledTimes(2);
+  });
+
+  it("resetBaseline drops pending text replaced by external decision", async () => {
+    const saveText = vi.fn();
+    const controller = new AutosaveController("初始文本", {
+      debounceMs: 500,
+      saveText,
+      schedule: () => 1,
+      cancelScheduled: () => {},
+    });
+
+    controller.notifyTextChanged("用户草稿");
+    controller.resetBaseline("用户草稿", "外部裁决");
+    await controller.flush();
+    expect(saveText).not.toHaveBeenCalled();
+  });
+});
+
+describe("scene-bound editor view lifecycle", () => {
+  function createHeadlessEditorView(
+    config: { readonly state: EditorState },
+  ): EditorView {
+    const classList = { add: vi.fn() };
+    const dom = { classList } as unknown as HTMLElement;
+    const view = Object.create(EditorView.prototype) as EditorView;
+    let viewState = config.state;
+    const editorStateListeners = config.state.facet(EditorView.updateListener);
+    Object.defineProperty(view, "state", {
+      get: () => viewState,
+      set: (nextState: EditorState) => {
+        viewState = nextState;
+      },
+      configurable: true,
+    });
+    Object.defineProperties(view, {
+      dom: { value: dom },
+      dispatch: {
+        value: (spec: { changes?: { from: number; to: number; insert: string } }) => {
+          if (spec.changes !== undefined) {
+            viewState = EditorState.create({
+              doc: spec.changes.insert,
+              extensions: editorStateListeners.map((listener) => EditorView.updateListener.of(listener)),
+            });
+          }
+        },
+      },
+      destroy: { value: vi.fn() },
+    });
+    return view;
+  }
+
+  function createHeadlessHandle(sceneText: string, autosaveText: (updatedText: string) => void) {
+    return createEditorView({
+      parent: {} as Element,
+      sceneText,
+      autosaveText,
+      autosaveDebounceMs: 2500,
+      formatPreset: filmScreenplayPreset,
+      formatting: false,
+      editorViewFactory: createHeadlessEditorView,
+    });
+  }
+
+  // 以真实 EditorState 事务驱动 autosave 监听，不依赖 DOM 可写的浏览器环境。
+  function applyDocumentChange(view: EditorView, from: number, to: number, insert: string): void {
+    const transaction = view.state.update({ changes: { from, to, insert } });
+    (view as { state: EditorState }).state = transaction.state;
+    for (const listener of view.state.facet(EditorView.updateListener)) {
+      listener({ docChanged: true, state: transaction.state } as never);
+    }
+  }
+
+  it("returns pending scene text on destroy without firing an unbound autosave callback", async () => {
+    const saveText = vi.fn();
+    const handle = createHeadlessHandle("初始正文", saveText);
+
+    expect(handle.getPlainText()).toBe("初始正文");
+    applyDocumentChange(handle.editorView, 0, 4, "沈砚推门而入");
+    expect(handle.getPlainText()).toBe("沈砚推门而入");
+    expect(handle.autosaveController.isPending).toBe(true);
+    expect(saveText).not.toHaveBeenCalled();
+    const pending = handle.destroy();
+    expect(pending).not.toBeNull();
+    expect(pending?.sceneText).toBe("沈砚推门而入");
+    expect(saveText).not.toHaveBeenCalled();
+
+    await pending!.flush();
+    expect(saveText.mock.calls).toEqual([["沈砚推门而入"]]);
+  });
+
+  it("applyExternalText resets autosave baseline and preserves UTF-16 offsets for astral characters", async () => {
+    const saveText = vi.fn();
+    const handle = createHeadlessHandle("𠮷沈砚", saveText);
+
+    applyDocumentChange(handle.editorView, 2, 4, "沈砚青");
+    expect(handle.getPlainText()).toBe("𠮷沈砚青");
+    await handle.flushAutosave();
+    expect(saveText).toHaveBeenCalledExactlyOnceWith("𠮷沈砚青");
+    handle.applyExternalText("外部写回正文");
+    expect(handle.getPlainText()).toBe("外部写回正文");
+    await handle.flushAutosave();
+    expect(saveText).toHaveBeenCalledTimes(1);
+    handle.destroy();
   });
 });
 

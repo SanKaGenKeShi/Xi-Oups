@@ -161,6 +161,8 @@ pub struct StructureNodePayload {
     pub status: String,
     pub narrative_order: i64,
     pub scene_file_relative_path: Option<String>,
+    pub format_preset_id: Option<String>,
+    pub writing_mode: Option<String>,
 }
 
 #[tauri::command]
@@ -169,7 +171,7 @@ pub fn load_project_structure(project_id: &str) -> Result<Vec<StructureNodePaylo
     let mut statement = connection
         .prepare(
             "SELECT node_id, parent_node_id, level_kind, display_title, summary, status,
-                    narrative_order, scene_file_relative_path
+                    narrative_order, scene_file_relative_path, format_preset_id, writing_mode
                FROM structure_nodes WHERE project_id = ?1
               ORDER BY narrative_order, node_id",
         )
@@ -185,6 +187,8 @@ pub fn load_project_structure(project_id: &str) -> Result<Vec<StructureNodePaylo
                 status: row.get(5)?,
                 narrative_order: row.get(6)?,
                 scene_file_relative_path: row.get(7)?,
+                format_preset_id: row.get(8)?,
+                writing_mode: row.get(9)?,
             })
         })
         .map_err(|cause| cause.to_string())?;
@@ -196,7 +200,8 @@ pub fn load_project_structure(project_id: &str) -> Result<Vec<StructureNodePaylo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::ai::{AiTaskKind, PROMPT_BOUNDARY_PREFIX, neutralize_role_markers, provider_runtime_config, task_slot_parameters, wrap_prompt_for_transport};
+    use crate::commands::ai::{AiTaskKind, PROMPT_BOUNDARY_PREFIX, neutralize_role_markers, task_slot_parameters, wrap_prompt_for_transport};
+    use crate::provider_runtime::{CustomBaseUrlPolicy, TaskKind, resolve_provider_endpoint};
     use crate::commands::search::is_single_safe_component;
     use crate::commands::stats::classify_word_counts;
     use crate::commands::import::{DetectedEncoding, ExternalImportEncoding, decode_import_bytes, detect_encoding};
@@ -216,8 +221,8 @@ mod tests {
             matched_text: "茶杯".to_string(),
         };
         let response = hit.to_response(body, None);
-        assert_eq!(response.start_utf16_offset, 5);
-        assert_eq!(response.end_utf16_offset, 7);
+        assert_eq!(response.start_utf16_offset, 6);
+        assert_eq!(response.end_utf16_offset, 8);
     }
 
     #[test]
@@ -266,10 +271,21 @@ mod tests {
 
     #[test]
     fn provider_whitelist_rejects_unknown_and_insecure_override() {
-        assert!(provider_runtime_config("anthropic", None).is_ok());
-        assert!(provider_runtime_config("unknown-vendor", None).is_err());
-        assert!(provider_runtime_config("openai", Some("http://localhost:11434/v1")).is_err());
-        assert!(provider_runtime_config("openai", Some("https://gateway.example.com/v1")).is_ok());
+        let resolve = |provider_id: &str, custom: Option<&str>| {
+            resolve_provider_endpoint(
+                provider_id,
+                None,
+                TaskKind::ContinueWriting,
+                custom,
+                CustomBaseUrlPolicy::default(),
+            )
+        };
+        assert!(resolve("anthropic", None).is_ok());
+        assert!(resolve("unknown-vendor", None).is_err());
+        assert!(resolve("openai", Some("http://localhost:11434/v1")).is_err());
+        assert!(resolve("openai", Some("https://gateway.example.com/v1")).is_ok());
+        assert!(resolve("openai", Some("https://localhost./v1")).is_err());
+        assert!(resolve("openai", Some("https://[::1]/v1")).is_err());
     }
 
     #[test]

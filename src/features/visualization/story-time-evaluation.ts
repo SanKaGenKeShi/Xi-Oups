@@ -10,6 +10,7 @@ import type { StateEventStream } from '../../core/character/state-event-stream';
 import type { SceneCard } from '../../core/outline/scene-card';
 import type { StoryTimeReference, StructureNode } from '../../core/workspace/project-model';
 import { isInlineStoryTimeKey } from '../../core/workspace/project-model';
+import { createDerivationCache } from './derivation-cache';
 
 export interface StoryTimeEvaluationInput {
   structureNodes?: readonly StructureNode[];
@@ -93,18 +94,18 @@ export function evaluateStoryTimeReference(
 }
 
 /** 锚点环只标记参与环的事件，不篡改任何故事时间键；叙事顺序回退不伪造绝对刻度。 */
-export function detectStoryTimeAnchorCycles(
-  evaluationInput: StoryTimeEvaluationInput = {},
-): StoryTimeCycleReport {
-  const cycles = detectAnchorCycles(collectAnchorNodes(evaluationInput));
-  const cyclicEventIds = new Set<string>();
-  for (const cycle of cycles) {
-    for (const eventId of cycle.eventIds) {
-      cyclicEventIds.add(eventId);
+export const detectStoryTimeAnchorCycles = createDerivationCache(
+  (evaluationInput: StoryTimeEvaluationInput = {}): StoryTimeCycleReport => {
+    const cycles = detectAnchorCycles(collectAnchorNodes(evaluationInput));
+    const cyclicEventIds = new Set<string>();
+    for (const cycle of cycles) {
+      for (const eventId of cycle.eventIds) {
+        cyclicEventIds.add(eventId);
+      }
     }
-  }
-  return { cycles, cyclicEventIds };
-}
+    return { cycles, cyclicEventIds };
+  },
+);
 
 function collectAnchorNodes(
   evaluationInput: StoryTimeEvaluationInput,

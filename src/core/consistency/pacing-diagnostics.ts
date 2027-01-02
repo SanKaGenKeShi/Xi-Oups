@@ -78,21 +78,29 @@ export const PacingReportSchema = z.object({
 export type PacingReport = z.infer<typeof PacingReportSchema>;
 
 const CJK_CHARACTER = /[\u3400-\u9fff]/;
-const LATIN_WORD = /[A-Za-z0-9]+/g;
+const LATIN_ALPHANUMERIC = /[A-Za-z0-9]/;
 const DIALOGUE_LINE = /^[^\n:：]{1,24}[:：].+$/;
 const NARRATIVE_SEPARATOR = /\r?\n\s*\r?\n/;
 
 /** 中文按字、英文按词计数，标点与空白不计入篇幅，与 F10.1 字数口径保持一致。 */
 export function countNarrativeWords(text: string): number {
   let count = 0;
+  let latinRun = 0;
   for (const character of text) {
     if (CJK_CHARACTER.test(character)) {
+      if (latinRun > 0) {
+        count += 1;
+        latinRun = 0;
+      }
       count += 1;
+    } else if (LATIN_ALPHANUMERIC.test(character)) {
+      latinRun += 1;
+    } else if (latinRun > 0) {
+      count += 1;
+      latinRun = 0;
     }
   }
-  const withoutCjk = text.replace(/[\u3400-\u9fff]/g, " ");
-  count += withoutCjk.match(LATIN_WORD)?.length ?? 0;
-  return count;
+  return count + (latinRun > 0 ? 1 : 0);
 }
 
 export function countDialogueLines(text: string): number {

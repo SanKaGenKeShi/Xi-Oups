@@ -158,6 +158,15 @@ const FORMAT_PRESETS: readonly FormatPreset[] = [
 ].map((presetJson) => assertValidFormatPreset(presetJson));
 
 const FILM_SCREENPLAY_PRESET = FORMAT_PRESETS[0];
+
+const CARD_IMPORT_TYPE_BY_KIND: Readonly<Record<CardKind, string>> = {
+  character: 'character',
+  scene: 'scene',
+  item: 'item',
+  location: 'location',
+  faction: 'faction',
+  worldRule: 'world_rule',
+};
 const PROVIDER_IDS = ['deepseek', 'openai', 'anthropic', 'qwen', 'moonshot', 'zhipu'] as const;
 
 const CONTEXT_TOKEN_BUDGET = 4096;
@@ -716,12 +725,15 @@ function App() {
   activeSceneTextRef.current = activeSceneText;
   sceneTextByNodeRef.current = sceneTextByNode;
   projectRef.current = project;
-  const activeWritingMode = activeSceneId === null ? 'prose' : (writingModeByNode[activeSceneId] ?? 'prose');
+  const activeSceneNodeRecord = nodes.find((node) => node.nodeId === activeSceneId) ?? null;
+  const activeWritingMode: EditorWritingMode = activeSceneId === null
+    ? 'prose'
+    : (writingModeByNode[activeSceneId] ?? activeSceneNodeRecord?.writingMode ?? 'prose');
   const projectDefaultPresetId = FORMAT_PRESETS.find((preset) => preset.presetId === project?.formatPresetId)?.presetId
     ?? FILM_SCREENPLAY_PRESET.presetId;
   const activePresetId = activeSceneId === null
     ? projectDefaultPresetId
-    : (formatPresetIdByNode[activeSceneId] ?? projectDefaultPresetId);
+    : (formatPresetIdByNode[activeSceneId] ?? activeSceneNodeRecord?.formatPresetId ?? projectDefaultPresetId);
   const activeFormatPreset =
     FORMAT_PRESETS.find((preset) => preset.presetId === activePresetId) ??
     FILM_SCREENPLAY_PRESET;
@@ -1132,12 +1144,34 @@ function App() {
     return summaryRequest;
   }, [activeSceneId, activeSceneNode, activeSceneText, cardBundle.characterCards, contextPresetSettings.selectedPresetName]);
 
+  const createSuggestionBlockFromDraft = useCallback((rawOutput: string): SuggestionBlock | null => {
+    const draftText = rawOutput.trim();
+    if (draftText.length === 0 || activeSceneId === null) return null;
+    return SuggestionBlockSchema.parse({
+      id: uuidv7(),
+      sceneId: activeSceneId,
+      originalText: activeSceneText,
+      suggestedText: draftText,
+      status: 'pending',
+      origin: 'ai',
+      snapshotBeforeAcceptance: null,
+      acceptedText: null,
+    });
+  }, [activeSceneId, activeSceneText]);
+
   const handleModelSuggestionOutput = useCallback((slotId: string, rawOutput: string) => {
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(rawOutput);
     } catch {
-      setAiErrorText(`${slotId} 输出不是 JSON，未生成建议块`);
+      const suggestion = createSuggestionBlockFromDraft(rawOutput);
+      if (suggestion === null) {
+        setAiErrorText(`${slotId} 输出为空或未选择场景，未生成建议块`);
+        return;
+      }
+      setActiveSuggestion(suggestion);
+      setDraftSuggestion(suggestion);
+      setSlotStatusText(`任务槽位 ${slotId} 普通文本输出已转为待审阅建议块，未改动正文真源`);
       return;
     }
     if (slotId === 'summary-extraction') {
@@ -1166,27 +1200,38 @@ function App() {
         return;
       }
       const mapping = mapExtractionResultsToPendingQueue(parsedResult.data);
-      setAutomationQueueItems((previous) => [
-        ...previous,
-        ...mapping.pendingEntries.map((entry) => ({
+      const queuedItems: ReviewQueueItem[] = [];
+      const rejectedReasons: string[] = mapping.rejectedClaims.map((claim) => `${claim.claimId}：${claim.reason}`);
+      for (const entry of mapping.pendingEntries) {
+        const matchedCard = entry.entityId !== null
+          ? cardBundle.characterCards.find((card) => card.id === entry.entityId)
+          : cardBundle.characterCards.find((card) =>
+            card.canonicalName === entry.entityName || card.displayName === entry.entityName ||
+            card.aliasTable.some((alias) => alias.text === entry.entityName));
+        if (matchedCard === undefined) {
+          rejectedReasons.push(`${entry.entryId}：无法按实体标识解析真实角色卡 UUID，拒绝入队`);
+          continue;
+        }
+        queuedItems.push({
           itemId: entry.entryId,
           riskLevel: 'high' as const,
           incrementalFact: {
             factId: entry.entryId,
-            kind: 'identity-addition',
-            characterId: entry.entityId ?? entry.entityName,
+            kind: entry.factKind,
+            characterId: matchedCard.id,
             claim: entry.claimText,
             narrativeAnchor: entry.narrativeAnchor === null
               ? { sceneId: activeSceneId ?? '', narrativeOrder: selectedNode?.narrativeOrder ?? 0 }
               : entry.narrativeAnchor,
           },
           reviewNote: `待确认抽取条目（${entry.entityKind}）须人工裁决，不写真源`,
-        })),
-      ]);
-      setPendingExtractionRejections(mapping.rejectedClaims.map((claim) => `${claim.claimId}：${claim.reason}`));
-      setSlotStatusText(`抽取候选 ${mapping.pendingEntries.length} 条待确认，拒绝 ${mapping.rejectedClaims.length} 条，未改卡片真源`);
+        });
+      }
+      setAutomationQueueItems((previous) => [...previous, ...queuedItems]);
+      setPendingExtractionRejections(rejectedReasons);
+      setSlotStatusText(`抽取候选 ${queuedItems.length} 条待确认，拒绝 ${rejectedReasons.length} 条，未改卡片真源`);
     }
-  }, [activeSceneId, buildSummaryRequest, selectedNode?.narrativeOrder]);
+  }, [activeSceneId, buildSummaryRequest, cardBundle.characterCards, selectedNode?.narrativeOrder]);
 
   const handleRunSearch = useCallback(() => {
     if (project === null || searchState.query.trim().length === 0) {
@@ -1356,19 +1401,29 @@ function App() {
       return;
     }
     const { suggestion, beforeText } = lastAcceptedSuggestion;
-    void platformClient.saveSceneText({
-      projectDirectory: project.projectDirectory,
-      projectId: project.projectId,
-      sceneId: suggestion.sceneId,
-      sceneRelativePath: sceneRelativePathForNode(nodes.find((node) => node.nodeId === suggestion.sceneId) ?? null, suggestion.sceneId),
-      text: beforeText,
-    }).then(() => {
-      setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: beforeText }));
-      setLastAcceptedSuggestion(null);
-      setSlotStatusText(`已采纳建议块 ${suggestion.id} 已单事务撤销并写回原正文`);
-    }).catch((error: unknown) => {
-      setAiErrorText(`建议块撤销失败：${String(error)}`);
-    });
+    void (async () => {
+      try {
+        const snapshot = await platformClient.createSnapshot({
+          projectDirectory: project.projectDirectory,
+          projectId: project.projectId,
+          sceneId: suggestion.sceneId,
+          label: `撤销采纳前留档 · ${suggestion.id}`,
+          reason: 'before_restore',
+        });
+        await platformClient.saveSceneText({
+          projectDirectory: project.projectDirectory,
+          projectId: project.projectId,
+          sceneId: suggestion.sceneId,
+          sceneRelativePath: sceneRelativePathForNode(nodes.find((node) => node.nodeId === suggestion.sceneId) ?? null, suggestion.sceneId),
+          text: beforeText,
+        });
+        setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: beforeText }));
+        setLastAcceptedSuggestion(null);
+        setSlotStatusText(`已采纳建议块 ${suggestion.id} 已留快照 ${snapshot.snapshot_id} 并单事务撤销写回原正文`);
+      } catch (error: unknown) {
+        setAiErrorText(`建议块撤销失败，正文真源未改动：${String(error)}`);
+      }
+    })();
   }, [lastAcceptedSuggestion, nodes, project]);
 
   const handleRejectSuggestion = useCallback((suggestion: SuggestionBlock) => {
@@ -1388,7 +1443,9 @@ function App() {
     void (async () => {
       try {
         const withSnapshot = await createSnapshotBeforeAcceptance(suggestion);
+        const beforeText = sceneTextByNodeRef.current[suggestion.sceneId] ?? '';
         await writeAcceptedTextToSource(suggestion.sceneId, acceptance.acceptedText);
+        setLastAcceptedSuggestion({ suggestion, beforeText });
         setUndoHistory([]);
         setRedoHistory([]);
         setSceneTextByNode((previous) => ({ ...previous, [suggestion.sceneId]: acceptance.acceptedText }));
@@ -1673,7 +1730,7 @@ function App() {
     externalConflictText,
     uncleanDraftNotice,
     `AI 调用历史：${operationHistory.length} 条`,
-    ...queryOperationHistory(operationHistory, { projectId: project?.projectId ?? '', rootOperationId: null, slotId: null, statuses: [], limit: 50 }).map((entry) => `${entry.slotId} ${entry.status}`),
+    ...(project === null ? [] : queryOperationHistory(operationHistory, { projectId: project.projectId, rootOperationId: null, slotId: null, statuses: [], limit: 50 }).map((entry) => `${entry.slotId} ${entry.status}`)),
     activeSuggestion !== null ? '待审阅建议块：1（人工裁决后才写入正文）' : null,
     `上下文快照 ${contextSnapshot.includedSegments.length} 段 / ${contextSnapshot.tokenBudget} token`,
     viewpointViolations.length > 0 ? `视角越界只读提示 ${viewpointViolations.length} 条` : null,
@@ -1796,6 +1853,51 @@ function App() {
     ...cardBundle.factionCards.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'faction', card })),
     ...cardBundle.worldRules.map((card): { kind: CardKind; card: AnyCard } => ({ kind: 'worldRule', card })),
   ], [cardBundle]);
+
+  const handleImportCards = useCallback((cards: readonly { readonly kind: CardKind; readonly card: AnyCard }[]) => {
+    const currentProject = projectRef.current;
+    if (currentProject === null) {
+      setSlotStatusText('作品尚未落盘，卡片导入已取消');
+      return;
+    }
+    void (async () => {
+      try {
+        const snapshot = await platformClient.createCardSnapshot({ projectId: currentProject.projectId });
+        for (const entry of cards) {
+          const cardType = CARD_IMPORT_TYPE_BY_KIND[entry.kind];
+          await platformClient.saveWorldCard({
+            projectId: currentProject.projectId,
+            cardType,
+            cardJson: entry.card as unknown as Record<string, unknown>,
+          });
+        }
+        const importedCards = await platformClient.loadProjectCards({ projectId: currentProject.projectId });
+        const restored = restoreCardBundleFromRecords(importedCards.cards);
+        setCardBundle(restored.bundle);
+        markCardsChanged();
+        setSlotStatusText(`已人工确认导入 ${cards.length} 张卡片并落盘，导入前卡片快照 ${snapshot.manifestHash}`);
+      } catch (error: unknown) {
+        setAiErrorText(`卡片导入失败，卡片真源未改动：${String(error)}`);
+      }
+    })();
+  }, [markCardsChanged, persistCardBundle]);
+
+  const handleExportCards = useCallback((documents: readonly { readonly format: 'json' | 'markdown'; readonly text: string }[]) => {
+    const exportedDocument = documents[0];
+    if (exportedDocument === undefined) {
+      setSlotStatusText('没有可导出的卡片文档');
+      return;
+    }
+    const extension = exportedDocument.format === 'markdown' ? 'md' : 'json';
+    const mimeType = exportedDocument.format === 'markdown' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
+    const objectUrl = URL.createObjectURL(new Blob([exportedDocument.text], { type: mimeType }));
+    const linkElement = globalThis.document.createElement('a');
+    linkElement.href = objectUrl;
+    linkElement.download = `cards-export.${extension}`;
+    linkElement.click();
+    URL.revokeObjectURL(objectUrl);
+    setSlotStatusText(`卡片包已交给浏览器下载为 cards-export.${extension}，正文与卡片真源未改动`);
+  }, []);
 
   const {
     handleNamedCheckpoint,
@@ -1947,10 +2049,18 @@ function App() {
     onWritingModeChange: (mode) => {
       if (activeSceneId === null) return;
       setWritingModeByNode((previous) => ({ ...previous, [activeSceneId]: mode }));
+      const before = nodes;
+      persistNodes(before.map((node) => (
+        node.nodeId === activeSceneId ? { ...node, writingMode: mode } : node
+      )), before);
     },
     onFormatPresetChange: (presetId) => {
       if (activeSceneId === null) return;
       setFormatPresetIdByNode((previous) => ({ ...previous, [activeSceneId]: presetId }));
+      const before = nodes;
+      persistNodes(before.map((node) => (
+        node.nodeId === activeSceneId ? { ...node, formatPresetId: presetId } : node
+      )), before);
     },
     onFocusModeChange: setIsFocusMode,
     onComparisonToggle: setIsComparisonVisible,
@@ -2109,8 +2219,8 @@ function App() {
     onCancelAiOperation: handleCancelAiOperation,
     initialView: 'writing',
     cardImportExportItems,
-    onImportCards: undefined,
-    onExportCards: undefined,
+    onImportCards: handleImportCards,
+    onExportCards: handleExportCards,
     settingNetworkEntities,
     settingNetworkReferences,
     settingNetworkMaxNodes: 60,
@@ -3397,7 +3507,7 @@ function App() {
           onFormatPresetChange={shellProps.onFormatPresetChange ?? (() => {})}
           onFocusModeChange={shellProps.onFocusModeChange ?? (() => {})}
           onComparisonToggle={shellProps.onComparisonToggle ?? (() => {})}
-          onSceneTextChange={handleSceneTextChange}
+          onSceneTextChange={(_sceneId, updatedText) => handleSceneTextChange(updatedText)}
           onSaveRequested={handleSaveRequested}
           onReorderDuplicateLocations={shellProps.onReorderDuplicateLocations}
           searchEnabled

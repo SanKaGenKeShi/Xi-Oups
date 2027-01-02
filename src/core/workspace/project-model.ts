@@ -52,6 +52,8 @@ export const StructureNodeSchema = z.object({
   storyTimeKey: StoryTimeReferenceSchema.nullable().prefault(null),
   tags: z.array(NonEmptyTextSchema).prefault([]),
   sceneFileRelativePath: z.string().nullable().prefault(null),
+  formatPresetId: z.string().nullable().optional(),
+  writingMode: z.enum(["prose", "screenplay"]).nullable().optional(),
   wordCount: z.number().int().nonnegative().optional(),
 });
 export type StructureNode = z.infer<typeof StructureNodeSchema>;

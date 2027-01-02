@@ -336,6 +336,28 @@ pub(crate) fn count_manuscript_characters(body: &str) -> usize {
         .count()
 }
 
+fn validate_import_source_extension(source_path: &Path) -> Result<(), String> {
+    let extension = source_path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .ok_or_else(|| "import source must have a manuscript extension: md, markdown, txt, fountain or fdx".to_string())?;
+    if !matches!(extension.as_str(), "md" | "markdown" | "txt" | "fountain" | "fdx") {
+        return Err(format!(
+            "unsupported import source extension .{extension}; expected md, markdown, txt, fountain or fdx"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_import_source_path(canonical_root: &Path, canonical_source: &Path) -> Result<(), String> {
+    if !canonical_source.starts_with(canonical_root) || !canonical_source.is_file() {
+        return Err("source path must be a file inside the registered project directory".to_string());
+    }
+    // A symlink inside the project can resolve to a non-manuscript file such as index.sqlite.
+    validate_import_source_extension(canonical_source)
+}
+
 #[tauri::command]
 pub fn import_external_manuscript(
     args: ImportExternalManuscriptArgs,
@@ -343,17 +365,16 @@ pub fn import_external_manuscript(
     validate_stable_id(&args.project_id, "projectId")?;
     let import_preview_id = args.import_preview_id.unwrap_or_else(db::new_stable_id);
     validate_stable_id(&import_preview_id, "importPreviewId")?;
-    let (_, project_directory) = open_project_by_id(&args.project_id)?;
     let source_path = PathBuf::from(&args.source_path);
+    validate_import_source_extension(&source_path)?;
+    let (_, project_directory) = open_project_by_id(&args.project_id)?;
     let canonical_root = project_directory
         .canonicalize()
         .map_err(|cause| cause.to_string())?;
     let canonical_source = source_path
         .canonicalize()
         .map_err(|_| "source file not found".to_string())?;
-    if !canonical_source.starts_with(&canonical_root) || !canonical_source.is_file() {
-        return Err("source path must be a file inside the registered project directory".to_string());
-    }
+    validate_import_source_path(&canonical_root, &canonical_source)?;
     let raw_bytes = fs::read(&canonical_source).map_err(|cause| cause.to_string())?;
     let (detected_encoding, body) = decode_import_bytes(&raw_bytes, args.encoding)?;
     let parsed_nodes = parse_external_manuscript(&body, args.format, &args.source_path);
@@ -425,4 +446,90 @@ pub fn import_external_manuscript(
         nodes,
         applied: !args.preview_only,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn isolated_project_dir(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "xiopus-import-tests-{}-{label}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn import_source_whitelist_rejects_index_sqlite_and_allows_manuscript_extensions() {
+        let root = isolated_project_dir("whitelist");
+        fs::create_dir_all(root.join("scenes")).unwrap();
+        fs::write(root.join("index.sqlite"), "SQLite format 3\0正文").unwrap();
+        fs::write(root.join("project.json"), "{\"title\":\"中文作品\"}").unwrap();
+        fs::write(root.join("scenes").join("第一章·夜雨.MD"), "沈砚推开门").unwrap();
+
+        assert!(validate_import_source_extension(&root.join("scenes/第一章·夜雨.MD")).is_ok());
+        assert!(validate_import_source_extension(&root.join("草稿.fountain")).is_ok());
+        assert!(validate_import_source_extension(&root.join("草稿.FDX")).is_ok());
+        assert!(validate_import_source_extension(&root.join("草稿.markdown")).is_ok());
+        assert!(validate_import_source_extension(&root.join("草稿.txt")).is_ok());
+        assert!(validate_import_source_extension(&root.join("index.sqlite")).is_err());
+        assert!(validate_import_source_extension(&root.join("project.json")).is_err());
+        assert!(validate_import_source_extension(&root.join("无扩展名")).is_err());
+        assert!(validate_import_source_path(&root, &root.join("index.sqlite")).is_err());
+        assert!(validate_import_source_path(
+            &root,
+            &root.join("scenes/第一章·夜雨.MD")
+        )
+        .is_ok());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn chinese_path_with_utf16_bom_decodes_and_parses_headings() {
+        let root = isolated_project_dir("chinese-utf16");
+        let source = root.join("草稿·沈砚.utf16.txt");
+        let mut source_bytes = vec![0xFE, 0xFF];
+        source_bytes.extend(
+            "# 第一章·夜雨\n沈砚推开门。"
+                .encode_utf16()
+                .flat_map(|unit| unit.to_be_bytes()),
+        );
+        fs::write(&source, source_bytes).unwrap();
+
+        let raw_bytes = fs::read(&source).unwrap();
+        assert_eq!(detect_encoding(&raw_bytes), DetectedEncoding::Utf16Be);
+        let (detected_encoding, body) = decode_import_bytes(&raw_bytes, ExternalImportEncoding::Auto).unwrap();
+        assert_eq!(detected_encoding, DetectedEncoding::Utf16Be);
+
+        let nodes = parse_external_manuscript(&body, ExternalImportFormat::Markdown, "草稿·沈砚.utf16.txt");
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].display_title, "第一章·夜雨");
+        assert_eq!(nodes[0].body, "沈砚推开门。\n");
+        assert_eq!(count_manuscript_characters(&nodes[0].body), 6);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn utf8_and_gb18030_chinese_paths_decode_without_utf16_offsets() {
+        let root = isolated_project_dir("chinese-utf8-gb18030");
+        let utf8_source = root.join("正文·沈砚.md");
+        fs::write(&utf8_source, "# 第一幕\n沈砚 😀 茶杯".as_bytes()).unwrap();
+        let raw_bytes = fs::read(&utf8_source).unwrap();
+        assert_eq!(detect_encoding(&raw_bytes), DetectedEncoding::Utf8);
+        let (_, body) = decode_import_bytes(&raw_bytes, ExternalImportEncoding::Auto).unwrap();
+        assert_eq!(body, "# 第一幕\n沈砚 😀 茶杯");
+        let hit_line = body.lines().nth(1).unwrap();
+        assert_eq!(hit_line.encode_utf16().count(), 8);
+        assert_eq!(hit_line.chars().count(), 7);
+
+        let gb18030_source = root.join("旧稿·茶杯.txt");
+        let (gb_bytes, _, _) = encoding_rs::GB18030.encode("第一章\n沈砚把茶杯放在桌上");
+        fs::write(&gb18030_source, &gb_bytes).unwrap();
+        let (_, decoded) = decode_import_bytes(&gb_bytes, ExternalImportEncoding::Auto).unwrap();
+        assert_eq!(decoded, "第一章\n沈砚把茶杯放在桌上");
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

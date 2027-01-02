@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import './visualization.css';
 import '@xyflow/react/dist/style.css';
+import { createDerivationCache } from './derivation-cache';
 import {
   adaptRelationshipGraph,
   buildPaginationEntries,
@@ -69,83 +70,86 @@ export interface CharacterRelationshipGraphProps {
   onPageChange?: (page: { actId: string | null; sequenceId: string | null }) => void;
 }
 
-function createLayoutedGraph(
-  nodes: readonly { id: string; label: string; importance: string; isolated: boolean }[],
-  edges: readonly {
-    id: string;
-    source: string;
-    target: string;
-    label: string;
-    strokeWidth: number;
-    color: string;
-    markedAsCyclic: boolean;
-  }[],
-): { flowNodes: CharacterFlowNode[]; flowEdges: CharacterFlowEdge[] } {
-  const flowNodes: CharacterFlowNode[] = nodes.map((node, index) => ({
-    id: node.id,
-    type: 'character',
-    data: {
-      label: node.label,
-      importance: node.importance,
-      isolated: node.isolated,
-    },
-    position: {
-      x: (index % COLUMNS) * (NODE_WIDTH + HORIZONTAL_GAP),
-      y: Math.floor(index / COLUMNS) * (NODE_HEIGHT + VERTICAL_GAP),
-    },
-    memoized: true,
-  }));
+const createLayoutedGraph = createDerivationCache(
+  (
+    nodes: readonly { id: string; label: string; importance: string; isolated: boolean }[],
+    edges: readonly {
+      id: string;
+      source: string;
+      target: string;
+      label: string;
+      strokeWidth: number;
+      color: string;
+      markedAsCyclic: boolean;
+    }[],
+  ): { flowNodes: CharacterFlowNode[]; flowEdges: CharacterFlowEdge[] } => {
+    const flowNodes: CharacterFlowNode[] = nodes.map((node, index) => ({
+      id: node.id,
+      type: 'character',
+      data: {
+        label: node.label,
+        importance: node.importance,
+        isolated: node.isolated,
+      },
+      position: {
+        x: (index % COLUMNS) * (NODE_WIDTH + HORIZONTAL_GAP),
+        y: Math.floor(index / COLUMNS) * (NODE_HEIGHT + VERTICAL_GAP),
+      },
+      memoized: true,
+    }));
 
-  const flowEdges: CharacterFlowEdge[] = edges.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    type: 'default',
-    label: edge.label,
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      color: edge.color,
-      width: 16,
-      height: 16,
-    },
-    style: {
-      stroke: edge.color,
-      strokeWidth: edge.strokeWidth,
-      strokeDasharray: edge.markedAsCyclic ? '6 4' : undefined,
-    },
-    labelStyle: { fill: '#475569' },
-    labelBgStyle: { fill: '#ffffff', fillOpacity: 0.88 },
-    labelBgPadding: [4, 2] as [number, number],
-    data: {
+    const flowEdges: CharacterFlowEdge[] = edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      type: 'default',
       label: edge.label,
-      markedAsCyclic: edge.markedAsCyclic,
-    },
-  }));
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: edge.color,
+        width: 16,
+        height: 16,
+      },
+      style: {
+        stroke: edge.color,
+        strokeWidth: edge.strokeWidth,
+        strokeDasharray: edge.markedAsCyclic ? '6 4' : undefined,
+      },
+      labelStyle: { fill: '#475569' },
+      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.88 },
+      labelBgPadding: [4, 2] as [number, number],
+      data: {
+        label: edge.label,
+        markedAsCyclic: edge.markedAsCyclic,
+      },
+    }));
 
-  return { flowNodes, flowEdges };
-}
+    return { flowNodes, flowEdges };
+  },
+);
 
-function relationshipPaginationEntries(
-  characters: readonly CharacterGraphNodeInput[],
-  relations: readonly CharacterRelationInput[],
-): VisualPaginationEntry[] {
-  return buildPaginationEntries([
-    ...characters.map((character) => ({
-      eventId: character.characterId,
-      title: character.canonicalName,
-      narrativeOrder: 0,
-      actId: character.actId,
-      sequenceId: character.sequenceId,
-    })),
-    ...relations.map((relation) => ({
-      eventId: relation.relationId,
-      title: '',
-      narrativeOrder: 0,
-      actId: relation.startActId,
-      sequenceId: relation.startSequenceId,
-    })),
-  ]);
-}
+const relationshipPaginationEntries = createDerivationCache(
+  (
+    characters: readonly CharacterGraphNodeInput[],
+    relations: readonly CharacterRelationInput[],
+  ): VisualPaginationEntry[] =>
+    buildPaginationEntries([
+      ...characters.map((character) => ({
+        eventId: character.characterId,
+        title: character.canonicalName,
+        narrativeOrder: 0,
+        actId: character.actId,
+        sequenceId: character.sequenceId,
+      })),
+      ...relations.map((relation) => ({
+        eventId: relation.relationId,
+        title: '',
+        narrativeOrder: 0,
+        actId: relation.startActId,
+        sequenceId: relation.startSequenceId,
+      })),
+    ]),
+);
 
 interface RelationshipGraphCanvasProps extends CharacterRelationshipGraphProps {
   pageOptions: readonly VisualPageRange[];

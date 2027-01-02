@@ -18,6 +18,7 @@ import {
 } from './graph-data-adapter';
 import './visualization.css';
 import '@xyflow/react/dist/style.css';
+import { createDerivationCache } from './derivation-cache';
 
 export type SettingEntityKind =
   | 'location'
@@ -69,63 +70,65 @@ const HORIZONTAL_GAP = 64;
 const VERTICAL_GAP = 42;
 
 /** 按引用两端实体构网；未知 ID 不生成悬空节点或边，保证图可直接交由 ReactFlow 渲染。 */
-export function buildSettingNetworkLayout(
-  entities: readonly SettingNetworkEntity[],
-  references: readonly SettingNetworkReference[],
-  maxNodes: number = MAX_GRAPH_NODES,
-): SettingNetworkLayout {
-  const limit = Math.max(1, Math.floor(maxNodes));
-  const uniqueEntities = [...new Map(entities.map((entity) => [entity.entityId, entity])).values()];
-  const visibleEntities = uniqueEntities.slice(0, limit);
-  const visibleIds = new Set(visibleEntities.map((entity) => entity.entityId));
-  const nodes: Node<SettingNetworkNodeData, 'setting'>[] = visibleEntities.map((entity, index) => ({
-    id: entity.entityId,
-    type: 'setting',
-    data: {
-      label: entity.displayName,
-      kindLabel: ENTITY_KIND_LABELS[entity.kind],
-      kind: entity.kind,
-    },
-    position: {
-      x: (index % COLUMNS) * (NODE_WIDTH + HORIZONTAL_GAP),
-      y: Math.floor(index / COLUMNS) * (NODE_HEIGHT + VERTICAL_GAP),
-    },
-    memoized: true,
-  }));
+export const buildSettingNetworkLayout = createDerivationCache(
+  (
+    entities: readonly SettingNetworkEntity[],
+    references: readonly SettingNetworkReference[],
+    maxNodes: number = MAX_GRAPH_NODES,
+  ): SettingNetworkLayout => {
+    const limit = Math.max(1, Math.floor(maxNodes));
+    const uniqueEntities = [...new Map(entities.map((entity) => [entity.entityId, entity])).values()];
+    const visibleEntities = uniqueEntities.slice(0, limit);
+    const visibleIds = new Set(visibleEntities.map((entity) => entity.entityId));
+    const nodes: Node<SettingNetworkNodeData, 'setting'>[] = visibleEntities.map((entity, index) => ({
+      id: entity.entityId,
+      type: 'setting',
+      data: {
+        label: entity.displayName,
+        kindLabel: ENTITY_KIND_LABELS[entity.kind],
+        kind: entity.kind,
+      },
+      position: {
+        x: (index % COLUMNS) * (NODE_WIDTH + HORIZONTAL_GAP),
+        y: Math.floor(index / COLUMNS) * (NODE_HEIGHT + VERTICAL_GAP),
+      },
+      memoized: true,
+    }));
 
-  const seenPairs = new Set<string>();
-  const edges: Edge[] = [];
-  let truncatedEdges = 0;
-  for (const reference of references) {
-    if (!visibleIds.has(reference.sourceEntityId) || !visibleIds.has(reference.targetEntityId)) {
-      continue;
+    const seenPairs = new Set<string>();
+    const edges: Edge[] = [];
+    let truncatedEdges = 0;
+    for (const reference of references) {
+      if (!visibleIds.has(reference.sourceEntityId) || !visibleIds.has(reference.targetEntityId)) {
+        continue;
+      }
+      const pairKey = `${reference.sourceEntityId}\u0000${reference.targetEntityId}`;
+      if (seenPairs.has(pairKey)) {
+        truncatedEdges += 1;
+        continue;
+      }
+      seenPairs.add(pairKey);
+      edges.push({
+        id: reference.referenceId,
+        source: reference.sourceEntityId,
+        target: reference.targetEntityId,
+        type: 'default',
+        label: reference.relationLabel,
+        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        labelStyle: { fill: '#475569' },
+        labelBgStyle: { fill: '#ffffff', fillOpacity: 0.88 },
+        labelBgPadding: [4, 2] as [number, number],
+      });
     }
-    const pairKey = `${reference.sourceEntityId}\u0000${reference.targetEntityId}`;
-    if (seenPairs.has(pairKey)) {
-      truncatedEdges += 1;
-      continue;
-    }
-    seenPairs.add(pairKey);
-    edges.push({
-      id: reference.referenceId,
-      source: reference.sourceEntityId,
-      target: reference.targetEntityId,
-      type: 'default',
-      label: reference.relationLabel,
-      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
-      labelStyle: { fill: '#475569' },
-      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.88 },
-      labelBgPadding: [4, 2] as [number, number],
-    });
-  }
 
-  return {
-    nodes,
-    edges,
-    truncatedNodes: Math.max(0, uniqueEntities.length - limit),
-    truncatedEdges,
-  };
-}
+    return {
+      nodes,
+      edges,
+      truncatedNodes: Math.max(0, uniqueEntities.length - limit),
+      truncatedEdges,
+    };
+  },
+);
 
 export interface SettingNetworkGraphProps {
   readonly entities: readonly SettingNetworkEntity[];
@@ -241,26 +244,28 @@ export const SettingNetworkGraph = memo(function SettingNetworkGraph(
   );
 });
 
-export function settingNetworkPaginationEntries(
-  entities: readonly SettingNetworkEntity[],
-  actLabels: ReadonlyMap<string, string> = new Map(),
-): VisualPaginationEntry[] {
-  return buildPaginationEntries(
-    entities.map((entity) => ({
-      eventId: entity.entityId,
-      title: entity.displayName,
-      narrativeOrder: 0,
-      actId: entity.entityId,
-      sequenceId: entity.entityId,
-    })),
-    actLabels,
-    new Map(entities.map((entity) => [entity.entityId, entity.displayName])),
-  );
-}
+export const settingNetworkPaginationEntries = createDerivationCache(
+  (
+    entities: readonly SettingNetworkEntity[],
+    actLabels: ReadonlyMap<string, string> = new Map(),
+  ): VisualPaginationEntry[] =>
+    buildPaginationEntries(
+      entities.map((entity) => ({
+        eventId: entity.entityId,
+        title: entity.displayName,
+        narrativeOrder: 0,
+        actId: entity.entityId,
+        sequenceId: entity.entityId,
+      })),
+      actLabels,
+      new Map(entities.map((entity) => [entity.entityId, entity.displayName])),
+    ),
+);
 
-export function settingNetworkPageRanges(
-  entities: readonly SettingNetworkEntity[],
-  actLabels: ReadonlyMap<string, string> = new Map(),
-): VisualPageRange[] {
-  return pageRangesFromEntries(settingNetworkPaginationEntries(entities, actLabels));
-}
+export const settingNetworkPageRanges = createDerivationCache(
+  (
+    entities: readonly SettingNetworkEntity[],
+    actLabels: ReadonlyMap<string, string> = new Map(),
+  ): VisualPageRange[] =>
+    pageRangesFromEntries(settingNetworkPaginationEntries(entities, actLabels)),
+);

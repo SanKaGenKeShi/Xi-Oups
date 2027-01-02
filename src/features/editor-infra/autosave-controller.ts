@@ -28,6 +28,9 @@ export class AutosaveController {
   private scheduledTask: unknown = null;
   private lastSavedText: string;
   private pendingText: string | null = null;
+  private activeFlush: Promise<void> | null = null;
+  private activeFlushText: string | null = null;
+  private ignoredExternalText: string | null = null;
 
   constructor(initialText: string, options: AutosaveControllerOptions) {
     this.debounceMs = options.debounceMs ?? DEFAULT_AUTOSAVE_DEBOUNCE_MS;
@@ -42,6 +45,10 @@ export class AutosaveController {
   }
 
   notifyTextChanged(sceneText: string): void {
+    if (sceneText === this.ignoredExternalText) {
+      this.ignoredExternalText = null;
+      return;
+    }
     if (sceneText === this.lastSavedText && sceneText === this.pendingText) {
       return;
     }
@@ -56,18 +63,49 @@ export class AutosaveController {
     }, this.debounceMs);
   }
 
-  async flush(): Promise<void> {
+  extractPendingText(): string | null {
+    const pendingText = this.pendingText;
+    this.pendingText = null;
+    return pendingText;
+  }
+
+  async flush(extractedText?: string | null): Promise<void> {
     if (this.scheduledTask !== null) {
       this.cancelScheduled(this.scheduledTask);
       this.scheduledTask = null;
     }
-    const textToSave = this.pendingText;
-    if (textToSave === null || textToSave === this.lastSavedText) {
+    // 同一场景的保存必须串行：并发写回会让旧文本的慢请求覆盖较新文本。
+    while (this.activeFlush !== null) {
+      await this.activeFlush;
+    }
+    const textToSave = extractedText === undefined ? this.pendingText : extractedText;
+    if (textToSave === null || textToSave === this.lastSavedText || textToSave === this.activeFlushText) {
       return;
     }
     this.pendingText = null;
-    await this.saveText(textToSave);
-    this.lastSavedText = textToSave;
+    this.activeFlushText = textToSave;
+    let finishFlush!: () => void;
+    this.activeFlush = new Promise<void>((resolve) => {
+      finishFlush = resolve;
+    });
+    const saveCall = this.saveText(textToSave);
+    try {
+      await saveCall;
+      this.lastSavedText = textToSave;
+    } catch (error) {
+      this.pendingText = textToSave;
+      throw error;
+    } finally {
+      this.activeFlushText = null;
+      this.activeFlush = null;
+      finishFlush();
+    }
+  }
+
+  resetBaseline(previousText: string, nextText: string): void {
+    this.pendingText = previousText;
+    this.lastSavedText = previousText;
+    this.ignoredExternalText = nextText;
   }
 
   cancel(): void {

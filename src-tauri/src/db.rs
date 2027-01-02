@@ -180,6 +180,14 @@ CREATE TABLE IF NOT EXISTS scene_bigram_fallback (
 CREATE INDEX IF NOT EXISTS idx_scene_bigram_fallback_scene ON scene_bigram_fallback(scene_id);
 "#,
     ),
+    (
+        2,
+        "scene_writing_format_columns",
+        r#"
+ALTER TABLE structure_nodes ADD COLUMN format_preset_id TEXT;
+ALTER TABLE structure_nodes ADD COLUMN writing_mode TEXT CHECK (writing_mode IN ('prose', 'screenplay'));
+"#,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { platformClient } from '../platform';
@@ -488,6 +488,8 @@ function useWorkspaceStartupEffect(deps: StartupEffectDeps) {
     setSnapshotStatusText, setBackendProbe, setProjects, setSaveErrorText,
     toWorkspaceProject, openProject, defaultFormatPresetId,
   } = deps;
+  const openProjectRef = useRef(openProject);
+  openProjectRef.current = openProject;
 
 useEffect(() => {
     workspaceStore.loadFromStorage();
@@ -569,7 +571,7 @@ useEffect(() => {
         setProjects(workspaceProjects);
         const latestProject = workspaceProjects[0] ?? null;
         if (latestProject !== null) {
-          void openProject(latestProject).catch((error: unknown) => {
+          void openProjectRef.current(latestProject).catch((error: unknown) => {
             if (isMounted) setSaveErrorText(`打开已有作品失败：${String(error)}`);
           });
           return;
@@ -583,7 +585,7 @@ useEffect(() => {
           if (!isMounted) return;
           const createdProject = toWorkspaceProject(created);
           setProjects((previous) => [createdProject, ...previous]);
-          return openProject(createdProject);
+          return openProjectRef.current(createdProject);
         });
       })
       .catch((error: unknown) => {
@@ -593,5 +595,5 @@ useEffect(() => {
     return () => {
       isMounted = false;
     };
-  }, [openProject]);
+  }, []);
 }

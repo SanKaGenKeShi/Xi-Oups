@@ -3,6 +3,7 @@ import Timeline, { TimelineHeaders, SidebarHeader, DateHeader } from 'react-cale
 import 'react-calendar-timeline/dist/style.css';
 import './visualization.css';
 import type { ResolvedTick, StoryTimeKey } from '../../core/storytime/story-time-key';
+import { createDerivationCache } from './derivation-cache';
 import {
   adaptDualAxisTimeline,
   buildPaginationEntries,
@@ -45,92 +46,79 @@ export interface DualAxisTimelineProps {
   onEventSelect?: (eventId: string) => void;
 }
 
-function buildItems(events: readonly DualAxisEvent[]): {
-  groups: DualAxisGroup[];
-  items: DualAxisItem[];
-  visibleStart: number;
-  visibleEnd: number;
-} {
-  const groups: DualAxisGroup[] = [
-    { id: 'story-time', title: '故事时间' },
-    { id: 'narrative-order', title: '叙事顺序' },
-  ];
-  const items: DualAxisItem[] = [];
-  let visibleStart = Number.POSITIVE_INFINITY;
-  let visibleEnd = Number.NEGATIVE_INFINITY;
+const buildItems = createDerivationCache(
+  (events: readonly DualAxisEvent[]): {
+    groups: DualAxisGroup[];
+    items: DualAxisItem[];
+    visibleStart: number;
+    visibleEnd: number;
+  } => {
+    const groups: DualAxisGroup[] = [
+      { id: 'story-time', title: '故事时间' },
+      { id: 'narrative-order', title: '叙事顺序' },
+    ];
+    const items: DualAxisItem[] = [];
+    let visibleStart = Number.POSITIVE_INFINITY;
+    let visibleEnd = Number.NEGATIVE_INFINITY;
 
-  for (const event of events) {
-    const className = event.orderMismatch
-      ? 'xi-timeline-item xi-timeline-item--mismatch'
-      : 'xi-timeline-item';
-    const tooltip = `${event.title}｜叙事顺序 ${event.narrativeOrder}｜${event.storyTimeRange}${event.orderMismatch ? '｜双轴顺序不一致' : ''}`;
+    for (const event of events) {
+      const className = event.orderMismatch
+        ? 'xi-timeline-item xi-timeline-item--mismatch'
+        : 'xi-timeline-item';
+      const tooltip = `${event.title}｜叙事顺序 ${event.narrativeOrder}｜${event.storyTimeRange}${event.orderMismatch ? '｜双轴顺序不一致' : ''}`;
 
-    if (event.storyMillis !== null && event.storyTick !== null) {
-      const endMillis = event.storyMillis + MILLIS_PER_DAY;
+      if (event.storyMillis !== null && event.storyTick !== null) {
+        const endMillis = event.storyMillis + MILLIS_PER_DAY;
+        items.push({
+          id: `${event.eventId}:story`,
+          group: 'story-time',
+          title: event.title,
+          start_time: event.storyMillis,
+          end_time: endMillis,
+          itemProps: { className, title: tooltip },
+        });
+        visibleStart = Math.min(visibleStart, event.storyMillis);
+        visibleEnd = Math.max(visibleEnd, endMillis);
+      }
+
+      const narrativeEnd = event.narrativeMillis + MILLIS_PER_DAY;
       items.push({
-        id: `${event.eventId}:story`,
-        group: 'story-time',
+        id: `${event.eventId}:narrative`,
+        group: 'narrative-order',
         title: event.title,
-        start_time: event.storyMillis,
-        end_time: endMillis,
+        start_time: event.narrativeMillis,
+        end_time: narrativeEnd,
         itemProps: { className, title: tooltip },
       });
-      visibleStart = Math.min(visibleStart, event.storyMillis);
-      visibleEnd = Math.max(visibleEnd, endMillis);
+      visibleStart = Math.min(visibleStart, event.narrativeMillis);
+      visibleEnd = Math.max(visibleEnd, narrativeEnd);
     }
 
-    const narrativeEnd = event.narrativeMillis + MILLIS_PER_DAY;
-    items.push({
-      id: `${event.eventId}:narrative`,
-      group: 'narrative-order',
-      title: event.title,
-      start_time: event.narrativeMillis,
-      end_time: narrativeEnd,
-      itemProps: { className, title: tooltip },
-    });
-    visibleStart = Math.min(visibleStart, event.narrativeMillis);
-    visibleEnd = Math.max(visibleEnd, narrativeEnd);
-  }
+    if (!Number.isFinite(visibleStart) || !Number.isFinite(visibleEnd)) {
+      const fallbackStart = Date.UTC(2000, 0, 1);
+      return {
+        groups,
+        items,
+        visibleStart: fallbackStart,
+        visibleEnd: fallbackStart + 30 * MILLIS_PER_DAY,
+      };
+    }
 
-  if (!Number.isFinite(visibleStart) || !Number.isFinite(visibleEnd)) {
-    const fallbackStart = Date.UTC(2000, 0, 1);
     return {
       groups,
       items,
-      visibleStart: fallbackStart,
-      visibleEnd: fallbackStart + 30 * MILLIS_PER_DAY,
+      visibleStart: visibleStart - AXIS_PADDING_MILLIS,
+      visibleEnd: visibleEnd + AXIS_PADDING_MILLIS,
     };
-  }
+  },
+);
 
-  return {
-    groups,
-    items,
-    visibleStart: visibleStart - AXIS_PADDING_MILLIS,
-    visibleEnd: visibleEnd + AXIS_PADDING_MILLIS,
-  };
-}
-
-export const DualAxisTimeline = memo(function DualAxisTimeline({
-  events,
-  storyTimeKeysById,
-  anchorTicksById,
-  paginationEntries,
-  actId,
-  sequenceId,
-  sidebarWidth = 112,
-  onPageChange,
-  onEventSelect,
-}: DualAxisTimelineProps) {
-  const derivedEntries = useMemo(
-    () => paginationEntries ?? buildPaginationEntries(events),
-    [events, paginationEntries],
-  );
-  const pageOptions = useMemo(
-    () => pageRangesFromEntries(derivedEntries),
-    [derivedEntries],
-  );
-
-  const resolvedEvents = useMemo(() => {
+const resolveTimelineEventKeys = createDerivationCache(
+  (
+    events: readonly TimelineEventInput[],
+    storyTimeKeysById: ReadonlyMap<string, StoryTimeKey> | undefined,
+    anchorTicksById: ReadonlyMap<string, ResolvedTick> | undefined,
+  ): TimelineEventInput[] => {
     const evaluationInput = { storyTimeKeysById, anchorTicksById };
     const cyclicEventIds = detectStoryTimeAnchorCycles(evaluationInput).cyclicEventIds;
     return events.map((event) => {
@@ -156,7 +144,33 @@ export const DualAxisTimeline = memo(function DualAxisTimeline({
         },
       };
     });
-  }, [events, storyTimeKeysById, anchorTicksById]);
+  },
+);
+
+export const DualAxisTimeline = memo(function DualAxisTimeline({
+  events,
+  storyTimeKeysById,
+  anchorTicksById,
+  paginationEntries,
+  actId,
+  sequenceId,
+  sidebarWidth = 112,
+  onPageChange,
+  onEventSelect,
+}: DualAxisTimelineProps) {
+  const derivedEntries = useMemo(
+    () => paginationEntries ?? buildPaginationEntries(events),
+    [events, paginationEntries],
+  );
+  const pageOptions = useMemo(
+    () => pageRangesFromEntries(derivedEntries),
+    [derivedEntries],
+  );
+
+  const resolvedEvents = useMemo(
+    () => resolveTimelineEventKeys(events, storyTimeKeysById, anchorTicksById),
+    [events, storyTimeKeysById, anchorTicksById],
+  );
 
   const timelineData = useMemo(
     () => adaptDualAxisTimeline(resolvedEvents, { actId, sequenceId }),

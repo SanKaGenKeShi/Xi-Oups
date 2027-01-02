@@ -119,6 +119,13 @@ impl CommandState {
             .insert(project_directory.to_string_lossy().into_owned(), handle);
     }
 
+    pub(crate) fn has_external_watch(&self, project_directory: &Path) -> bool {
+        self.external_watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(&project_directory.to_string_lossy().into_owned())
+    }
+
     pub(crate) fn update_external_watch_baseline(
         &self,
         project_directory: &Path,
@@ -344,6 +351,7 @@ pub(crate) struct SceneRow {
 }
 
 /// 定时打点只写干净快照留档，不调用 AI、不改写正文真源。
+/// 打点服务于崩溃恢复，捕获的是当前正文副本，因此不永久锁定；人工打点与定稿前留档由用户显式锁定。
 pub(crate) fn create_scheduled_checkpoint_snapshot(
     state: &CommandState,
     project_directory: &Path,
@@ -355,20 +363,18 @@ pub(crate) fn create_scheduled_checkpoint_snapshot(
 ) -> Result<Option<crate::snapshot::SnapshotCreationResult>, String> {
     let mut connection = db::open_project_db(project_directory).map_err(|cause| cause.to_string())?;
     let content_hash = db::sha256_hex(body.as_bytes());
-    let latest: Option<(String, String)> = connection
+    let identical_snapshot_exists: bool = connection
         .query_row(
-            "SELECT content_hash, created_at FROM snapshots
-             WHERE project_id = ?1 AND scene_id = ?2
-             ORDER BY created_at DESC, version DESC LIMIT 1",
-            params![project_id, scene_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT EXISTS (
+                SELECT 1 FROM snapshots
+                 WHERE project_id = ?1 AND scene_id = ?2 AND content_hash = ?3
+             )",
+            params![project_id, scene_id, content_hash],
+            |row| row.get(0),
         )
-        .optional()
         .map_err(|cause| cause.to_string())?;
-    if let Some((latest_hash, _)) = latest.as_ref() {
-        if latest_hash == &content_hash {
-            return Ok(None);
-        }
+    if identical_snapshot_exists {
+        return Ok(None);
     }
     let locked_count: i64 = connection
         .query_row(
@@ -388,23 +394,26 @@ pub(crate) fn create_scheduled_checkpoint_snapshot(
         body,
         Some("定时打点"),
         crate::snapshot::SnapshotReason::BeforeAutosave,
-        true,
+        false,
     )
     .map_err(|cause| cause.to_string())?;
     let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
-    db::upsert_scene_projection(&transaction, project_id, scene_id, relative_path, body, &content_hash)
-        .map_err(|cause| cause.to_string())?;
-    db::append_event_log(
+    events::append_idempotent_event(
         &transaction,
-        project_id,
-        scene_id,
-        "scene",
-        1,
-        "human",
-        "L1",
-        "accepted",
-        None,
-        "定时打点留快照",
+        &EventLogInput {
+            project_id: project_id.to_string(),
+            entity_id: scene_id.to_string(),
+            entity_type: "scene".to_string(),
+            source: EventSource::Human,
+            autonomy_level: "L1".to_string(),
+            adoption_status: AdoptionStatus::NotApplicable,
+            source_operation_id: None,
+            summary: "定时打点留快照".to_string(),
+            idempotency_key: Some(format!(
+                "scheduled-checkpoint:{}:{content_hash}",
+                relative_path
+            )),
+        },
     )
     .map_err(|cause| cause.to_string())?;
     transaction.commit().map_err(|cause| cause.to_string())?;
@@ -431,6 +440,10 @@ pub(crate) fn run_scheduled_checkpoint_pass(state: &CommandState) {
     if now_ms - last_ms < i64::from(policy.interval_minutes) * 60 * 1000 {
         return;
     }
+    let Ok(dirty_markers) = crate::recovery::list_unclean_drafts(&crate::app_data_directory()) else {
+        return;
+    };
+
     for (_, project_directory) in candidate_project_directories() {
         let Ok(connection) = db::open_project_db(&project_directory) else {
             continue;
@@ -442,39 +455,54 @@ pub(crate) fn run_scheduled_checkpoint_pass(state: &CommandState) {
         ) else {
             continue;
         };
+        let dirty_paths: HashSet<String> = if policy.only_when_scene_dirty {
+            dirty_markers
+                .iter()
+                .filter(|marker| marker.project_id == project_id)
+                .map(|marker| marker.scene_relative_path.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        if policy.only_when_scene_dirty && dirty_paths.is_empty() {
+            continue;
+        }
+        let Ok(scene_node_ids) = (|| -> rusqlite::Result<std::collections::BTreeMap<String, String>> {
+            let mut statement = connection.prepare(
+                "SELECT scene_file_relative_path, node_id FROM structure_nodes
+                 WHERE project_id = ?1 AND scene_file_relative_path IS NOT NULL",
+            )?;
+            let rows = statement.query_map([&project_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect()
+        })() else {
+            continue;
+        };
         let Ok(scene_files) = db::list_scene_files(&project_directory) else {
             continue;
         };
-        let Ok(dirty_markers) = crate::recovery::list_unclean_drafts(&crate::app_data_directory()) else {
-            continue;
-        };
-        let dirty_paths: HashSet<String> = dirty_markers
-            .into_iter()
-            .filter(|marker| marker.project_id == project_id)
-            .map(|marker| marker.scene_relative_path)
-            .collect();
-        if dirty_paths.is_empty() {
-            continue;
-        }
+        drop(connection);
         for (relative_path, scene_path) in scene_files {
-            if !dirty_paths.contains(&relative_path) {
+            if policy.only_when_scene_dirty && !dirty_paths.contains(&relative_path) {
                 continue;
             }
+            let Some(scene_id) = scene_node_ids.get(&relative_path) else {
+                continue;
+            };
             let Ok(body) = fs::read_to_string(&scene_path) else {
                 continue;
             };
-            let scene_id = db::new_stable_id();
             let _ = create_scheduled_checkpoint_snapshot(
                 state,
                 &project_directory,
                 &project_id,
-                &scene_id,
+                scene_id,
                 &relative_path,
                 &body,
                 policy.exclude_locked_snapshots,
             );
         }
-        break;
     }
 }
 
@@ -503,4 +531,274 @@ pub(crate) fn resolve_ai_autonomy_level(connection: &Connection, requested: Opti
         }
     }
     DEFAULT_AI_AUTONOMY_LEVEL.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::ProjectMetadataFile;
+    use crate::recovery;
+
+    use crate::DATA_DIR_LOCK;
+
+    fn create_checkpoint_test_project(
+        parent: &Path,
+        label: &str,
+        scene_paths: &[&str],
+        bodies: &[&str],
+    ) -> (String, PathBuf, Vec<String>) {
+        let project_id = db::new_stable_id();
+        let metadata = ProjectMetadataFile {
+            project_id: project_id.clone(),
+            title: format!("定时打点测试·{label}"),
+            ..Default::default()
+        };
+        let project_directory = files::initialize_project_layout(parent, label, &metadata).unwrap();
+        let mut connection = db::open_project_db(&project_directory).unwrap();
+        db::upsert_project(
+            &connection,
+            &project_id,
+            &metadata.title,
+            "novel",
+            "novel-default",
+            &project_directory,
+        )
+        .unwrap();
+        let mut scene_ids = Vec::new();
+        for (relative_path, body) in scene_paths.iter().zip(bodies.iter()) {
+            files::write_scene_text(&project_directory, relative_path, body).unwrap();
+            let scene_id = db::new_stable_id();
+            let transaction = connection.transaction().unwrap();
+            db::upsert_scene_projection(
+                &transaction,
+                &project_id,
+                &scene_id,
+                relative_path,
+                body,
+                &db::sha256_hex(body.as_bytes()),
+            )
+            .unwrap();
+            transaction.commit().unwrap();
+            scene_ids.push(scene_id);
+        }
+        register_test_project_directory(&project_id, project_directory.clone());
+        (project_id, project_directory, scene_ids)
+    }
+
+    fn force_checkpoint_due(state: &CommandState) {
+        // 生产策略限制 interval_minutes >= 1；测试用 0 分钟间隔让每轮打点立即到期。
+        state.set_scheduled_checkpoint_policy(ScheduledCheckpointPolicy {
+            enabled: true,
+            interval_minutes: 0,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        });
+        state.mark_checkpoint_at((Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
+    }
+
+    fn count_rows(connection: &Connection, sql: &str, project_id: &str) -> i64 {
+        connection
+            .query_row(sql, [project_id], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn scheduled_checkpoint_reuses_scene_node_and_never_creates_locked_snapshots() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-state-checkpoint-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let data_directory = parent.join("数据");
+        fs::create_dir_all(&data_directory).unwrap();
+        let previous_data_dir = std::env::var_os("XIOPUS_DATA_DIR");
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+        let relative_path = "scenes/0001-沈砚·初遇.md";
+        let initial_body = "沈砚推开门，林清抬起头。";
+        let (project_id, project_directory, scene_ids) = create_checkpoint_test_project(
+            &parent,
+            "长夜",
+            &[relative_path],
+            &[initial_body],
+        );
+        let state = CommandState::default();
+        state.set_scheduled_checkpoint_policy(ScheduledCheckpointPolicy {
+            enabled: true,
+            interval_minutes: 0,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        });
+        recovery::mark_scene_dirty(
+            &data_directory,
+            &project_id,
+            relative_path,
+            &db::sha256_hex(initial_body.as_bytes()),
+            &db::now_rfc3339(),
+        )
+        .unwrap();
+
+        for revision in [
+            "沈砚把灯调暗，林清抬起头。",
+            "沈砚把灯调暗，林清合上信。",
+            "沈砚把灯调暗，林清合上信。",
+        ] {
+            files::write_scene_text(&project_directory, relative_path, revision).unwrap();
+            force_checkpoint_due(&state);
+            run_scheduled_checkpoint_pass(&state);
+        }
+
+        let connection = db::open_project_db(&project_directory).unwrap();
+        let node_count = count_rows(
+            &connection,
+            "SELECT COUNT(*) FROM structure_nodes WHERE project_id = ?1",
+            &project_id,
+        );
+        assert_eq!(node_count, 1, "checkpoint must not create orphan structure nodes");
+        let snapshot_count = count_rows(
+            &connection,
+            "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+            &project_id,
+        );
+        assert_eq!(snapshot_count, 2, "identical content must not create a duplicate snapshot");
+        let locked_count = count_rows(
+            &connection,
+            "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1 AND is_locked = 1",
+            &project_id,
+        );
+        assert_eq!(locked_count, 0, "scheduled snapshots must not be permanently locked");
+        let snapshot_scene_ids: Vec<String> = {
+            let mut statement = connection
+                .prepare("SELECT scene_id FROM snapshots WHERE project_id = ?1")
+                .unwrap();
+            statement
+                .query_map([&project_id], |row| row.get(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect()
+        };
+        assert_eq!(snapshot_scene_ids, vec![scene_ids[0].clone(), scene_ids[0].clone()]);
+        drop(connection);
+        match previous_data_dir {
+            Some(value) => unsafe { std::env::set_var("XIOPUS_DATA_DIR", value) },
+            None => unsafe { std::env::remove_var("XIOPUS_DATA_DIR") },
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn scheduled_checkpoint_honors_dirty_only_and_processes_all_projects() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-state-checkpoint-multi-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let data_directory = parent.join("数据");
+        fs::create_dir_all(&data_directory).unwrap();
+        let previous_data_dir = std::env::var_os("XIOPUS_DATA_DIR");
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+
+        let first_dirty = "scenes/0001-沈砚·初遇.md";
+        let first_clean = "scenes/0002-林清·独白.md";
+        let second_dirty = "scenes/0001-长夜·终章.md";
+        let (first_project_id, first_directory, _) = create_checkpoint_test_project(
+            &parent,
+            "长夜",
+            &[first_dirty, first_clean],
+            &["沈砚推开门。", "林清独自坐下。"],
+        );
+        let (second_project_id, second_directory, _) = create_checkpoint_test_project(
+            &parent,
+            "黎明",
+            &[second_dirty],
+            &["天边泛白。"],
+        );
+        recovery::mark_scene_dirty(
+            &data_directory,
+            &first_project_id,
+            first_dirty,
+            &db::sha256_hex("沈砚推开门。".as_bytes()),
+            &db::now_rfc3339(),
+        )
+        .unwrap();
+        recovery::mark_scene_dirty(
+            &data_directory,
+            &second_project_id,
+            second_dirty,
+            &db::sha256_hex("天边泛白。".as_bytes()),
+            &db::now_rfc3339(),
+        )
+        .unwrap();
+
+        let state = CommandState::default();
+        state.set_scheduled_checkpoint_policy(ScheduledCheckpointPolicy {
+            enabled: true,
+            interval_minutes: 1,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        });
+        force_checkpoint_due(&state);
+        run_scheduled_checkpoint_pass(&state);
+
+        let first_connection = db::open_project_db(&first_directory).unwrap();
+        let first_snapshots: Vec<String> = {
+            let mut statement = first_connection
+                .prepare("SELECT scene_id FROM snapshots WHERE project_id = ?1")
+                .unwrap();
+            statement
+                .query_map([&first_project_id], |row| row.get(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect()
+        };
+        assert_eq!(first_snapshots.len(), 1);
+        let expected_first_id: String = first_connection
+            .query_row(
+                "SELECT node_id FROM structure_nodes WHERE project_id = ?1 AND scene_file_relative_path = ?2",
+                params![&first_project_id, first_dirty],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(first_snapshots[0], expected_first_id);
+        assert_eq!(
+            count_rows(
+                &first_connection,
+                "SELECT COUNT(*) FROM structure_nodes WHERE project_id = ?1",
+                &first_project_id
+            ),
+            2
+        );
+        drop(first_connection);
+
+        let second_connection = db::open_project_db(&second_directory).unwrap();
+        assert_eq!(
+            count_rows(
+                &second_connection,
+                "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+                &second_project_id
+            ),
+            1,
+            "pass must process every candidate project, not stop at the first"
+        );
+        assert_eq!(
+            count_rows(
+                &second_connection,
+                "SELECT COUNT(*) FROM structure_nodes WHERE project_id = ?1",
+                &second_project_id
+            ),
+            1
+        );
+        drop(second_connection);
+
+        match previous_data_dir {
+            Some(value) => unsafe { std::env::set_var("XIOPUS_DATA_DIR", value) },
+            None => unsafe { std::env::remove_var("XIOPUS_DATA_DIR") },
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
 }

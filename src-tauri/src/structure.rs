@@ -4,16 +4,18 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::db;
+use crate::events::{self, AdoptionStatus, EventLogInput, EventSource};
 use crate::files;
 use crate::snapshot::{self, SnapshotReason};
 
 pub const MAX_STRUCTURE_NODE_COUNT: usize = 5000;
 
 const ALLOWED_LEVEL_KINDS: &[&str] = &["act", "sequence", "scene", "branch"];
+const ALLOWED_WRITING_MODES: &[&str] = &["prose", "screenplay"];
 const ALLOWED_STATUSES: &[&str] = &[
     "concept",
     "draft",
@@ -37,6 +39,10 @@ pub struct StructureNodeInput {
     pub status: String,
     pub narrative_order: i64,
     pub scene_file_relative_path: Option<String>,
+    #[serde(default)]
+    pub format_preset_id: Option<String>,
+    #[serde(default)]
+    pub writing_mode: Option<String>,
 }
 
 fn default_node_status() -> String {
@@ -106,6 +112,58 @@ fn validate_input_batch(nodes: &[StructureNodeInput]) -> Result<(), String> {
                 return Err("duplicate sceneFileRelativePath in structure payload".to_string());
             }
         }
+        if let Some(writing_mode) = node.writing_mode.as_deref()
+            && !ALLOWED_WRITING_MODES.contains(&writing_mode)
+        {
+            return Err(format!("unsupported writingMode: {writing_mode}"));
+        }
+    }
+    Ok(())
+}
+
+fn append_writing_format_events(
+    transaction: &rusqlite::Transaction<'_>,
+    project_id: &str,
+    nodes: &[StructureNodeInput],
+) -> Result<(), String> {
+    for node in nodes {
+        let previous: Option<(Option<String>, Option<String>)> = transaction
+            .query_row(
+                "SELECT format_preset_id, writing_mode FROM structure_nodes
+                  WHERE node_id = ?1 AND project_id = ?2",
+                params![node.node_id, project_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|cause| cause.to_string())?;
+        let Some((previous_preset, previous_mode)) = previous else {
+            continue;
+        };
+        let preset_changed = previous_preset != node.format_preset_id;
+        let mode_changed = previous_mode != node.writing_mode;
+        if !preset_changed && !mode_changed {
+            continue;
+        }
+        let summary = match (preset_changed, mode_changed) {
+            (true, true) => "场景格式预设与写作模式变更".to_string(),
+            (true, false) => "场景格式预设变更".to_string(),
+            (false, true) => "场景写作模式变更".to_string(),
+            (false, false) => unreachable!(),
+        };
+        events::append_idempotent_event(
+            transaction,
+            &EventLogInput {
+                project_id: project_id.to_string(),
+                entity_id: node.node_id.clone(),
+                entity_type: "scene".to_string(),
+                source: EventSource::Human,
+                autonomy_level: "L0".to_string(),
+                adoption_status: AdoptionStatus::NotApplicable,
+                source_operation_id: None,
+                summary,
+                idempotency_key: None,
+            },
+        )?;
     }
     Ok(())
 }
@@ -224,6 +282,8 @@ pub fn save_project_structure(
     }
     validate_existing_foreign_parents(&transaction, &project_id, &nodes)?;
 
+    append_writing_format_events(&transaction, &project_id, &nodes)?;
+
     let mut previous_paths = HashMap::<String, String>::new();
     {
         let mut statement = transaction
@@ -276,8 +336,9 @@ pub fn save_project_structure(
             .execute(
                 "INSERT INTO structure_nodes (
                     node_id, project_id, parent_node_id, level_kind, display_title, summary,
-                    status, narrative_order, scene_file_relative_path, created_at, updated_at, version
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11)
+                    status, narrative_order, scene_file_relative_path, format_preset_id,
+                    writing_mode, created_at, updated_at, version
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)
                  ON CONFLICT(node_id) DO UPDATE SET
                     parent_node_id = excluded.parent_node_id,
                     level_kind = excluded.level_kind,
@@ -286,6 +347,8 @@ pub fn save_project_structure(
                     status = excluded.status,
                     narrative_order = excluded.narrative_order,
                     scene_file_relative_path = excluded.scene_file_relative_path,
+                    format_preset_id = excluded.format_preset_id,
+                    writing_mode = excluded.writing_mode,
                     updated_at = excluded.updated_at,
                     version = structure_nodes.version + 1",
                 params![
@@ -298,6 +361,8 @@ pub fn save_project_structure(
                     node.status,
                     node.narrative_order,
                     normalized_path,
+                    node.format_preset_id,
+                    node.writing_mode,
                     now,
                     next_version,
                 ],
@@ -362,6 +427,8 @@ mod tests {
             status: "draft".to_string(),
             narrative_order,
             scene_file_relative_path: scene_file_relative_path.map(ToString::to_string),
+            format_preset_id: None,
+            writing_mode: None,
         }
     }
 
@@ -429,6 +496,66 @@ mod tests {
             node(&second, None, "scene", "乙", 1, Some("scenes/0001-a.md")),
         ];
         assert!(validate_input_batch(&duplicate).is_err());
+        let mut invalid_mode = node(&first, None, "scene", "甲", 0, None);
+        invalid_mode.writing_mode = Some("unknown".to_string());
+        assert!(validate_input_batch(&[invalid_mode]).is_err());
+    }
+
+    #[test]
+    fn persists_scene_writing_mode_and_format_preset_with_event_log() {
+        let (project_id, project_directory, parent) = setup_structure_project("writing-format");
+        let scene_id = db::new_stable_id();
+        let mut scene = node(&scene_id, None, "scene", "雨夜渡口", 0, None);
+        scene.writing_mode = Some("screenplay".to_string());
+        scene.format_preset_id = Some("film-screenplay".to_string());
+        assert_eq!(save_project_structure(project_id.clone(), vec![scene.clone()]).unwrap(), 1);
+        assert_eq!(save_project_structure(project_id.clone(), vec![scene.clone()]).unwrap(), 1);
+
+        {
+            let connection = db::open_project_db(&project_directory).unwrap();
+            let (preset, mode): (Option<String>, Option<String>) = connection
+                .query_row(
+                    "SELECT format_preset_id, writing_mode FROM structure_nodes WHERE node_id = ?1",
+                    [&scene_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(preset.as_deref(), Some("film-screenplay"));
+            assert_eq!(mode.as_deref(), Some("screenplay"));
+            let event_count: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM event_log WHERE project_id = ?1 AND entity_id = ?2",
+                    [&project_id, &scene_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(event_count, 0);
+        }
+
+        scene.writing_mode = Some("prose".to_string());
+        scene.format_preset_id = Some("novel-default".to_string());
+        assert_eq!(save_project_structure(project_id.clone(), vec![scene]).unwrap(), 1);
+        {
+            let connection = db::open_project_db(&project_directory).unwrap();
+            let (preset, mode): (Option<String>, Option<String>) = connection
+                .query_row(
+                    "SELECT format_preset_id, writing_mode FROM structure_nodes WHERE node_id = ?1",
+                    [&scene_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(preset.as_deref(), Some("novel-default"));
+            assert_eq!(mode.as_deref(), Some("prose"));
+            let summary: String = connection
+                .query_row(
+                    "SELECT summary FROM event_log WHERE project_id = ?1 AND entity_id = ?2",
+                    [&project_id, &scene_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(summary, "场景格式预设与写作模式变更");
+        }
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 
     #[test]

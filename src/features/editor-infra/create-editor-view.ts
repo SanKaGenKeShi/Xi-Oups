@@ -30,6 +30,10 @@ export const EDITOR_FIXED_HEIGHT_CSS = `
 
 export interface CreateEditorViewOptions {
   parent: Element | DocumentFragment;
+  editorViewFactory?: (config: {
+    readonly parent: Element | DocumentFragment;
+    readonly state: EditorState;
+  }) => EditorView;
   sceneText: string;
   autosaveText: SaveTextCallback;
   autosaveDebounceMs?: number;
@@ -40,14 +44,20 @@ export interface CreateEditorViewOptions {
   extraExtensions?: readonly Extension[];
 }
 
+export interface PendingSceneText {
+  readonly sceneText: string;
+  readonly flush: () => Promise<void>;
+}
+
 export interface SceneEditorHandle {
   readonly editorView: EditorView;
   readonly autosaveController: AutosaveController;
   getPlainText(): string;
   getAppearance(): EditorAppearanceSettings | undefined;
   applyAppearance(appearance: EditorAppearanceSettings): void;
+  applyExternalText(sceneText: string): void;
   flushAutosave(): Promise<void>;
-  destroy(): string;
+  destroy(): PendingSceneText | null;
 }
 
 export function createAppearanceExtensions(appearance: EditorAppearanceSettings): Extension {
@@ -114,7 +124,7 @@ export function createEditorView(options: CreateEditorViewOptions): SceneEditorH
     ...(options.extraExtensions ?? []),
   ];
 
-  const editorView = new EditorView({
+  const editorView = (options.editorViewFactory ?? ((config) => new EditorView(config)))({
     parent: options.parent,
     state: EditorState.create({
       doc: options.sceneText,
@@ -137,14 +147,24 @@ export function createEditorView(options: CreateEditorViewOptions): SceneEditorH
         effects: appearanceCompartment.reconfigure(createAppearanceExtensions(appearance)),
       });
     },
+    applyExternalText: (sceneText) => {
+      // 外部裁决写回必须重置自动保存基线，否则后续 debounce 会把同一文本重复提交。
+      const previousText = editorView.state.doc.toString();
+      const pendingText = autosaveController.extractPendingText();
+      editorView.dispatch({
+        changes: { from: 0, to: editorView.state.doc.length, insert: sceneText },
+      });
+      autosaveController.resetBaseline(pendingText ?? previousText, sceneText);
+    },
     flushAutosave: () => autosaveController.flush(),
     destroy: () => {
       const plainText = editorView.state.doc.toString();
-      if (autosaveController.isPending) {
-        void autosaveController.flush();
-      }
+      const pendingText = autosaveController.extractPendingText();
+      const flush = () => autosaveController.flush(pendingText);
+      // 销毁时不再自发写回：调用方须带上场景 ID 显式落盘，避免切场景后写错场景。
+      autosaveController.cancel();
       editorView.destroy();
-      return plainText;
+      return pendingText === null ? null : { sceneText: plainText, flush };
     },
   };
 }

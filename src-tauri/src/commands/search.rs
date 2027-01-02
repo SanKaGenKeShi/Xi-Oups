@@ -101,14 +101,20 @@ impl StoredHit {
         let snippet_end = (end_char + SNIPPET_RADIUS_CHARS).min(body_char_count);
         let (snippet, prefix) = slice_by_char_range(body, snippet_start, snippet_end);
         let prefix_utf16 = prefix.encode_utf16().count();
+        // CodeMirror offsets are UTF-16 code units, so surrogate pairs before the hit must count as two.
+        let hit_start_utf16 = prefix_utf16 + snippet
+            .chars()
+            .take(start_char - snippet_start)
+            .map(char::len_utf16)
+            .sum::<usize>();
         ManuscriptSearchHit {
             hit_id: self.hit_id.clone(),
             scene_id: self.scene_id.clone(),
             scope: self.scope,
             matched_text: self.matched_text.clone(),
             snippet,
-            start_utf16_offset: prefix_utf16 + (start_char - snippet_start),
-            end_utf16_offset: prefix_utf16 + (end_char - snippet_start),
+            start_utf16_offset: hit_start_utf16,
+            end_utf16_offset: hit_start_utf16 + self.matched_text.encode_utf16().count(),
             replacement_preview: replacement_preview.map(ToString::to_string),
         }
     }
@@ -320,9 +326,14 @@ fn fts_candidate_ranges(
         return Ok(exact);
     }
     if let Some(fts_expression) = fts_query_for(query, match_whole_word) {
+        // scene_fts_index is an external-content FTS5 table with only a body column, so scene_id
+        // must come from the content table via the shared rowid.
         let matched: Option<String> = connection
             .query_row(
-                "SELECT scene_id FROM scene_fts_index WHERE scene_fts_index MATCH ?1 AND scene_id = ?2",
+                "SELECT content.scene_id
+                   FROM scene_fts_index
+                   JOIN scene_fts AS content ON content.rowid = scene_fts_index.rowid
+                  WHERE scene_fts_index MATCH ?1 AND content.scene_id = ?2",
                 params![fts_expression, scene_id],
                 |row| row.get(0),
             )
@@ -611,4 +622,126 @@ pub fn replace_manuscript(
         replaced_count: args.hit_ids.len(),
         affected_scene_ids: changed_scenes.into_iter().map(|(scene_id, _, _, _)| scene_id).collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::state::{register_test_project_directory, set_test_projects_root_override};
+
+    struct SearchFixture {
+        project_id: String,
+        scene_id: String,
+        project_directory: PathBuf,
+        parent_directory: PathBuf,
+        connection: Connection,
+    }
+
+    impl SearchFixture {
+        fn setup(label: &str, body: &str) -> Self {
+            let parent_directory = std::env::temp_dir().join(format!(
+                "xiopus-search-{label}-{}-{:?}",
+                db::new_stable_id(),
+                std::thread::current().id()
+            ));
+            let project_id = db::new_stable_id();
+            let metadata = files::ProjectMetadataFile {
+                project_id: project_id.clone(),
+                title: format!("检索测试·{label}"),
+                ..Default::default()
+            };
+            let project_directory =
+                files::initialize_project_layout(&parent_directory, "检索作品", &metadata).unwrap();
+            let project_directory = fs::canonicalize(project_directory).unwrap();
+            let mut connection = db::open_project_db(&project_directory).unwrap();
+            db::upsert_project(
+                &connection,
+                &project_id,
+                &metadata.title,
+                "novel",
+                "novel-default",
+                &project_directory,
+            )
+            .unwrap();
+            let scene_id = db::new_stable_id();
+            let relative_path = files::scene_relative_path(7, &scene_id);
+            fs::write(project_directory.join(&relative_path), body).unwrap();
+            let digest = db::sha256_hex(body.as_bytes());
+            let transaction = connection.transaction().unwrap();
+            db::upsert_scene_projection(
+                &transaction,
+                &project_id,
+                &scene_id,
+                &relative_path,
+                body,
+                &digest,
+            )
+            .unwrap();
+            transaction.commit().unwrap();
+            register_test_project_directory(&project_id, project_directory.clone());
+            set_test_projects_root_override(Some(parent_directory.clone()));
+            Self {
+                project_id,
+                scene_id,
+                project_directory,
+                parent_directory,
+                connection,
+            }
+        }
+    }
+
+    impl Drop for SearchFixture {
+        fn drop(&mut self) {
+            set_test_projects_root_override(None);
+            drop(&self.connection);
+            let _ = fs::remove_dir_all(&self.parent_directory);
+        }
+    }
+
+    #[test]
+    fn fts_candidate_ranges_uses_rowid_to_resolve_scene_id() {
+        let fixture = SearchFixture::setup("fts-rowid", "沈砚把茶杯放在桌上，林清走进来");
+        assert_eq!(fts_query_for("沈砚", false).as_deref(), Some("\"沈砚\""));
+        assert_eq!(
+            fts_candidate_ranges(&fixture.connection, &fixture.scene_id, "沈砚把茶杯放在桌上，林清走进来", "沈砚", false)
+                .unwrap(),
+            vec![(0, 6)]
+        );
+        assert_eq!(fts_query_for("hello", false).as_deref(), Some("\"hello\""));
+        assert_eq!(
+            fts_candidate_ranges(&fixture.connection, &fixture.scene_id, "沈砚把茶杯放在桌上，林清走进来", "hello", false)
+                .unwrap(),
+            Vec::<(usize, usize)>::new()
+        );
+    }
+
+    #[test]
+    fn utf16_offsets_beyond_emoji_are_code_units() {
+        let body = "沈砚 😀 茶杯";
+        let (start, end) = exact_ranges(body, "茶杯", false)[0];
+        let hit = StoredHit {
+            hit_id: db::new_stable_id(),
+            scene_id: db::new_stable_id(),
+            scope: SearchScope::Manuscript,
+            start_byte_offset: start,
+            end_byte_offset: end,
+            matched_text: "茶杯".to_string(),
+        };
+        let response = hit.to_response(body, None);
+        assert_eq!(response.start_utf16_offset, 6);
+        assert_eq!(response.end_utf16_offset, 8);
+        assert_eq!(response.snippet, body);
+    }
+
+    #[test]
+    fn fts_recalls_two_char_chinese_and_ascii_without_sql_error() {
+        let body = "沈砚把茶杯放在桌上，林清走进来。code 查询";
+        let fixture = SearchFixture::setup("fts-recall", body);
+        for query in ["沈砚", "茶杯", "code"] {
+            let ranges = fts_candidate_ranges(&fixture.connection, &fixture.scene_id, body, query, false)
+                .unwrap();
+            assert!(!ranges.is_empty(), "query {query} must be recalled without SQL error");
+            assert_eq!(&body[ranges[0].0..ranges[0].1], query);
+        }
+    }
 }

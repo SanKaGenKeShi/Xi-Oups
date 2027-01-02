@@ -12,6 +12,36 @@ import type { ReviewQueueItem } from '../features/interaction/review-queue';
 import type { WorkspaceProject } from './shared';
 import type { StructureNode } from '../core/workspace/project-model';
 import type { CharacterCard } from '../core/character/character-card';
+import type { IncrementalFactKind } from '../core/consistency/incremental-fact-validator';
+
+// F2.12 only reports identity facts, anchored state changes and card contradictions;
+// personality or voice traits are never inferred from consistency issues.
+const DERIVED_FACT_KIND_BY_RULE_ID: Readonly<Record<string, IncrementalFactKind>> = {
+  'f7.1.name-alias-spelling': 'identity-addition',
+  'f7.1.deceased-appearance': 'card-contradiction',
+  'f7.1.time-inversion': 'anchored-state-change',
+  'f7.2.knowledge-boundary': 'anchored-state-change',
+};
+
+export function deriveIncrementalFactQueueItems(
+  issues: readonly import('../core/consistency/rule-engine').ConsistencyIssue[],
+): readonly ReviewQueueItem[] {
+  return issues
+    .filter((issue) => issue.characterId !== null && DERIVED_FACT_KIND_BY_RULE_ID[issue.ruleId] !== undefined)
+    .slice(0, 8)
+    .map((issue) => ({
+      itemId: issue.suppressionKey,
+      riskLevel: 'high' as const,
+      incrementalFact: {
+        factId: issue.suppressionKey,
+        kind: DERIVED_FACT_KIND_BY_RULE_ID[issue.ruleId],
+        characterId: issue.characterId as string,
+        claim: issue.message,
+        narrativeAnchor: { sceneId: issue.sceneId ?? '', narrativeOrder: issue.narrativeOrder },
+      },
+      reviewNote: '仅身份事实候选，须人工确认后写入卡片',
+    }));
+}
 
 export interface ReviewDerivationDeps {
   readonly project: WorkspaceProject | null;
@@ -132,21 +162,7 @@ export function useReviewDerivations(deps: ReviewDerivationDeps) {
   }, [activeSceneText, cardBundle.characterCards, selectedCharacterId]);
 
   const incrementalFactQueueItems: readonly ReviewQueueItem[] = useMemo(() =>
-    (bookScanIssues.length > 0 ? bookScanIssues : reviewSummary.issues)
-      .filter((issue) => issue.characterId !== null && issue.ruleId.includes('identity'))
-      .slice(0, 8)
-      .map((issue) => ({
-        itemId: issue.suppressionKey,
-        riskLevel: 'high' as const,
-        incrementalFact: {
-          factId: issue.suppressionKey,
-          kind: 'identity-addition',
-          characterId: issue.characterId as string,
-          claim: issue.message,
-          narrativeAnchor: { sceneId: issue.sceneId ?? '', narrativeOrder: issue.narrativeOrder },
-        },
-        reviewNote: '仅身份事实候选，须人工确认后写入卡片',
-      })),
+    deriveIncrementalFactQueueItems(bookScanIssues.length > 0 ? bookScanIssues : reviewSummary.issues),
     [bookScanIssues, reviewSummary.issues],
   );
 

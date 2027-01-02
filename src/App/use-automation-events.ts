@@ -23,39 +23,47 @@ export interface AutomationEventsDeps {
   readonly setSlotStatusText: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
-export function useAutomationEvents(deps: AutomationEventsDeps) {
+export function evaluateAutomationEvent(
+  deps: AutomationEventsDeps,
+  eventType: AutomationEventType,
+  nowMs: number,
+  eventId: string,
+): AutomationTriggerState {
   const {
     projectRef, automationRules, automationStateRef, workspaceStore,
     setAutomationQueueItems, setSlotStatusText,
   } = deps;
+  const currentProject = projectRef.current;
+  if (currentProject === null || automationRules.length === 0) return automationStateRef.current;
+  const outcome = evaluateAutomationTrigger({
+    eventId,
+    projectId: currentProject.projectId,
+    eventType,
+    occurredAtMs: nowMs,
+    nowMs,
+    autonomyLevel: workspaceStore.autonomyLevel,
+    state: automationStateRef.current,
+  }, automationRules);
+  const nextState = pruneAutomationTriggerState(outcome.state, nowMs, 24 * 60 * 60 * 1000);
+  automationStateRef.current = nextState;
+  if (outcome.candidates.length > 0) {
+    setAutomationQueueItems((previous) => [
+      ...previous,
+      ...outcome.candidates.map((candidate) => ({
+        itemId: candidate.idempotencyKey,
+        riskLevel: 'low' as const,
+        reviewNote: `自动化候选（${candidate.kind}）：须人工确认，不写真源`,
+      })),
+    ]);
+  }
+  if (outcome.writeGates.length > 0) {
+    setSlotStatusText(`自动化有 ${outcome.writeGates.length} 项写真源动作被拦截，须人工裁决`);
+  }
+  return nextState;
+}
 
+export function useAutomationEvents(deps: AutomationEventsDeps) {
   return useCallback((eventType: AutomationEventType) => {
-    const currentProject = projectRef.current;
-    if (currentProject === null || automationRules.length === 0) return;
-    const nowMs = Date.now();
-    const outcome = evaluateAutomationTrigger({
-      eventId: uuidv7(),
-      projectId: currentProject.projectId,
-      eventType,
-      occurredAtMs: nowMs,
-      nowMs,
-      autonomyLevel: workspaceStore.autonomyLevel,
-      rules: [],
-      state: automationStateRef.current,
-    }, automationRules);
-    automationStateRef.current = pruneAutomationTriggerState(outcome.state, nowMs, 24 * 60 * 60 * 1000);
-    if (outcome.candidates.length > 0) {
-      setAutomationQueueItems((previous) => [
-        ...previous,
-        ...outcome.candidates.map((candidate) => ({
-          itemId: candidate.idempotencyKey,
-          riskLevel: 'low' as const,
-          reviewNote: `自动化候选（${candidate.kind}）：须人工确认，不写真源`,
-        })),
-      ]);
-    }
-    if (outcome.writeGates.length > 0) {
-      setSlotStatusText(`自动化有 ${outcome.writeGates.length} 项写真源动作被拦截，须人工裁决`);
-    }
-  }, [automationRules, automationStateRef, projectRef, setAutomationQueueItems, setSlotStatusText, workspaceStore.autonomyLevel]);
+    evaluateAutomationEvent(deps, eventType, Date.now(), uuidv7());
+  }, [deps]);
 }

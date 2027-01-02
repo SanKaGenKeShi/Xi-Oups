@@ -61,7 +61,7 @@ export interface EditorPanelProps {
   readonly onFormatPresetChange: (presetId: string) => void;
   readonly onFocusModeChange: (enabled: boolean) => void;
   readonly onComparisonToggle: (enabled: boolean) => void;
-  readonly onSceneTextChange: (sceneText: string) => void;
+  readonly onSceneTextChange: (sceneId: string | undefined, sceneText: string) => void;
   readonly onSaveRequested?: () => void;
   readonly onReorderDuplicateLocations?: () => void;
   readonly searchEnabled?: boolean;
@@ -233,8 +233,8 @@ export function EditorPanel({
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const editorHandleRef = useRef<SceneEditorHandle | null>(null);
   const onSceneTextChangeRef = useRef(onSceneTextChange);
-  const initialSceneTextRef = useRef(sceneText);
-  const initialConfigRef = useRef({ formatPreset, writingMode, mentionEntries });
+  // 构建 EditorView 时一次性锁定场景身份与初始文本，避免后续切场景读陈旧 ref。
+  const initialSceneSnapshotRef = useRef({ sceneId, sceneText, formatPreset, writingMode, mentionEntries });
   const formattingCompartmentRef = useRef(new Compartment());
   const screenplayFormatCompartmentRef = useRef(new Compartment());
   const [isComparisonVisible, setIsComparisonVisible] = useState(false);
@@ -290,24 +290,24 @@ export function EditorPanel({
     if (parent === null) {
       return undefined;
     }
-    const initialConfig = initialConfigRef.current;
+    const initialSnapshot = initialSceneSnapshotRef.current;
     const initialFormat = buildFormattingExtensions(
-      initialConfig.formatPreset,
-      initialConfig.writingMode,
-      initialConfig.mentionEntries,
+      initialSnapshot.formatPreset,
+      initialSnapshot.writingMode,
+      initialSnapshot.mentionEntries,
     );
     const handle = createEditorView({
       parent,
-      sceneText: initialSceneTextRef.current,
-      autosaveText: (updatedText) => onSceneTextChangeRef.current(updatedText),
-      formatPreset: initialConfig.formatPreset,
+      sceneText: initialSnapshot.sceneText,
+      autosaveText: (updatedText) => onSceneTextChangeRef.current(initialSnapshot.sceneId, updatedText),
+      formatPreset: initialSnapshot.formatPreset,
       formatting: false,
       extraExtensions: [
         ...searchRangeExtension,
         ...viewpointViolationExtension,
         screenplayFormatCompartmentRef.current.of(
           initialFormat.screenplayFormatActive
-            ? createScreenplayFormatExtension({ preset: initialConfig.formatPreset })
+            ? createScreenplayFormatExtension({ preset: initialSnapshot.formatPreset })
             : [],
         ),
         formattingCompartmentRef.current.of(initialFormat.extensions),
@@ -316,7 +316,13 @@ export function EditorPanel({
     editorHandleRef.current = handle;
     return () => {
       editorHandleRef.current = null;
-      handle.destroy();
+      const pendingSceneText = handle.destroy();
+      if (pendingSceneText !== null) {
+        const pendingSceneId = initialSnapshot.sceneId;
+        pendingSceneText.flush().then(() => {
+          onSceneTextChangeRef.current(pendingSceneId, pendingSceneText.sceneText);
+        }).catch(() => {});
+      }
     };
   }, [sceneId]);
 
@@ -375,9 +381,7 @@ export function EditorPanel({
     if (handle === null || handle.getPlainText() === sceneText) {
       return;
     }
-    handle.editorView.dispatch({
-      changes: { from: 0, to: handle.editorView.state.doc.length, insert: sceneText },
-    });
+    handle.applyExternalText(sceneText);
     setFormatSuggestion(null);
   }, [sceneText]);
 
@@ -434,7 +438,7 @@ export function EditorPanel({
     }
     const updatedText = formatSuggestion.apply(formatSuggestion.lines);
     if (updatedText !== handle.getPlainText()) {
-      onSceneTextChange(updatedText);
+      onSceneTextChange(sceneId, updatedText);
       handle.editorView.dispatch({
         changes: { from: 0, to: handle.editorView.state.doc.length, insert: updatedText },
       });

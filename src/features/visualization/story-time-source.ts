@@ -3,6 +3,7 @@ import type { SceneCard } from '../../core/outline/scene-card';
 import type { StoryTimeKey, StoryTimePrecision } from '../../core/storytime/story-time-key';
 import type { ResolvedTick } from '../../core/storytime/story-time-key';
 import type { StoryTimeReference, StructureNode } from '../../core/workspace/project-model';
+import { createDerivationCache } from './derivation-cache';
 import {
   adaptDualAxisTimeline,
   buildPaginationEntries,
@@ -201,10 +202,11 @@ function stateEventTitle(event: StateEvent): string {
 }
 
 /** 结构节点、场景卡与状态事件流共用时间源；冲突只报告，不替用户裁决唯一故事时间。 */
-export function buildStoryTimeTimeline(
-  input: StoryTimeSourceInput,
-  options: StoryTimeSourceOptions = {},
-): StoryTimeTimelineSource {
+export const buildStoryTimeTimeline = createDerivationCache(
+  (
+    input: StoryTimeSourceInput,
+    options: StoryTimeSourceOptions = {},
+  ): StoryTimeTimelineSource => {
   const {
     structureNodes,
     sceneCards = [],
@@ -389,4 +391,5 @@ export function buildStoryTimeTimeline(
     anchorCycles: anchorCycleReport.cycles,
     storyTimeEvaluationInput: evaluationInput,
   };
-}
+  },
+);

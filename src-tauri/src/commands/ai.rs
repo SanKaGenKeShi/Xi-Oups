@@ -86,7 +86,7 @@ pub struct AiStreamCompletionPayload {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "status", rename_all = "camelCase")]
+#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AiStatusEventPayload {
     Started { operation_id: String },
     Completed { operation_id: String },
@@ -235,52 +235,6 @@ pub(crate) fn task_slot_parameters(slot_id: Option<&str>, task_kind: AiTaskKind)
             temperature: 0.8,
         },
     }
-}
-
-pub(crate) struct ProviderEndpoint {
-    protocol: ProviderProtocol,
-    base_url: String,
-}
-
-pub(crate) fn provider_runtime_config(
-    provider_id: &str,
-    base_url_override: Option<&str>,
-) -> Result<ProviderEndpoint, String> {
-    let normalized = provider_id.trim().to_ascii_lowercase();
-    // 未知 provider 绝不回退外部端点，避免把该 provider 的凭据发往第三方。
-    let (protocol, default_base_url) = match normalized.as_str() {
-        "anthropic" => (ProviderProtocol::AnthropicMessages, "https://api.anthropic.com/v1"),
-        "openai" => (ProviderProtocol::OpenAICompatible, "https://api.openai.com/v1"),
-        "deepseek" => (ProviderProtocol::OpenAICompatible, "https://api.deepseek.com/v1"),
-        "qwen" => (
-            ProviderProtocol::OpenAICompatible,
-            "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        ),
-        "moonshot" => (ProviderProtocol::OpenAICompatible, "https://api.moonshot.cn/v1"),
-        "zhipu" => (
-            ProviderProtocol::OpenAICompatible,
-            "https://open.bigmodel.cn/api/paas/v4",
-        ),
-        _ => return Err(format!("unsupported provider id: {provider_id}")),
-    };
-    if let Some(custom) = base_url_override {
-        if !custom.starts_with("https://") {
-            return Err("custom provider base url must use https".to_string());
-        }
-        let parsed = reqwest::Url::parse(custom)
-            .map_err(|_| "invalid custom provider base url".to_string())?;
-        if parsed.scheme() != "https" {
-            return Err("custom provider base url must use https".to_string());
-        }
-        return Ok(ProviderEndpoint {
-            protocol,
-            base_url: custom.to_string(),
-        });
-    }
-    Ok(ProviderEndpoint {
-        protocol,
-        base_url: default_base_url.to_string(),
-    })
 }
 
 pub(crate) fn load_scene_rows(
@@ -537,7 +491,7 @@ async fn run_ai_operation<R: Runtime>(
     app_handle: &AppHandle<R>,
     state: &CommandState,
     channel: &Channel<serde_json::Value>,
-    endpoint: ProviderEndpoint,
+    endpoint: provider_runtime::ProviderEndpoint,
     operation_id: &str,
     project_id: &str,
     provider_id: &str,
@@ -547,7 +501,7 @@ async fn run_ai_operation<R: Runtime>(
     wrapped_prompt: &str,
 ) {
     emit_status(app_handle, AiStatusEventPayload::Started { operation_id: operation_id.to_string() });
-    let adapter = match ProviderAdapter::new(endpoint.protocol, &endpoint.base_url) {
+    let adapter = match provider_runtime::to_ai_adapter(&endpoint) {
         Ok(adapter) => adapter,
         Err(cause) => {
             emit_failure(app_handle, channel, operation_id, cause);
@@ -638,11 +592,23 @@ pub async fn start_ai_operation<R: Runtime>(
     validate_stable_id(&args.operation_id, "operationId")?;
     validate_stable_id(&args.project_id, "projectId")?;
     crate::secrets::validate_provider_id(&args.provider_id)?;
-    let endpoint = provider_runtime_config(&args.provider_id, args.base_url.as_deref())?;
+    let endpoint = provider_runtime::resolve_provider_endpoint(
+        &args.provider_id,
+        args.slot_id.as_deref(),
+        match args.task_kind {
+            AiTaskKind::ContinueWriting => provider_runtime::TaskKind::ContinueWriting,
+            AiTaskKind::ConsistencyReview => provider_runtime::TaskKind::ConsistencyReview,
+            AiTaskKind::IncrementalFactExtraction => provider_runtime::TaskKind::IncrementalFactExtraction,
+            AiTaskKind::Summary => provider_runtime::TaskKind::Summary,
+        },
+        args.base_url.as_deref(),
+        provider_runtime::CustomBaseUrlPolicy::default(),
+    )?;
     let slot = task_slot_parameters(args.slot_id.as_deref(), args.task_kind);
     let model = select_model_for_provider(&args.provider_id, &slot);
     crate::secrets::check_provider_secret_status(&args.provider_id)?;
-    let channel_id = format!("__TAURI_CHANNEL__{}", args.on_chunk_callback_id);
+    // Tauri 2.13 的 JavaScriptChannelId::from_str 只识别 "__CHANNEL__:" 前缀。
+    let channel_id = format!("__CHANNEL__:{}", args.on_chunk_callback_id);
     let javascript_channel_id: JavaScriptChannelId = channel_id
         .parse()
         .map_err(|_| "invalid onChunkCallbackId".to_string())?;
@@ -714,5 +680,58 @@ pub fn cancel_ai_operation(
     CancelAiOperationResult {
         operation_id: args.operation_id,
         cancelled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_status_event_payload_serializes_camel_case_fields() {
+        let started = serde_json::to_value(AiStatusEventPayload::Started {
+            operation_id: "op-1".to_string(),
+        })
+        .expect("started must serialize");
+        assert_eq!(started, serde_json::json!({"status": "started", "operationId": "op-1"}));
+        let failed = serde_json::to_value(AiStatusEventPayload::Failed {
+            operation_id: "op-1".to_string(),
+            error_message: "boom".to_string(),
+        })
+        .expect("failed must serialize");
+        assert_eq!(
+            failed,
+            serde_json::json!({"status": "failed", "operationId": "op-1", "errorMessage": "boom"})
+        );
+    }
+
+    #[test]
+    fn start_ai_operation_channel_id_matches_tauri_ipc_prefix() {
+        let channel_id = format!("__CHANNEL__:{}", 42u64);
+        let parsed: Result<JavaScriptChannelId, _> = channel_id.parse();
+        assert!(parsed.is_ok(), "Tauri 2.13 JavaScriptChannelId must parse __CHANNEL__:<id>");
+        assert!("__TAURI_CHANNEL__42".parse::<JavaScriptChannelId>().is_err());
+    }
+
+    #[test]
+    fn start_ai_operation_endpoint_uses_strict_custom_base_url_validation() {
+        let resolve = |custom: Option<&str>| {
+            provider_runtime::resolve_provider_endpoint(
+                "openai",
+                None,
+                provider_runtime::TaskKind::ContinueWriting,
+                custom,
+                provider_runtime::CustomBaseUrlPolicy::default(),
+            )
+        };
+        assert!(resolve(Some("https://127.0.0.1:8443/v1?token=x")).is_err());
+        assert!(resolve(Some("https://localhost./v1")).is_err());
+        assert!(resolve(Some("https://[::1]/v1")).is_err());
+        assert!(resolve(Some("https://user:pass@gateway.example.com/v1")).is_err());
+        assert!(resolve(Some("https://gateway.example.com/v1#frag")).is_err());
+        assert_eq!(
+            resolve(Some("https://gateway.example.com:8443/v1")).as_ref().map(|endpoint| endpoint.base_url.as_str()),
+            Ok("https://gateway.example.com:8443/v1")
+        );
     }
 }

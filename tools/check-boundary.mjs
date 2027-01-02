@@ -261,11 +261,31 @@ export function checkFeatureFileContent(filePath, lines, collector) {
     }
   }
 }
-// Rust 主进程只提供存储与调度；这两处 TS 领域求值若在 Rust 侧重复定义会产生双份语义。
+// Rust 主进程只提供存储与调度；领域求值若在 Rust 侧重复定义会产生双份语义。
 
-const duplicatedDomainFunctions = ["evaluateEffectiveState", "classifyScreenplayLine"];
+const duplicatedDomainFunctions = [
+  "evaluateEffectiveState",
+  "classifyScreenplayLine",
+  "task_slot_parameters",
+  "select_model_for_provider",
+  "neutralize_role_markers",
+  "wrap_prompt_for_transport",
+  "generate_prompt_boundary",
+];
+
+// 现存 7 处 Rust 侧重复规则由独立任务收敛；按文件与函数登记基线数量，超过基线即拦截。
+const baselineDuplicatedDomainDefinitions = new Map([
+  ["src-tauri/src/commands/ai.rs::neutralize_role_markers", 1],
+  ["src-tauri/src/commands/ai.rs::generate_prompt_boundary", 1],
+  ["src-tauri/src/commands/ai.rs::wrap_prompt_for_transport", 1],
+  ["src-tauri/src/commands/ai.rs::task_slot_parameters", 1],
+  ["src-tauri/src/commands/ai.rs::select_model_for_provider", 1],
+  ["src-tauri/src/provider_runtime.rs::task_slot_parameters", 1],
+  ["src-tauri/src/provider_runtime.rs::select_model_for_provider", 1],
+]);
 
 export function checkRustFileContent(filePath, lines, collector) {
+  const definitionsByFunction = new Map();
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex];
     if (isCommentOrBlank(line)) {
@@ -273,8 +293,16 @@ export function checkRustFileContent(filePath, lines, collector) {
     }
     for (const functionName of duplicatedDomainFunctions) {
       if (new RegExp(`\\bfn\\s+${functionName}\\s*\\(`).test(line)) {
-        collector.add(filePath, lineIndex + 1, line, `src-tauri/src 禁止重复定义领域函数 ${functionName}`);
+        const found = definitionsByFunction.get(functionName) ?? [];
+        found.push({ lineNumber: lineIndex + 1, text: line });
+        definitionsByFunction.set(functionName, found);
       }
+    }
+  }
+  for (const [functionName, definitions] of definitionsByFunction) {
+    const allowedCount = baselineDuplicatedDomainDefinitions.get(`${filePath}::${functionName}`) ?? 0;
+    for (const definition of definitions.slice(allowedCount)) {
+      collector.add(filePath, definition.lineNumber, definition.text, `src-tauri/src 禁止重复定义领域函数 ${functionName}`);
     }
   }
 }

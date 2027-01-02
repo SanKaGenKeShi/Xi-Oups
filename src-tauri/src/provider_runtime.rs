@@ -133,30 +133,41 @@ pub fn normalize_custom_base_url(
 }
 
 fn is_restricted_host(host: &str, port: u16) -> bool {
-    if host.eq_ignore_ascii_case("localhost") {
+    // url::Url::host_str 保留 IPv6 字面量的方括号，且 DNS 解析会去掉尾点，
+    // 二者都必须标准化后再判定，否则 localhost. 与 [::1] 都会绕过限制。
+    let normalized = host.trim_end_matches('.');
+    if normalized.eq_ignore_ascii_case("localhost") || normalized.ends_with(".localhost") {
         return true;
     }
-    let Ok(ip_address) = host.parse::<IpAddr>() else {
-        return false;
+    let ip_literal = normalized.strip_prefix('[').and_then(|value| value.strip_suffix(']')).unwrap_or(normalized);
+    let Ok(ip_address) = ip_literal.parse::<IpAddr>() else {
+        return port == 0;
     };
     let is_restricted_ip = match ip_address {
-        IpAddr::V4(address) => {
-            address.is_loopback()
-                || address.is_private()
-                || address.is_link_local()
-                || address.is_unspecified()
-                || address.is_broadcast()
-                || address.is_documentation()
-                || address.octets()[0] == 0
-        }
+        IpAddr::V4(address) => is_restricted_ip_v4(address),
         IpAddr::V6(address) => {
             address.is_loopback()
                 || address.is_unique_local()
                 || address.is_unicast_link_local()
                 || address.is_unspecified()
+                || address.is_multicast()
+                || match address.to_ipv4_mapped() {
+                    Some(mapped) => is_restricted_ip_v4(mapped),
+                    None => false,
+                }
         }
     };
     is_restricted_ip || port == 0
+}
+
+fn is_restricted_ip_v4(address: std::net::Ipv4Addr) -> bool {
+    address.is_loopback()
+        || address.is_private()
+        || address.is_link_local()
+        || address.is_unspecified()
+        || address.is_broadcast()
+        || address.is_documentation()
+        || address.octets()[0] == 0
 }
 
 pub fn default_base_url_for_provider(provider_id: &str) -> Result<&'static str, String> {
@@ -407,6 +418,10 @@ pub fn to_ai_protocol(protocol: ProviderProtocolKind) -> ProviderProtocol {
     }
 }
 
+pub fn to_ai_adapter(endpoint: &ProviderEndpoint) -> Result<crate::ai::ProviderAdapter, String> {
+    crate::ai::ProviderAdapter::new(to_ai_protocol(endpoint.protocol), &endpoint.base_url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,6 +447,33 @@ mod tests {
             normalize_custom_base_url("https://gateway.example.com:8443/a/../v1///", policy).as_deref(),
             Ok("https://gateway.example.com:8443/v1")
         );
+    }
+
+    #[test]
+    fn restricted_host_rejects_trailing_dot_localhost_and_all_ipv6_literals() {
+        let policy = CustomBaseUrlPolicy::default();
+        for blocked in [
+            "https://localhost./v1",
+            "https://LOCALHOST/v1",
+            "https://api.localhost/v1",
+            "https://[::1]/v1",
+            "https://[::]/v1",
+            "https://[fc00::1]/v1",
+            "https://[fd12:3456::1]/v1",
+            "https://[fe80::1]/v1",
+            "https://[::ffff:127.0.0.1]/v1",
+            "https://[::ffff:10.0.0.1]/v1",
+            "https://[::ffff:192.168.1.1]/v1",
+            "https://[ff02::1]/v1",
+            "https://127.0.0.1./v1",
+            "https://10.0.0.1/v1",
+            "https://192.168.1.1/v1",
+        ] {
+            assert!(
+                normalize_custom_base_url(blocked, policy).is_err(),
+                "restricted host must be rejected: {blocked}"
+            );
+        }
     }
 
     #[test]
