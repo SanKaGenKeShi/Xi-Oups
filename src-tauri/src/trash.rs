@@ -669,5 +669,28 @@ mod tests {
         assert_eq!(deleted.reference_impact.referencing_card_paths, impact.referencing_card_paths);
         assert_eq!(deleted.reference_impact.referencing_scene_paths, impact.referencing_scene_paths);
     }
+
+    #[test]
+    fn reference_impact_groups_outline_scene_cards_and_ignores_trash_entries() {
+        let test_project = initialize_test_project("outline-references");
+        let project_directory = test_project.project_directory();
+        write_atomic_text(
+            &project_directory.join("outline/cards/第一幕.json"),
+            r#"{"title":"第一幕","ref":"scenes/0001-沈砚.md"}"#,
+        )
+        .unwrap();
+        write_atomic_text(
+            &project_directory.join(".trash/trash-manifest.json"),
+            r#"[{"original_relative_path":"scenes/0001-沈砚.md"}]"#,
+        )
+        .unwrap();
+        let impact = inspect_reference_impact(&project_directory, "scenes/0001-沈砚.md").unwrap();
+        assert_eq!(
+            impact.referencing_scene_card_paths,
+            vec!["outline/cards/第一幕.json".to_string()]
+        );
+        assert!(impact.referencing_card_paths.is_empty());
+        assert!(impact.referencing_scene_paths.is_empty());
+    }
 }
 

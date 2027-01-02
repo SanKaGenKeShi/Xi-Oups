@@ -258,9 +258,15 @@ export function useImportExport(deps: ImportExportDeps) {
     }
     if (format === 'pdf') {
       const printable = buildPrintableDocument(manuscript, activeFormatPreset, exportOptions);
-      setExportStatusText(
-        `PDF 按系统打印另存为 PDF：${printable.callContract.commandName}（${printable.callContract.deliveryMode}，标题 ${printable.documentTitle}）`,
-      );
+      void platformClient.printPrintableHtml({ html: printable.html })
+        .then(() => {
+          setExportStatusText(
+            `已打开系统打印对话框另存为 PDF（标题 ${printable.documentTitle}；真机另存结果未实测）`,
+          );
+        })
+        .catch((error: unknown) => {
+          setExportStatusText(`打开系统打印对话框失败：${String(error)}`);
+        });
       return;
     }
     const content = renderExportContent(format, manuscript, activeFormatPreset, exportOptions);

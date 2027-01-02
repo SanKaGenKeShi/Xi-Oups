@@ -16,6 +16,13 @@ import {
   PRINT_PREVIEW_HINT,
   ProductionOutputsPanel,
 } from './ProductionOutputsPanel';
+import {
+  DEFAULT_EXPORT_LAYOUT_OPTIONS,
+  EXPORT_PAGE_NUMBER_POSITION_OPTIONS,
+  EXPORT_TOC_DEPTH_OPTIONS,
+  ExportPanel,
+  describeFormatSupport,
+} from './ExportPanel';
 
 const preset = assertValidFormatPreset(filmScreenplayPreset);
 
@@ -146,5 +153,52 @@ describe('制片输出面板只读预览依赖的 core 载荷', () => {
     expect(`data-action="${PRINT_PREVIEW_ACTIONS.printHtmlAction}"`).toBe('data-action="print-printable-html"');
     expect(onSavePrintableHtml).not.toHaveBeenCalled();
     expect(onPrintPrintableHtml).not.toHaveBeenCalled();
+  });
+
+  it('导出面板呈现目录层级、页码位置、字号行距、正文字体与附录分区选项', () => {
+    const html = renderToStaticMarkup(createElement(ExportPanel, {
+      projectTitle: '雨夜渡口',
+      selectedFormat: 'pdf',
+      layoutOptions: DEFAULT_EXPORT_LAYOUT_OPTIONS,
+      onFormatChange: vi.fn(),
+      onLayoutOptionsChange: vi.fn(),
+      onExportRequested: vi.fn(),
+      onProjectArchiveRequested: vi.fn(),
+    }));
+    for (const id of [
+      'xi-export-toc-depth',
+      'xi-export-page-number-position',
+      'xi-export-font-size',
+      'xi-export-line-height',
+      'xi-export-body-font',
+      'xi-export-heading-font',
+    ]) {
+      expect(html).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('附录含总字数');
+    expect(html).toContain('附录含分卷分章字数');
+    expect(html).toContain('附录含人物提及次数');
+    expect(EXPORT_TOC_DEPTH_OPTIONS.map((option) => option.id)).toEqual(['volume', 'chapter', 'scene']);
+    expect(EXPORT_PAGE_NUMBER_POSITION_OPTIONS.map((option) => option.id)).toEqual([
+      'bottom-center', 'bottom-right', 'top-right',
+    ]);
+    expect(describeFormatSupport('pdf', DEFAULT_EXPORT_LAYOUT_OPTIONS)).toContain('目录层级');
+    expect(describeFormatSupport('txt', DEFAULT_EXPORT_LAYOUT_OPTIONS)).not.toContain('目录层级');
+  });
+
+  it('制片输出面板提供分镜表页签与标准 PDF 打印就绪信息', () => {
+    const html = renderToStaticMarkup(createElement(ProductionOutputsPanel, {
+      manuscript,
+      preset,
+      options: { title: '雨夜渡口' },
+      onSavePrintableHtml: vi.fn(),
+      onPrintPrintableHtml: vi.fn(),
+      initialTab: 'storyboard',
+    }));
+    expect(html).toContain('分镜表');
+    expect(html).toContain('分镜表标准 PDF 打印就绪信息');
+    expect(html).toContain(PRINT_PREVIEW_ACTIONS.openSystemPrint);
+    expect(html).toContain(PRINT_PREVIEW_HINT);
+    expect(html).not.toContain('window.print');
   });
 });

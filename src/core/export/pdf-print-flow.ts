@@ -1,6 +1,14 @@
 import type { FormatPreset } from "../manuscript";
+import { buildDocumentLayoutPlan } from "./document-layout";
 import { exportPrintHtml, type PrintHtmlOptions } from "./print-html-exporter";
-import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
+import {
+  resolveExportOptions,
+  type AppendixSections,
+  type ExportManuscript,
+  type ExportOptions,
+  type PageNumberPosition,
+  type TocDepth,
+} from "./export-options";
 import { flattenExportEntries } from "./export-manuscript";
 
 export const PRINT_PAPER_SIZE = "A4" as const;
@@ -21,11 +29,15 @@ export interface PrintPageSettings {
 export interface SystemPrintCallContract {
   commandName: typeof PRINT_COMMAND_NAME;
   deliveryMode: PdfDeliveryMode;
+  platformCommandName: "print_printable_html";
   htmlDocument: string;
   documentTitle: string;
   pageSettings: PrintPageSettings;
   includeToc: boolean;
   includePageNumbers: boolean;
+  pageNumberPosition: PageNumberPosition;
+  tocDepth: TocDepth;
+  appendixSections: AppendixSections;
   outputExtension: ".pdf";
   outputProducedByCore: false;
   printApiAvailableInFrontend: false;
@@ -57,6 +69,7 @@ export function buildPrintableDocument(
     lineBreakStyle: options.lineBreakStyle ?? "strict",
   });
   const documentTitle = options.documentTitle ?? resolved.title;
+  const layout = buildDocumentLayoutPlan(manuscript, options);
   const html = exportPrintHtml(manuscript, {
     ...options,
     format: "pdf-html",
@@ -65,6 +78,7 @@ export function buildPrintableDocument(
     includePageNumbers: resolved.includePageNumbers,
     includeToc: resolved.includeToc,
     lineBreakStyle: resolved.lineBreakStyle,
+    typography: layout.typography,
   });
   const sceneCount = flattenExportEntries(manuscript, resolved.chapterTitleTemplate).filter(
     (entry) => entry.level === "scene",
@@ -73,6 +87,7 @@ export function buildPrintableDocument(
   const callContract: SystemPrintCallContract = {
     commandName: PRINT_COMMAND_NAME,
     deliveryMode: "system_print_save_as_pdf",
+    platformCommandName: "print_printable_html",
     htmlDocument: html,
     documentTitle,
     pageSettings: {
@@ -84,6 +99,9 @@ export function buildPrintableDocument(
     },
     includeToc: resolved.includeToc,
     includePageNumbers: resolved.includePageNumbers,
+    pageNumberPosition: layout.typography.pageNumberPosition,
+    tocDepth: layout.typography.tocDepth,
+    appendixSections: layout.typography.appendixSections,
     outputExtension: ".pdf",
     outputProducedByCore: false,
     printApiAvailableInFrontend: false,

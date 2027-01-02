@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { RefObject } from 'react';
 import { v7 as uuidv7 } from 'uuid';
+import { buildAutomationReviewQueueItems } from '../core/automation/batch-review-queue';
 import { evaluateAutomationTrigger, pruneAutomationTriggerState, type AutomationTriggerState } from '../core/automation/automation-runtime';
 import type { AutomationRule } from '../core/ai/automation-rule';
 import type { WorkspaceStore } from '../features/app-state/workspace-store';
@@ -12,7 +13,11 @@ export type AutomationEventType =
   | 'suggestion_accepted'
   | 'card_updated'
   | 'consistency_issue_found'
-  | 'schedule_tick';
+  | 'schedule_tick'
+  | 'status_changed'
+  | 'ai_accepted'
+  | 'snapshot_created'
+  | 'review_issue_raised';
 
 export interface AutomationEventsDeps {
   readonly projectRef: RefObject<WorkspaceProject | null>;
@@ -46,13 +51,19 @@ export function evaluateAutomationEvent(
   }, automationRules);
   const nextState = pruneAutomationTriggerState(outcome.state, nowMs, 24 * 60 * 60 * 1000);
   automationStateRef.current = nextState;
-  if (outcome.candidates.length > 0) {
+  const reviewItems = buildAutomationReviewQueueItems({
+    eventType,
+    eventId,
+    candidates: outcome.candidates,
+    writeGates: outcome.writeGates,
+  });
+  if (reviewItems.length > 0) {
     setAutomationQueueItems((previous) => [
       ...previous,
-      ...outcome.candidates.map((candidate) => ({
-        itemId: candidate.idempotencyKey,
-        riskLevel: 'low' as const,
-        reviewNote: `自动化候选（${candidate.kind}）：须人工确认，不写真源`,
+      ...reviewItems.map((item) => ({
+        itemId: item.itemId,
+        riskLevel: item.severity === 'high' ? 'high' as const : 'low' as const,
+        reviewNote: `${item.reviewNote}（${item.severityReason}）`,
       })),
     ]);
   }

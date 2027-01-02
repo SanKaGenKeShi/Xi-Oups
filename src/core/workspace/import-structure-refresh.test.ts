@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { StructureNodeSchema } from "./project-model";
 import type { StructureNode } from "./project-model";
 import {
+  decodeImportSourceBytes,
   isSafeSceneRelativePath,
+  parseImportHeadingOutline,
+  planImportStructurePreview,
   planImportStructureRefresh,
   ImportPreviewNodeSchema,
 } from "./import-structure-refresh";
@@ -162,5 +165,170 @@ describe("planImportStructureRefresh", () => {
     expect(plan.issues.map((issue) => issue.code)).toContain("parent_cycle");
     expect(plan.issues.map((issue) => issue.code)).toContain("invalid_preview_node");
     expect(plan.removedNodeIds).toEqual([SCENE_ONE_ID]);
+  });
+});
+
+function encodeUtf16(text: string, littleEndian: boolean, withBom: boolean): Uint8Array {
+  const codeUnits = Array.from(text).flatMap((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (codePoint <= 0xFFFF) return [codePoint];
+    const offset = codePoint - 0x10000;
+    return [0xD800 + (offset >> 10), 0xDC00 + (offset & 0x3FF)];
+  });
+  const bytes = new Uint8Array((withBom ? 2 : 0) + codeUnits.length * 2);
+  let cursor = 0;
+  if (withBom) {
+    bytes[0] = littleEndian ? 0xFF : 0xFE;
+    bytes[1] = littleEndian ? 0xFE : 0xFF;
+    cursor = 2;
+  }
+  for (const codeUnit of codeUnits) {
+    bytes[cursor] = littleEndian ? codeUnit & 0xFF : codeUnit >> 8;
+    bytes[cursor + 1] = littleEndian ? codeUnit >> 8 : codeUnit & 0xFF;
+    cursor += 2;
+  }
+  return bytes;
+}
+
+describe("导入前结构预览与修正纯计划", () => {
+  it("按中文标题层级解析卷/章/场景并产出可落盘计划", () => {
+    const sourcePath = "scenes/第一卷·沈砚夜谈.md";
+    const text = "# 第一卷·风起\n## 第三章·夜雨\n沈砚推开门，林舟回望。\n### 沈砚与林舟\n茶杯落在桌上。";
+    const preview = planImportStructurePreview({ text, sourcePath });
+
+    expect(preview.issues).toEqual([]);
+    expect(preview.headings.map((heading) => heading.title)).toEqual([
+      "第一卷·风起",
+      "第三章·夜雨",
+      "沈砚与林舟",
+    ]);
+    expect(preview.previewNodes.map((node) => node.levelKind)).toEqual(["act", "sequence", "scene"]);
+    expect(preview.previewNodes.map((node) => node.parentPreviewId)).toEqual([
+      null,
+      "import-preview-1",
+      "import-preview-1",
+    ]);
+    expect(preview.previewNodes[1].sceneText).toContain("沈砚推开门");
+
+    let nodeSequence = 0;
+    const provideNewNodeId = () => {
+      nodeSequence += 1;
+      return `01900000-0000-7000-8000-000000000c${String(nodeSequence).padStart(2, "0")}`;
+    };
+    const plan = planImportStructureRefresh({
+      currentNodes: [],
+      previewNodes: preview.previewNodes.map((node, index) => ({
+        ...node,
+        sceneFileRelativePath: `${sourcePath}-${index + 1}`,
+      })),
+      provideNewNodeId,
+    });
+    expect(plan.issues).toEqual([]);
+    expect(plan.nodes).toHaveLength(3);
+    expect(plan.sceneFileActions.every((action) => action.relativePath.startsWith(sourcePath))).toBe(true);
+  });
+
+  it("人工调整层级、标题、合并与拆分后生成落盘计划且不写真源", () => {
+    const sourcePath = "scenes/夜雨.md";
+    const text = "# 第一卷\n沈砚推开门。\n## 第三章\n林舟回望。\n### 沈砚夜谈\n茶杯放在桌上。";
+    const preview = planImportStructurePreview({
+      text,
+      sourcePath,
+      adjustments: [
+        { previewId: "import-preview-2", levelKind: "scene", displayTitle: "林舟回望（人工）" },
+        { previewId: "import-preview-3", parentPreviewId: "import-preview-2" },
+        { previewId: "import-preview-2", action: "merge-into-previous" },
+      ],
+    });
+
+    expect(preview.issues).toEqual([]);
+    expect(preview.adjustmentsApplied).toBe(4);
+    expect(preview.previewNodes.map((node) => node.displayTitle)).toEqual([
+      "第一卷",
+      "沈砚夜谈",
+    ]);
+    expect(preview.previewNodes[0].sceneText).toContain("林舟回望（人工）");
+    expect(preview.previewNodes[0].sceneText).toContain("沈砚推开门。");
+    expect(preview.previewNodes[1].parentPreviewId).toBe("import-preview-1");
+
+    const splitPreview = planImportStructurePreview({
+      text: "# 第一卷\n沈砚推开门。\n## 沈砚夜谈\n茶杯放在桌上。\n### 沈砚与林舟\n林舟回望。",
+      sourcePath,
+      adjustments: [{ previewId: "import-preview-1", action: "split-from-heading" }],
+    });
+    expect(splitPreview.issues).toEqual([]);
+    expect(splitPreview.previewNodes).toHaveLength(4);
+    expect(splitPreview.previewNodes[0].displayTitle).toBe("第一卷");
+    expect(splitPreview.previewNodes[0].sceneText).toBe("沈砚推开门。");
+    expect(splitPreview.previewNodes[1].displayTitle).toBe("沈砚夜谈");
+    expect(splitPreview.previewNodes[1].sceneText).toBe("茶杯放在桌上。");
+    expect(splitPreview.previewNodes[2].displayTitle).toBe("沈砚与林舟");
+    expect(splitPreview.previewNodes[3].displayTitle).toBe("沈砚夜谈");
+
+    let splitNodeSequence = 0;
+    const plan = planImportStructureRefresh({
+      currentNodes: [],
+      previewNodes: splitPreview.previewNodes.map((node, index) => ({
+        ...node,
+        sceneFileRelativePath: `${sourcePath}-${index + 1}`,
+      })),
+      provideNewNodeId: () => {
+        splitNodeSequence += 1;
+        return `01900000-0000-7000-8000-000000000c${String(splitNodeSequence).padStart(2, "0")}`;
+      },
+    });
+    expect(plan.sceneFileActions).toHaveLength(4);
+  });
+
+  it("识别 UTF-16LE/BE BOM、GB18030 与中文路径，正确处理 2 字人名与代理对", () => {
+    const sourcePath = "scenes/沈砚·夜谈.md";
+    const utf16LeBytes = encodeUtf16("# 第一卷\n沈砚把茶杯放在桌上。", true, true);
+    const utf16BeBytes = encodeUtf16("# 第一卷\n沈砚把茶杯放在桌上。", false, true);
+    const leDecoded = decodeImportSourceBytes(utf16LeBytes, "auto");
+    const beDecoded = decodeImportSourceBytes(utf16BeBytes, "auto");
+    expect(leDecoded.encoding).toBe("utf-16le");
+    expect(beDecoded.encoding).toBe("utf-16be");
+    expect(leDecoded.text).toBe("# 第一卷\n沈砚把茶杯放在桌上。");
+    expect(beDecoded.text).toBe(leDecoded.text);
+
+    const gbEncoded = new Uint8Array([
+      0xB5, 0xDA, 0xD2, 0xBB, 0xD5, 0xC2, 0x0A, 0xC9, 0xF2, 0xD1, 0xE2,
+      0xB0, 0xD1, 0xB2, 0xE8, 0xB1, 0xAD, 0xB7, 0xC5, 0xD4, 0xDA, 0xD7, 0xC0, 0xC9, 0xCF,
+    ]);
+    const gbDecoded = decodeImportSourceBytes(gbEncoded, "auto");
+    expect(gbDecoded.encoding).toBe("gb18030");
+    expect(gbDecoded.text).toBe("第一章\n沈砚把茶杯放在桌上");
+    expect(gbDecoded.text).toContain("沈砚");
+
+    const astralPreview = planImportStructurePreview({
+      text: "# 第一卷\n沈砚 😀 茶杯",
+      sourcePath,
+    });
+    expect(astralPreview.previewNodes[0].sceneText).toBe("沈砚 😀 茶杯");
+    expect(Array.from(astralPreview.previewNodes[0].sceneText ?? "").length).toBe(7);
+    expect(utf16LeBytes.length).toBe(2 + "# 第一卷\n沈砚把茶杯放在桌上。".length * 2);
+    const outline = parseImportHeadingOutline("沈砚 😀 茶杯", { sourcePath: "旧稿.txt" });
+    expect(outline.headings).toEqual([]);
+  });
+
+  it("拒绝不存在调整目标与非法父子链，输出待核问题而不生成越界写盘动作", () => {
+    const preview = planImportStructurePreview({
+      text: "# 第一卷\n沈砚推开门。",
+      sourcePath: "scenes/夜雨.md",
+      adjustments: [
+        { previewId: "import-preview-99", levelKind: "scene" },
+        { previewId: "import-preview-1", parentPreviewId: "import-preview-1" },
+      ],
+    });
+    expect(preview.issues.map((issue) => issue.code)).toEqual([
+      "invalid_preview_node",
+      "parent_cycle",
+    ]);
+    expect(preview.previewNodes[0].parentPreviewId).toBe("import-preview-1");
+    const refreshPlan = planImportStructureRefresh({
+      currentNodes: [],
+      previewNodes: preview.previewNodes,
+    });
+    expect(refreshPlan.sceneFileActions).toEqual([]);
   });
 });

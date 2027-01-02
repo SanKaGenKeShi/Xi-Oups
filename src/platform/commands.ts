@@ -1010,6 +1010,236 @@ export type PrintPrintableHtmlArgs = z.infer<typeof PrintPrintableHtmlArgsSchema
 export const PrintPrintableHtmlResultSchema = z.literal(true);
 export type PrintPrintableHtmlResult = z.infer<typeof PrintPrintableHtmlResultSchema>;
 
+// 四类持久化数据的契约与 Rust 卡片白名单保持同构；cardJson 只承载声明式 JSON，不含密钥或请求头。
+export const PersistenceCardTypeSchema = z.enum([
+  'smart_view_store',
+  'context_preset_store',
+  'operation_history_store',
+  'usage_summary_store',
+  'keymap_binding_store',
+  'appearance_setting_store',
+]);
+export type PersistenceCardType = z.infer<typeof PersistenceCardTypeSchema>;
+
+// settingKey 同时作为卡片文件名，复用安全相对路径规则防止 .. 与盘符逃逸。
+export const PersistenceSettingKeySchema = SafeRelativePathSchema.max(128);
+export const PersistenceDocumentSchema = z.record(z.string(), z.unknown());
+
+export const LoadPersistenceSettingArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  cardType: PersistenceCardTypeSchema,
+  settingKey: PersistenceSettingKeySchema,
+});
+export type LoadPersistenceSettingArgs = z.infer<typeof LoadPersistenceSettingArgsSchema>;
+
+export const SavePersistenceSettingArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  cardType: PersistenceCardTypeSchema,
+  settingKey: PersistenceSettingKeySchema,
+  document: PersistenceDocumentSchema,
+});
+export type SavePersistenceSettingArgs = z.infer<typeof SavePersistenceSettingArgsSchema>;
+
+export const DeletePersistenceSettingArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  cardType: PersistenceCardTypeSchema,
+  settingKey: PersistenceSettingKeySchema,
+});
+export type DeletePersistenceSettingArgs = z.infer<typeof DeletePersistenceSettingArgsSchema>;
+
+// 与 core/workspace/smart-view-store.ts 的 SmartViewStoreDocumentSchema 对齐。
+export const TagGroupPayloadSchema = z.strictObject({
+  groupId: StableIdSchema,
+  name: z.string().trim().min(1),
+  tags: z.array(z.string().trim().min(1)).min(1),
+  color: z.string().default(''),
+});
+export type TagGroupPayload = z.infer<typeof TagGroupPayloadSchema>;
+
+export const NodeStatusPayloadSchema = z.enum([
+  'concept',
+  'draft',
+  'first_draft_complete',
+  'revising',
+  'needs_patch',
+  'finalized',
+  'discarded',
+]);
+export const WordCountRangePayloadSchema = z.strictObject({
+  min: z.number().int().nonnegative().nullable().default(null),
+  max: z.number().int().nonnegative().nullable().default(null),
+}).refine((range) => range.min === null || range.max === null || range.min <= range.max, {
+  message: '字数下限不能大于上限',
+  path: ['max'],
+});
+export const SmartViewFilterPayloadSchema = z.strictObject({
+  statuses: z.array(NodeStatusPayloadSchema).default([]),
+  tags: z.array(z.string().trim().min(1)).default([]),
+  tagMatchMode: z.enum(['any', 'all']).default('any'),
+  characterIds: z.array(StableIdSchema).default([]),
+  wordCountRange: WordCountRangePayloadSchema.nullable().default(null),
+});
+export type SmartViewFilterPayload = z.infer<typeof SmartViewFilterPayloadSchema>;
+
+export const SmartViewPayloadSchema = z.strictObject({
+  viewId: StableIdSchema,
+  name: z.string().trim().min(1),
+  filter: SmartViewFilterPayloadSchema,
+});
+export type SmartViewPayload = z.infer<typeof SmartViewPayloadSchema>;
+
+export const SmartViewStoreDocumentPayloadSchema = z.strictObject({
+  version: z.literal(1),
+  tagGroups: z.array(TagGroupPayloadSchema).default([]),
+  smartViews: z.array(SmartViewPayloadSchema).default([]),
+  activeFilter: SmartViewFilterPayloadSchema.nullable().default(null),
+});
+export type SmartViewStoreDocumentPayload = z.infer<typeof SmartViewStoreDocumentPayloadSchema>;
+
+// 与 core/context/context-preset-store.ts 的 ContextPresetSchema 对齐。
+export const ContextPresetPayloadSchema = z.strictObject({
+  presetId: StableIdSchema,
+  name: z.string().trim().min(1),
+  fixedSegmentIds: z.array(z.string().min(1)).default([]),
+  excludedSegmentIds: z.array(z.string().min(1)).default([]),
+  tokenBudget: z.number().int().positive(),
+  reservedOutputTokens: z.number().int().nonnegative().optional(),
+}).refine(
+  (preset) => preset.fixedSegmentIds.every((fixedId) => !preset.excludedSegmentIds.includes(fixedId)),
+  { message: '固定段与排除段不能重叠', path: ['excludedSegmentIds'] },
+);
+export type ContextPresetPayload = z.infer<typeof ContextPresetPayloadSchema>;
+
+export const ContextPresetStorePayloadSchema = z.strictObject({
+  presets: z.array(ContextPresetPayloadSchema).default([]),
+});
+export type ContextPresetStorePayload = z.infer<typeof ContextPresetStorePayloadSchema>;
+
+// 与 core/ai/operation-history.ts 的 OperationHistoryEntrySchema 对齐，不含任何密钥或请求头。
+export const AiTaskSlotPayloadSchema = z.enum([
+  'long-form-review',
+  'continue-prose',
+  'polish-prose',
+  'summary-extraction',
+  'card-fact-extraction',
+  'dialogue-polish',
+]);
+export const AiOperationStatusPayloadSchema = z.enum([
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+export const AutonomyLevelPayloadSchema = z.enum(['L0', 'L1', 'L2', 'L3', 'L4']);
+export const OperationRetryReasonPayloadSchema = z.enum([
+  'network_error',
+  'rate_limited',
+  'structured_output_invalid',
+  'stop_reason_incomplete',
+  'user_regenerate',
+  'model_switch',
+  'cancelled',
+]);
+export const AiUsagePayloadSchema = z.strictObject({
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  cacheWriteTokens: z.number().int().nonnegative().default(0),
+  cacheReadTokens: z.number().int().nonnegative().default(0),
+  costUsd: z.number().nonnegative().default(0),
+});
+export type AiUsagePayload = z.infer<typeof AiUsagePayloadSchema>;
+
+export const OperationHistoryEntryPayloadSchema = z.strictObject({
+  entryId: z.string().min(1),
+  operationId: z.string().min(1),
+  projectId: z.string().min(1),
+  rootOperationId: z.string().min(1),
+  attemptNumber: z.number().int().positive(),
+  slotId: AiTaskSlotPayloadSchema,
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  snapshotId: z.string().min(1),
+  autonomyLevel: AutonomyLevelPayloadSchema,
+  status: AiOperationStatusPayloadSchema,
+  startedAt: z.string().datetime(),
+  finishedAt: z.string().datetime().nullable(),
+  usage: AiUsagePayloadSchema.nullable(),
+  retryReason: OperationRetryReasonPayloadSchema.nullable(),
+  parentOperationId: z.string().min(1).nullable(),
+  errorMessage: z.string().nullable(),
+  idempotencyKey: z.string().min(1),
+});
+export type OperationHistoryEntryPayload = z.infer<typeof OperationHistoryEntryPayloadSchema>;
+
+export const OperationHistoryStorePayloadSchema = z.strictObject({
+  entries: z.array(OperationHistoryEntryPayloadSchema).default([]),
+});
+export type OperationHistoryStorePayload = z.infer<typeof OperationHistoryStorePayloadSchema>;
+
+// 与 core/ai/usage-summary.ts 的 UsageRecordForSummarySchema 对齐。
+export const UsageRecordPayloadSchema = z.strictObject({
+  operationId: z.string().min(1),
+  projectId: z.string().min(1),
+  slotId: AiTaskSlotPayloadSchema,
+  providerId: z.string().min(1),
+  modelId: z.string().min(1),
+  recordedAt: z.string().datetime(),
+  inputTokens: z.number().int().nonnegative().default(0),
+  outputTokens: z.number().int().nonnegative().default(0),
+  cacheWriteTokens: z.number().int().nonnegative().default(0),
+  cacheReadTokens: z.number().int().nonnegative().default(0),
+  costUsd: z.number().nonnegative().default(0),
+  priced: z.boolean().default(false),
+});
+export type UsageRecordPayload = z.infer<typeof UsageRecordPayloadSchema>;
+
+export const UsageSummaryStorePayloadSchema = z.strictObject({
+  records: z.array(UsageRecordPayloadSchema).default([]),
+});
+export type UsageSummaryStorePayload = z.infer<typeof UsageSummaryStorePayloadSchema>;
+
+// 与 features/interaction/keymap.ts 的 KeymapBinding 及 features/theme/contrast-mode.ts 对齐。
+export const KeymapBindingPayloadSchema = z.strictObject({
+  commandId: z.string().min(1),
+  label: z.string().min(1),
+  hotkey: z.string().min(1),
+  enabled: z.boolean().default(true),
+  scope: z.string().min(1).optional(),
+  description: z.string().optional(),
+});
+export type KeymapBindingPayload = z.infer<typeof KeymapBindingPayloadSchema>;
+
+export const KeymapBindingStorePayloadSchema = z.strictObject({
+  bindings: z.array(KeymapBindingPayloadSchema).default([]),
+});
+export type KeymapBindingStorePayload = z.infer<typeof KeymapBindingStorePayloadSchema>;
+
+export const AppearanceSettingPayloadSchema = z.strictObject({
+  themeName: z.enum(['light', 'dark']),
+  contrastMode: z.enum(['normal', 'high']),
+  fontSize: z.number().int().min(12).max(32),
+  lineHeight: z.number().min(1).max(3),
+  paperColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  pageWidth: z.number().int().min(480).max(1600),
+});
+export type AppearanceSettingPayload = z.infer<typeof AppearanceSettingPayloadSchema>;
+
+export const SaveTypedPersistenceCardArgsSchema = z.strictObject({
+  projectId: StableIdSchema,
+  cardType: PersistenceCardTypeSchema,
+  settingKey: PersistenceSettingKeySchema,
+  document: z.union([
+    SmartViewStoreDocumentPayloadSchema,
+    ContextPresetStorePayloadSchema,
+    OperationHistoryStorePayloadSchema,
+    UsageSummaryStorePayloadSchema,
+    KeymapBindingStorePayloadSchema,
+    AppearanceSettingPayloadSchema,
+  ]),
+});
+export type SaveTypedPersistenceCardArgs = z.infer<typeof SaveTypedPersistenceCardArgsSchema>;
+
 export interface PlatformCommandContract {
   check_backend_connection: {
     args: CheckBackendConnectionArgs;
@@ -1199,6 +1429,18 @@ export interface PlatformCommandContract {
     args: PrintPrintableHtmlArgs;
     result: PrintPrintableHtmlResult;
   };
+  load_persistence_setting: {
+    args: LoadPersistenceSettingArgs;
+    result: z.infer<typeof PersistenceDocumentSchema>;
+  };
+  save_persistence_setting: {
+    args: SavePersistenceSettingArgs;
+    result: z.infer<typeof PersistenceDocumentSchema>;
+  };
+  delete_persistence_setting: {
+    args: DeletePersistenceSettingArgs;
+    result: boolean;
+  };
 }
 
 export type PlatformCommandName = keyof PlatformCommandContract;
@@ -1258,6 +1500,9 @@ export const PLATFORM_COMMAND_NAMES: readonly PlatformCommandName[] = [
   'test_provider_connection',
   'save_printable_html_payload',
   'print_printable_html',
+  'load_persistence_setting',
+  'save_persistence_setting',
+  'delete_persistence_setting',
 ];
 
 type ArgsSchemas = {
@@ -1316,6 +1561,9 @@ export const COMMAND_ARGS_SCHEMAS: ArgsSchemas = {
   test_provider_connection: TestProviderConnectionArgsSchema,
   save_printable_html_payload: SavePrintableHtmlPayloadArgsSchema,
   print_printable_html: PrintPrintableHtmlArgsSchema,
+  load_persistence_setting: LoadPersistenceSettingArgsSchema,
+  save_persistence_setting: SavePersistenceSettingArgsSchema,
+  delete_persistence_setting: DeletePersistenceSettingArgsSchema,
 };
 
 export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
@@ -1366,4 +1614,7 @@ export const COMMAND_RESULT_SCHEMAS: ResultSchemas = {
   test_provider_connection: TestProviderConnectionResultSchema,
   save_printable_html_payload: SavePrintableHtmlPayloadResultSchema,
   print_printable_html: PrintPrintableHtmlResultSchema,
+  load_persistence_setting: PersistenceDocumentSchema,
+  save_persistence_setting: PersistenceDocumentSchema,
+  delete_persistence_setting: z.boolean(),
 };

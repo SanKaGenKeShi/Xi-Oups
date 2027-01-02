@@ -13,9 +13,12 @@ export type { StateEventTimelineProps } from './StateEventTimeline';
 export { RelationConflictNotice, formatRelationConflictLabel } from './RelationConflictNotice';
 export type { RelationConflictNoticeProps } from './RelationConflictNotice';
 export {
+  CHARACTER_TEMPLATE_PRESETS,
+  CHARACTER_TEMPLATE_PRESET_BY_KIND,
   CHARACTER_TEMPLATE_KINDS,
   CHARACTER_TEMPLATE_LABELS,
   INITIAL_GLOBAL_RENAME_DRAFT,
+  buildDerivedCharacterCard,
   collectVoiceSampleHints,
   countGlobalRenameOccurrences,
   createGlobalRenamePlanFromCards,
@@ -29,6 +32,7 @@ export type {
   CharacterAppearanceRow,
   CharacterHealthSummary,
   CharacterTemplateKind,
+  CharacterTemplatePreset,
   GlobalRenameDraftState,
   VoiceSampleHint,
 } from './character-card-hub';

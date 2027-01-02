@@ -5,6 +5,7 @@ import { platformClient } from '../platform';
 import { StructureNodeSchema, type NodeStatus, type StructureNode } from '../core/workspace/project-model';
 import { suggestedExportTargetPath } from './use-import-export';
 import { REASON_LABELS, type SnapshotListItem, type SnapshotReasonLabel } from '../features/history/snapshot-ui';
+import { SceneSaveSerializer } from '../features/editor-infra';
 import { AUTOSAVE_DEBOUNCE_MS, CARD_STATUS_SET, MAX_UNDO_HISTORY, type CardBundle, type UndoEntry, type WorkspaceProject } from './shared';
 import type { WorkspaceStore } from '../features/app-state/workspace-store';
 import type { EventLogEntry, TrashEntryPayload } from '../platform/commands';
@@ -344,6 +345,28 @@ export function useWorkspaceData(deps: WorkspaceDataDeps) {
     void loadUncleanDrafts();
   }, [checkExternalChanges, exportFormat, loadUncleanDrafts, restoreCardBundleFromRecords, setBackupTargetPath, setCardBundle, setCardsDirty, setCardsPersisted, setEventLogEntries, setExportTargetPath, setNodes, setProject, setProjects, setRedoHistory, setSaveErrorText, setSceneTextByNode, setSelectedNodeId, setSnapshotStatusText, setSnapshots, setTrashEntries, setUndoHistory, toWorkspaceProject, workspaceStore]);
 
+  const sceneSaveSerializerRef = useRef<SceneSaveSerializer | null>(null);
+  if (sceneSaveSerializerRef.current === null) {
+    sceneSaveSerializerRef.current = new SceneSaveSerializer({
+      debounceMs: AUTOSAVE_DEBOUNCE_MS,
+      transport: {
+        saveSceneText: (request) => platformClient.saveSceneText({
+          projectDirectory: request.target.projectDirectory,
+          projectId: request.target.projectId,
+          sceneId: request.sceneId,
+          sceneRelativePath: request.target.sceneRelativePath,
+          text: request.text,
+        }).then(() => {
+          workspaceStore.setSaveStatus('saved');
+          emitAutomationEvent('scene_saved');
+        }).catch((error: unknown) => {
+          workspaceStore.setSaveStatus('error');
+          setSaveErrorText(`场景保存失败（本地正文仍在内存中）：${String(error)}`);
+        }),
+      },
+    });
+  }
+
   const saveSceneText = useCallback((sceneId: string, textToSave: string) => {
     const currentProject = projectRef.current;
     if (currentProject === null || sceneId.length === 0) {
@@ -356,22 +379,15 @@ export function useWorkspaceData(deps: WorkspaceDataDeps) {
       : sceneRelativePathForNode(nodes.find((node) => node.nodeId === sceneId) ?? null, sceneId);
     setSaveErrorText(null);
     workspaceStore.setSaveStatus('saving');
-    platformClient
-      .saveSceneText({
+    sceneSaveSerializerRef.current?.enqueue({
+      sceneId,
+      text: textToSave,
+      target: {
         projectDirectory: currentProject.projectDirectory,
         projectId: currentProject.projectId,
-        sceneId,
         sceneRelativePath: relativePath,
-        text: textToSave,
-      })
-      .then(() => {
-        workspaceStore.setSaveStatus('saved');
-        emitAutomationEvent('scene_saved');
-      })
-      .catch((error: unknown) => {
-        workspaceStore.setSaveStatus('error');
-        setSaveErrorText(`场景保存失败（本地正文仍在内存中）：${String(error)}`);
-      });
+      },
+    }).catch(() => {});
   }, [activeSceneIdRef, activeSceneRelativePathRef, emitAutomationEvent, nodes, projectRef, sceneRelativePathForNode, setSaveErrorText, workspaceStore]);
 
   const flushPendingSaveRefCallback = useCallback(() => {
@@ -383,8 +399,20 @@ export function useWorkspaceData(deps: WorkspaceDataDeps) {
         saveSceneText(sceneId, activeSceneTextRef.current);
       }
     }
+    void sceneSaveSerializerRef.current?.flushAll().catch(() => {});
   }, [activeSceneIdRef, activeSceneTextRef, saveSceneText, saveTimerRef]);
   flushPendingSaveRef.current = flushPendingSaveRefCallback;
+
+  // 切换场景前先落盘旧场景的待写文本，避免新场景的防抖回调沿用旧场景 ID 或反之。
+  const previousActiveSceneIdRef = useRef<string | null>(activeSceneIdRef.current);
+  if (previousActiveSceneIdRef.current !== activeSceneIdRef.current) {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    sceneSaveSerializerRef.current?.setActiveScene(activeSceneIdRef.current);
+    previousActiveSceneIdRef.current = activeSceneIdRef.current;
+  }
 
   const handleSceneTextChange = useCallback((updatedText: string) => {
     const sceneId = activeSceneIdRef.current;
@@ -400,14 +428,30 @@ export function useWorkspaceData(deps: WorkspaceDataDeps) {
     setSceneTextByNode((previous) => ({ ...previous, [sceneId]: updatedText }));
     setSaveErrorText(null);
     workspaceStore.setSaveStatus('unsaved');
+    const currentProject = projectRef.current;
+    if (currentProject === null) {
+      workspaceStore.setSaveStatus('error');
+      setSaveErrorText('作品尚未在磁盘创建，保存已推迟；请检查后端连接后重试');
+      return;
+    }
+    const relativePath = activeSceneIdRef.current === sceneId
+      ? activeSceneRelativePathRef.current
+      : sceneRelativePathForNode(nodes.find((node) => node.nodeId === sceneId) ?? null, sceneId);
+    setSaveErrorText(null);
+    sceneSaveSerializerRef.current?.scheduleWrite({
+      sceneId,
+      text: updatedText,
+      target: {
+        projectDirectory: currentProject.projectDirectory,
+        projectId: currentProject.projectId,
+        sceneRelativePath: relativePath,
+      },
+    });
     if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
-      saveSceneText(sceneId, updatedText);
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [activeSceneIdRef, activeSceneTextRef, saveSceneText, saveTimerRef, setRedoHistory, setSaveErrorText, setSceneTextByNode, setUndoHistory, workspaceStore]);
+    }
+  }, [activeSceneIdRef, activeSceneTextRef, nodes, projectRef, activeSceneRelativePathRef, sceneRelativePathForNode, setRedoHistory, setSaveErrorText, setSceneTextByNode, setUndoHistory, workspaceStore]);
 
   const handleSaveRequested = useCallback(() => {
     if (externalConflictText !== null) {

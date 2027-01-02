@@ -801,4 +801,100 @@ mod tests {
         }
         fs::remove_dir_all(parent).unwrap();
     }
+
+    #[test]
+    #[serial_test::serial]
+    fn scheduled_checkpoint_respects_policy_interval_and_dirty_marker_filter() {
+        let _guard = DATA_DIR_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-state-policy-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let data_directory = parent.join("数据");
+        fs::create_dir_all(&data_directory).unwrap();
+        let previous_data_dir = std::env::var_os("XIOPUS_DATA_DIR");
+        unsafe { std::env::set_var("XIOPUS_DATA_DIR", &data_directory) };
+        let dirty_path = "scenes/0001-沈砚·夜谈.md";
+        let clean_path = "scenes/0002-林清·独白.md";
+        let (project_id, project_directory, scene_ids) = create_checkpoint_test_project(
+            &parent,
+            "长夜",
+            &[dirty_path, clean_path],
+            &["沈砚推开门。", "林清独自坐下。"],
+        );
+        recovery::mark_scene_dirty(
+            &data_directory,
+            &project_id,
+            dirty_path,
+            &db::sha256_hex("沈砚推开门。".as_bytes()),
+            &db::now_rfc3339(),
+        )
+        .unwrap();
+
+        let state = CommandState::default();
+        state.set_scheduled_checkpoint_policy(ScheduledCheckpointPolicy {
+            enabled: false,
+            interval_minutes: 0,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        });
+        state.mark_checkpoint_at((Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
+        run_scheduled_checkpoint_pass(&state);
+        assert_eq!(
+            count_rows(
+                &db::open_project_db(&project_directory).unwrap(),
+                "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+                &project_id
+            ),
+            0,
+            "disabled policy must not snapshot"
+        );
+
+        state.set_scheduled_checkpoint_policy(ScheduledCheckpointPolicy {
+            enabled: true,
+            interval_minutes: 15,
+            only_when_scene_dirty: true,
+            exclude_locked_snapshots: true,
+        });
+        run_scheduled_checkpoint_pass(&state);
+        assert_eq!(
+            count_rows(
+                &db::open_project_db(&project_directory).unwrap(),
+                "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+                &project_id
+            ),
+            0,
+            "pass before interval elapses must not snapshot"
+        );
+
+        force_checkpoint_due(&state);
+        run_scheduled_checkpoint_pass(&state);
+        let connection = db::open_project_db(&project_directory).unwrap();
+        let snapshot_scene_ids: Vec<String> = {
+            let mut statement = connection
+                .prepare("SELECT scene_id FROM snapshots WHERE project_id = ?1")
+                .unwrap();
+            statement
+                .query_map([&project_id], |row| row.get(0))
+                .unwrap()
+                .map(|row| row.unwrap())
+                .collect()
+        };
+        assert_eq!(snapshot_scene_ids, vec![scene_ids[0].clone()]);
+        let event_count = count_rows(
+            &connection,
+            "SELECT COUNT(*) FROM event_log WHERE project_id = ?1",
+            &project_id,
+        );
+        assert_eq!(event_count, 1, "each snapshot appends exactly one event log entry");
+        drop(connection);
+
+        match previous_data_dir {
+            Some(value) => unsafe { std::env::set_var("XIOPUS_DATA_DIR", value) },
+            None => unsafe { std::env::remove_var("XIOPUS_DATA_DIR") },
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
 }

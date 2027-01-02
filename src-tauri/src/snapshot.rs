@@ -1,16 +1,18 @@
 //! 快照文件命名为 `<sha256>.zst`，同一正文重复打点只落一份压缩文件；
 //! 索引保存命名、锁定、时间与保留策略所需元数据，正文恢复始终以快照解压内容为准。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::db::{is_temporary_file, new_stable_id, now_rfc3339, open_project_db, sha256_hex};
+use crate::events::{self, AdoptionStatus, EventLogInput, EventSource};
 use crate::files::{self, write_atomic_text};
 
 pub const SNAPSHOTS_DIRECTORY: &str = "snapshots";
@@ -105,6 +107,30 @@ pub struct CardSnapshotResult {
     pub manifest_hash: String,
     pub file_count: usize,
     pub manifest_path: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRetentionParameters {
+    pub max_count_per_scene: usize,
+    pub retain_days: u32,
+    pub keep_locked: bool,
+}
+
+impl Default for ProjectRetentionParameters {
+    fn default() -> Self {
+        Self {
+            max_count_per_scene: 20,
+            retain_days: 90,
+            keep_locked: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRetentionReport {
+    pub removed_count: usize,
+    pub remaining_count: usize,
+    pub removed_snapshot_ids: Vec<String>,
 }
 
 pub fn snapshots_directory(project_directory: &Path) -> PathBuf {
@@ -251,15 +277,15 @@ fn protected_snapshot_ids_by_day(
     records: &[SnapshotRecord],
     keep_daily: usize,
     keep_weekly: usize,
-) -> std::collections::HashSet<String> {
-    let mut grouped: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+) -> HashSet<String> {
+    let mut grouped: BTreeMap<String, String> = BTreeMap::new();
     for record in records {
         let day_key: String = record.created_at.chars().take(10).collect();
         grouped.entry(day_key).or_insert(record.snapshot_id.clone());
     }
     let day_representatives: Vec<String> = grouped.into_values().collect();
 
-    let mut protected = std::collections::HashSet::new();
+    let mut protected = HashSet::new();
     if keep_daily > 0 {
         for snapshot_id in day_representatives.iter().rev().take(keep_daily) {
             protected.insert(snapshot_id.clone());
@@ -306,12 +332,10 @@ pub fn apply_retention_policy(
         }
     }
 
-    let mut protected_ids = std::collections::HashSet::new();
-    let mut recent_count_by_scene: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    let per_project_records: std::collections::HashMap<String, Vec<SnapshotRecord>> = {
-        let mut grouped: std::collections::HashMap<String, Vec<SnapshotRecord>> =
-            std::collections::HashMap::new();
+    let mut protected_ids = HashSet::new();
+    let mut recent_count_by_scene: HashMap<String, usize> = HashMap::new();
+    let per_project_records: HashMap<String, Vec<SnapshotRecord>> = {
+        let mut grouped: HashMap<String, Vec<SnapshotRecord>> = HashMap::new();
         for record in &all_records {
             grouped
                 .entry(record.project_id.clone())
@@ -320,7 +344,7 @@ pub fn apply_retention_policy(
         }
         grouped
     };
-    let protected_daily_ids: std::collections::HashSet<String> = per_project_records
+    let protected_daily_ids: HashSet<String> = per_project_records
         .values()
         .flat_map(|records| protected_snapshot_ids_by_day(records, policy.keep_daily, policy.keep_weekly))
         .collect();
@@ -609,9 +633,146 @@ fn read_card_manifest(
     Ok(manifest)
 }
 
+/// 按项目保留参数清理单项目快照；锁定与回退前留档始终保留，内容寻址文件只在无引用时删除。
+pub fn apply_project_snapshot_retention_policy(
+    connection: &mut Connection,
+    project_directory: &Path,
+    project_id: &str,
+    parameters: ProjectRetentionParameters,
+    now: DateTime<Utc>,
+) -> rusqlite::Result<ProjectRetentionReport> {
+    let mut statement = connection.prepare(
+        "SELECT snapshot_id, scene_id, content_hash, is_locked, reason, created_at
+           FROM snapshots WHERE project_id = ?1
+          ORDER BY created_at DESC, rowid DESC",
+    )?;
+    let rows = statement.query_map([project_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)? != 0,
+            row.get::<_, Option<String>>(4)?,
+            row.get::<_, String>(5)?,
+        ))
+    })?;
+    let mut records = Vec::new();
+    for row in rows {
+        records.push(row?);
+    }
+    drop(statement);
+
+    let age_limit = now - Duration::days(i64::from(parameters.retain_days));
+    let mut candidate_ids = HashSet::new();
+    let mut content_hashes_by_id = HashMap::new();
+    let mut kept_count_by_scene: HashMap<String, usize> = HashMap::new();
+    for (snapshot_id, scene_id, content_hash, is_locked, reason, created_at) in &records {
+        let kept_count = kept_count_by_scene.entry(scene_id.clone()).or_insert(0);
+        if (parameters.keep_locked && *is_locked) || reason.as_deref() == Some("before_restore") {
+            *kept_count += 1;
+            continue;
+        }
+        let is_expired = created_at
+            .parse::<DateTime<Utc>>()
+            .ok()
+            .is_some_and(|created| created < age_limit);
+        if *kept_count >= parameters.max_count_per_scene || is_expired {
+            content_hashes_by_id.insert(snapshot_id.clone(), content_hash.clone());
+            candidate_ids.insert(snapshot_id.clone());
+        } else {
+            *kept_count += 1;
+        }
+    }
+
+    let transaction = connection.transaction()?;
+    let mut removed_ids = Vec::new();
+    for (snapshot_id, _, content_hash, _, _, _) in &records {
+        if !candidate_ids.contains(snapshot_id) {
+            continue;
+        }
+        transaction.execute(
+            "DELETE FROM snapshots WHERE project_id = ?1 AND snapshot_id = ?2",
+            params![project_id, snapshot_id],
+        )?;
+        let remaining_references: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM snapshots WHERE content_hash = ?1",
+            [content_hash],
+            |row| row.get(0),
+        )?;
+        if remaining_references == 0 {
+            let content_path = snapshots_directory(project_directory)
+                .join(format!("{content_hash}.{SNAPSHOT_FILE_EXTENSION}"));
+            if content_path.exists() {
+                fs::remove_file(&content_path)
+                    .map_err(|cause| rusqlite::Error::ToSqlConversionFailure(Box::new(cause)))?;
+            }
+        }
+        removed_ids.push(snapshot_id.clone());
+    }
+    let remaining: i64 = transaction.query_row(
+        "SELECT COUNT(*) FROM snapshots WHERE project_id = ?1",
+        [project_id],
+        |row| row.get(0),
+    )?;
+    transaction.commit()?;
+    Ok(ProjectRetentionReport {
+        removed_count: removed_ids.len(),
+        remaining_count: remaining as usize,
+        removed_snapshot_ids: removed_ids,
+    })
+}
+
 /// 回退卡片前为当前卡片与大纲目录留档，返回清单哈希供反向回退定位。
 pub fn archive_card_files_before_restore(project_directory: &Path) -> std::io::Result<String> {
     Ok(create_card_snapshot(project_directory)?.manifest_hash)
+}
+
+fn append_card_snapshot_restore_event(
+    connection: &mut Connection,
+    project_id: &str,
+    summary: String,
+    idempotency_key: String,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction()?;
+    events::append_idempotent_event(
+        &transaction,
+        &EventLogInput {
+            project_id: project_id.to_string(),
+            entity_id: project_id.to_string(),
+            entity_type: "card_snapshot".to_string(),
+            source: EventSource::Human,
+            autonomy_level: "L1".to_string(),
+            adoption_status: AdoptionStatus::NotApplicable,
+            source_operation_id: None,
+            summary,
+            idempotency_key: Some(idempotency_key),
+        },
+    )
+    .map_err(|cause| {
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some(cause),
+        )
+    })?;
+    transaction.commit()
+}
+
+/// 按清单哈希回退卡片/大纲目录；先留回退前档并校验清单全文，再原子写回卡片真源并追加事件日志。
+pub fn restore_card_snapshot_with_event(
+    project_directory: &Path,
+    project_id: &str,
+    manifest_hash: &str,
+) -> std::io::Result<CardSnapshotManifest> {
+    let manifest = restore_card_snapshot(project_directory, manifest_hash)?;
+    let mut connection = open_project_db(project_directory).map_err(std::io::Error::other)?;
+    append_card_snapshot_restore_event(
+        &mut connection,
+        project_id,
+        format!("回退卡片快照 {manifest_hash}"),
+        format!("restore-card-snapshot:{project_id}:{manifest_hash}"),
+    )
+    .map_err(std::io::Error::other)?;
+    Ok(manifest)
 }
 
 /// 按清单哈希回退卡片/大纲目录；先留回退前档并校验清单全文，再原子写回卡片真源。
@@ -619,7 +780,6 @@ pub fn restore_card_snapshot(
     project_directory: &Path,
     manifest_hash: &str,
 ) -> std::io::Result<CardSnapshotManifest> {
-    let card_snapshots_directory = card_snapshots_folder(project_directory);
     let manifest = read_card_manifest(project_directory, manifest_hash)?;
     if manifest.files.keys().any(|relative_path| {
         !CARD_SNAPSHOT_DIRECTORIES
@@ -643,7 +803,7 @@ pub fn restore_card_snapshot(
         }
         target_bodies.insert(target, body);
     }
-    let _ = create_card_snapshot(project_directory)?;
+    archive_card_files_before_restore(project_directory)?;
     let current = collect_card_snapshot_files(project_directory)?;
     for (_, (path, _)) in &current {
         fs::remove_file(path)?;
@@ -887,6 +1047,135 @@ mod tests {
             r#"{"cardId":"沈砚","name":"改后"}"#
         );
         assert!(!outline_path.exists());
+        fs::remove_dir_all(project_directory).unwrap();
+    }
+
+    #[test]
+    fn card_snapshot_roundtrip_preserves_two_char_chinese_names_and_chinese_project_path() {
+        let (project_directory, _) = temp_project("中文路径·两字人名");
+        let character_path = project_directory.join("characters/沈砚.json");
+        let outline_path = project_directory.join("outline/cards/序章·沈砚.json");
+        files::write_atomic_text(&character_path, r#"{"name":"沈砚","role":"主角"}"#).unwrap();
+        files::write_atomic_text(&outline_path, r#"{"title":"序章·沈砚"}"#).unwrap();
+        let body_path = project_directory.join("scenes/第一场·沈砚.md");
+        files::write_atomic_text(&body_path, "沈砚推门，林清抬头。").unwrap();
+
+        let first = create_card_snapshot(&project_directory).unwrap();
+        files::write_atomic_text(&character_path, r#"{"name":"沈砚","role":"改后"}"#).unwrap();
+        let restored = restore_card_snapshot(&project_directory, &first.manifest_hash).unwrap();
+        assert_eq!(restored.files.len(), 2);
+        assert_eq!(
+            fs::read_to_string(&character_path).unwrap(),
+            r#"{"name":"沈砚","role":"主角"}"#
+        );
+        assert_eq!(fs::read_to_string(&outline_path).unwrap(), r#"{"title":"序章·沈砚"}"#);
+        assert_eq!(fs::read_to_string(&body_path).unwrap(), "沈砚推门，林清抬头。");
+        fs::remove_dir_all(project_directory).unwrap();
+    }
+
+    #[test]
+    fn project_retention_policy_honors_lock_before_restore_and_retain_days() {
+        let (project_directory, project_id) = temp_project("project-retention");
+        let mut connection = open_project_db(&project_directory).unwrap();
+        let scene_id = new_stable_id();
+        let old_time = (Utc::now() - Duration::days(120)).to_rfc3339();
+
+        let old_created = create_snapshot(
+            &connection,
+            &project_directory,
+            &project_id,
+            &scene_id,
+            "沈砚旧版正文",
+            None,
+            SnapshotReason::Manual,
+            false,
+        )
+        .unwrap();
+        connection
+            .execute(
+                "UPDATE snapshots SET created_at = ?1 WHERE snapshot_id = ?2",
+                params![old_time, old_created.snapshot_id],
+            )
+            .unwrap();
+        let locked = create_snapshot(
+            &connection,
+            &project_directory,
+            &project_id,
+            &scene_id,
+            "沈砚锁定正文",
+            None,
+            SnapshotReason::Manual,
+            true,
+        )
+        .unwrap();
+        let backup = create_snapshot(
+            &connection,
+            &project_directory,
+            &project_id,
+            &scene_id,
+            "沈砚回退前留档",
+            Some("回退前留档"),
+            SnapshotReason::BeforeRestore,
+            true,
+        )
+        .unwrap();
+        let report = apply_project_snapshot_retention_policy(
+            &mut connection,
+            &project_directory,
+            &project_id,
+            ProjectRetentionParameters {
+                max_count_per_scene: 2,
+                retain_days: 90,
+                keep_locked: true,
+            },
+            Utc::now(),
+        )
+        .unwrap();
+        assert_eq!(report.removed_snapshot_ids, vec![old_created.snapshot_id]);
+        assert_eq!(report.removed_count, 1);
+        assert_eq!(report.remaining_count, 2);
+        assert!(load_snapshot_record(&connection, &project_id, &locked.snapshot_id)
+            .unwrap()
+            .is_some());
+        assert!(load_snapshot_record(&connection, &project_id, &backup.snapshot_id)
+            .unwrap()
+            .is_some());
+        assert!(!snapshots_directory(&project_directory)
+            .join(format!("{}.{SNAPSHOT_FILE_EXTENSION}", old_created.content_hash))
+            .exists());
+        drop(connection);
+        fs::remove_dir_all(project_directory).unwrap();
+    }
+
+    #[test]
+    fn card_snapshot_restore_appends_traceable_event_without_rewriting_history() {
+        let (project_directory, project_id) = temp_project("card-event");
+        let character_path = project_directory.join("characters/沈砚.json");
+        files::write_atomic_text(&character_path, r#"{"name":"沈砚"}"#).unwrap();
+        let first = create_card_snapshot(&project_directory).unwrap();
+        files::write_atomic_text(&character_path, r#"{"name":"林清"}"#).unwrap();
+
+        let restored = restore_card_snapshot_with_event(
+            &project_directory,
+            &project_id,
+            &first.manifest_hash,
+        )
+        .unwrap();
+        assert_eq!(restored.files.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&character_path).unwrap(),
+            r#"{"name":"沈砚"}"#
+        );
+        let connection = open_project_db(&project_directory).unwrap();
+        let entries = events::list_project_event_log(&connection, &project_id, 20).unwrap();
+        let restore_events: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.summary == format!("回退卡片快照 {}", first.manifest_hash))
+            .collect();
+        assert_eq!(restore_events.len(), 1);
+        assert_eq!(restore_events[0].entity_type, "card_snapshot");
+        assert_eq!(restore_events[0].source, "human");
+        drop(connection);
         fs::remove_dir_all(project_directory).unwrap();
     }
 

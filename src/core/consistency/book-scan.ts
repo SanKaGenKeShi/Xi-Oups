@@ -17,6 +17,7 @@ import {
   type ConsistencyRule,
   type RuleSeverity,
 } from "./rule-engine";
+import { RuleSettingSchema } from "./rule-settings";
 
 export const BookScanModeSchema = z.enum(["light", "full"]);
 export type BookScanMode = z.infer<typeof BookScanModeSchema>;
@@ -27,6 +28,7 @@ export const BookScanOptionsSchema = z.object({
   page: z.number().int().nonnegative().default(0),
   pageSize: z.number().int().positive().default(50),
   policy: RulePolicySchema.optional(),
+  settings: z.array(RuleSettingSchema).optional(),
 });
 export type BookScanOptions = z.input<typeof BookScanOptionsSchema>;
 
@@ -105,9 +107,21 @@ export function scanBookConsistency(
 ): BookScanReport {
   const parsedBundle = ReviewBundleInputSchema.parse(bundle);
   const parsedOptions = BookScanOptionsSchema.parse(options);
-  const policy: RulePolicy | undefined = parsedOptions.policy
+  const basePolicy: RulePolicy | undefined = parsedOptions.policy
     ? RulePolicySchema.parse(parsedOptions.policy)
     : undefined;
+  const policy: RulePolicy | undefined = parsedOptions.settings
+    ? {
+        enabled: Object.fromEntries(parsedOptions.settings.map((setting) => [setting.ruleId, setting.enabled])),
+        severityOverrides: Object.fromEntries(
+          parsedOptions.settings.map((setting) => [setting.ruleId, setting.severity]),
+        ),
+        suppressedKeys: [...new Set([
+          ...(basePolicy?.suppressedKeys ?? []),
+          ...parsedOptions.settings.flatMap((setting) => setting.suppressedKeys),
+        ])],
+      }
+    : basePolicy;
   const rules = activeRules(parsedOptions.mode);
   const orderedScenes = [...parsedBundle.scenes].sort(
     (left, right) => left.narrativeOrder - right.narrativeOrder ||
@@ -197,7 +211,7 @@ export function scanBookConsistency(
     counts,
     suppressionKeys: [
       ...new Set([
-        ...(parsedOptions.policy?.suppressedKeys ?? []),
+        ...(policy?.suppressedKeys ?? []),
         ...collectedIssues.map((issue) => issue.suppressionKey),
       ]),
     ],

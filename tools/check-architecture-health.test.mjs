@@ -9,6 +9,7 @@ import {
   findLargestBlock,
   formatHealthReport,
   inspectCoreBoundary,
+  inspectFeatureTiers,
   listHealthSourceFiles,
   parseHealthArguments,
 } from "./check-architecture-health.mjs";
@@ -112,4 +113,40 @@ test("src/core 边界命中时报告不通过", () => {
   } finally {
     fixture.cleanup();
   }
+});
+
+test("功能档位统计按 F 编号去重并计入文本报告与 JSON 报告", () => {
+  const fixture = createFixtureRoot();
+  try {
+    fixture.addFile("Docs/EXECUTION.md", [
+      "| 编号 | 功能 | 分期 | 档位 |",
+      "|---|---|---|---|",
+      "| F1.1 | 作品管理 | P0 | ✅ |",
+      "| F1.1 | 重复行 | P0 | ✗ |",
+      "| F2.1 | 角色卡 | P1 | ◐ |",
+      "| F3.1 | 导出 | P2 | ✗ |",
+      "| 高 | F1.1 | ✅ 已闭合 | 非功能行 |",
+    ].join("\n"));
+    const report = buildHealthReport(fixture.rootDirectory, 800);
+    assert.deepEqual(report.featureTiers, {
+      total: 3,
+      tiers: { complete: 1, partial: 1, missing: 1 },
+      phases: {
+        P0: { complete: 1, partial: 0, missing: 0 },
+        P1: { complete: 0, partial: 1, missing: 0 },
+        P2: { complete: 0, partial: 0, missing: 1 },
+      },
+    });
+    assert.match(formatHealthReport(report), /功能档位统计（Docs\/EXECUTION\.md）：共 3 条 · ✅ 1 · ◐ 1 · ✗ 1/);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+test("docs 文档缺失时功能档位统计为空", () => {
+  assert.deepEqual(inspectFeatureTiers("没有功能表的文本"), {
+    total: 0,
+    tiers: { complete: 0, partial: 0, missing: 0 },
+    phases: {},
+  });
 });

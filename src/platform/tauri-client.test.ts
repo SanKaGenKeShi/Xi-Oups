@@ -286,6 +286,9 @@ const sampleResults: Record<PlatformCommandName, unknown> = {
     statusMessage: '连接正常',
     latencyMs: 128,
   },
+  load_persistence_setting: { version: 1, tagGroups: [], smartViews: [], activeFilter: null },
+  save_persistence_setting: { version: 1, tagGroups: [], smartViews: [], activeFilter: null },
+  delete_persistence_setting: true,
 };
 
 function installCommandRecorder(): {
@@ -312,7 +315,7 @@ afterEach(() => {
 
 describe('IPC 命令契约与入参校验', () => {
   it('全部声明命令均有入参与返回 schema', () => {
-    expect(PLATFORM_COMMAND_NAMES).toHaveLength(47);
+    expect(PLATFORM_COMMAND_NAMES).toHaveLength(50);
   });
 
   it('按命令名发送参数并返回经校验的结果', async () => {

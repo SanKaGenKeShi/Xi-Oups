@@ -58,7 +58,7 @@ describe('设定关联网络纯布局', () => {
     const layout = buildSettingNetworkLayout(entities, [
       ...references,
       { referenceId: 'ref-04', sourceEntityId: 'char-01', targetEntityId: 'unknown', relationLabel: '误引用' },
-      { referenceId: 'ref-05', sourceEntityId: 'char-01', targetEntityId: 'loc-01', relationLabel: '重复' },
+      { referenceId: 'ref-05', sourceEntityId: 'char-01', targetEntityId: 'loc-01', relationLabel: '到访' },
     ]);
     expect(layout.edges).toHaveLength(3);
     expect(layout.truncatedEdges).toBe(1);

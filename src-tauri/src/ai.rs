@@ -2,7 +2,7 @@
 //! 且响应体以 `serde_json::Value` 解析以保留国产端点的私有字段（如 `reasoning_content`）。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use eventsource_stream2::Eventsource;
 use futures_util::StreamExt;
@@ -467,6 +467,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use tokio::sync::mpsc;
 
     fn openai_adapter() -> ProviderAdapter {

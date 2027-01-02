@@ -5,8 +5,8 @@ import type { RelationshipChangeEvent } from "../../core/character/relation-even
 import type { StateEvent, StateEventStream } from "../../core/character/state-event-stream";
 import { CharacterCardEditor, type CharacterCardChange } from "./CharacterCardEditor";
 import {
-  CHARACTER_TEMPLATE_KINDS,
-  CHARACTER_TEMPLATE_LABELS,
+  CHARACTER_TEMPLATE_PRESETS,
+  CHARACTER_TEMPLATE_PRESET_BY_KIND,
   summarizeCharacterHealth,
   type CharacterAppearanceRow,
   type CharacterTemplateKind,
@@ -138,9 +138,9 @@ export function CharacterCardPanel({
                   disabled={disabled}
                   onChange={(event) => setTemplateKind(event.target.value as CharacterTemplateKind)}
                 >
-                  {CHARACTER_TEMPLATE_KINDS.map((kind) => (
-                    <option key={kind} value={kind}>
-                      {CHARACTER_TEMPLATE_LABELS[kind]}
+                  {CHARACTER_TEMPLATE_PRESETS.map((preset) => (
+                    <option key={preset.kind} value={preset.kind}>
+                      {preset.label}
                     </option>
                   ))}
                 </select>
@@ -165,6 +165,9 @@ export function CharacterCardPanel({
               >
                 按模板新建
               </button>
+              <p className="xi-character-hint" aria-label="模板说明">
+                {CHARACTER_TEMPLATE_PRESET_BY_KIND[templateKind].description}
+              </p>
             </>
           )}
           {onDeriveCharacter !== undefined && (
@@ -208,6 +211,11 @@ export function CharacterCardPanel({
               >
                 派生角色卡
               </button>
+              {selectedCard !== null && (
+                <p className="xi-character-hint" aria-label="派生说明">
+                  派生将继承「{selectedCard.canonicalName}」的设定层，但不复制别名与关系层
+                </p>
+              )}
             </>
           )}
         </div>

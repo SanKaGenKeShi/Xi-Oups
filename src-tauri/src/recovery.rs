@@ -88,6 +88,13 @@ pub fn clear_scene_dirty(data_directory: &Path, scene_relative_path: &str) -> st
     }
 }
 
+/// 清脏标记 IPC 的纯内部入口：先校验场景相对路径，再由调用方传入应用数据目录。
+/// 不在此处解析 `data_directory` 环境变量，命令注册仍由公共入口统一处理。
+pub fn clear_scene_dirty_for_app_data(scene_relative_path: &str) -> Result<bool, String> {
+    clear_scene_dirty(&crate::app_data_directory(), scene_relative_path)
+        .map_err(|cause| cause.to_string())
+}
+
 pub fn list_unclean_drafts(data_directory: &Path) -> std::io::Result<Vec<UncleanDraft>> {
     let directory = dirty_markers_directory(data_directory);
     let entries = match fs::read_dir(&directory) {

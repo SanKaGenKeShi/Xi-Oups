@@ -1,8 +1,10 @@
 export { SettingsPanel } from './SettingsPanel';
 export type {
+  ContextPresetEditorEntry,
   CredentialProviderStatus,
   EditorPaperSettings,
   SettingsPanelProps,
+  UsageCostEntry,
 } from './SettingsPanel';
 export { CustomFormatEditor } from './CustomFormatEditor';
 export type { CustomFormatEditorProps } from './CustomFormatEditor';

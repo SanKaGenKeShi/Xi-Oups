@@ -2,7 +2,7 @@ import type { FormatPreset } from "../manuscript";
 import { calculateSceneDuration } from "../manuscript";
 import type { NodeStatus } from "../workspace";
 import { flattenExportEntries } from "./export-manuscript";
-import { escapeHtmlText, exportToHtml } from "./html-exporter";
+import { exportToHtml } from "./html-exporter";
 import { resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
 import {
   buildPrintableDocument,
@@ -10,6 +10,8 @@ import {
   type PrintableDocument,
 } from "./pdf-print-flow";
 import { parsePresetScreenplayLines } from "./preset-line-parser";
+import { exportStoryboardTableCsv } from "./storyboard-csv-exporter";
+import { escapeHtmlText } from "./html-exporter";
 
 export interface ProductionSceneMeta {
   sceneId: string;
@@ -68,6 +70,12 @@ export interface CallSheetResult {
   groups: CallSheetGroup[];
   plainText: string;
   printableHtml: string;
+  printPreview: PrintableDocument;
+}
+
+export interface StoryboardPrintPreview extends PrintableDocument {
+  csv: string;
+  rows: string[][];
 }
 
 const STATUS_LABELS: Readonly<Record<NodeStatus, string>> = {
@@ -298,11 +306,29 @@ export function buildCallSheet(
     { ...options, format: "pdf-html", includeToc: false, includeAppendix: false },
   );
 
+  const printable = buildPrintableDocument(manuscript, preset, {
+    ...options,
+    format: "pdf-html",
+    documentTitle: `拍摄通告单：${resolved.title}`,
+    includeToc: false,
+    includeAppendix: false,
+    includePageNumbers: options.includePageNumbers ?? true,
+  });
+  const printPreview: PrintableDocument = {
+    ...printable,
+    html: printableHtml,
+    callContract: {
+      ...printable.callContract,
+      htmlDocument: printableHtml,
+    },
+  };
+
   return {
     projectTitle: resolved.title,
     groups,
     plainText: textLines.join("\n") + "\n",
     printableHtml,
+    printPreview,
   };
 }
 
@@ -315,17 +341,102 @@ export function buildCallSheetPrintPreview(
   options: ProductionOptions & PdfPrintFlowOptions = {},
 ): PrintableDocument {
   const callSheet = buildCallSheet(manuscript, preset, options);
+  const printable = callSheet.printPreview;
+  if (options.documentTitle !== undefined) {
+    return {
+      ...printable,
+      documentTitle: options.documentTitle,
+      callContract: {
+        ...printable.callContract,
+        documentTitle: options.documentTitle,
+      },
+    };
+  }
+  return printable;
+}
+
+/** 分镜表输出同时给出 CSV 与 A4 打印载荷，仍由系统打印对话框手动另存为 PDF。 */
+export function buildStoryboardPrintPreview(
+  manuscript: ExportManuscript,
+  preset: FormatPreset,
+  options: ProductionOptions & PdfPrintFlowOptions = {},
+): StoryboardPrintPreview {
+  const csv = exportStoryboardTableCsv(manuscript, preset, options);
+  const rows = parseStoryboardCsvRows(csv);
   const printable = buildPrintableDocument(manuscript, preset, {
     ...options,
     format: "pdf-html",
-    documentTitle: options.documentTitle ?? `拍摄通告单：${callSheet.projectTitle}`,
+    documentTitle: options.documentTitle ?? `分镜表：${resolveExportOptions(options).title}`,
+    includeToc: false,
+    includeAppendix: false,
   });
+  const columns = rows[0] ?? [];
+  const bodyRows = rows.slice(1);
+  const tableHtml = [
+    '<table class="xiopus-storyboard-table">',
+    `<thead><tr>${columns.map((cell) => `<th>${escapeHtmlText(cell)}</th>`).join('')}</tr></thead>`,
+    '<tbody>',
+    ...bodyRows.map((row) =>
+      `<tr>${columns.map((_, index) => `<td>${escapeHtmlText(row[index] ?? '')}</td>`).join('')}</tr>`,
+    ),
+    '</tbody>',
+    '</table>',
+  ].join("\n");
+  const html = printable.html.replace(
+    "<body>",
+    `<body>\n<h1>${escapeHtmlText(printable.documentTitle)}</h1>\n${tableHtml}`,
+  ).replace(/<header>[\s\S]*?<\/header>\n/, "");
   return {
     ...printable,
-    html: callSheet.printableHtml,
+    html,
     callContract: {
       ...printable.callContract,
-      htmlDocument: callSheet.printableHtml,
+      htmlDocument: html,
     },
+    csv,
+    rows,
   };
+}
+
+function parseStoryboardCsvRows(csv: string): string[][] {
+  const content = csv.startsWith("\uFEFF") ? csv.slice(1) : csv;
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentCell = "";
+  let quoted = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+    if (quoted) {
+      if (character === '"' && content[index + 1] === '"') {
+        currentCell += '"';
+        index += 1;
+      } else if (character === '"') {
+        quoted = false;
+      } else {
+        currentCell += character;
+      }
+      continue;
+    }
+    if (character === '"') {
+      quoted = true;
+    } else if (character === ",") {
+      currentRow.push(currentCell);
+      currentCell = "";
+    } else if (character === "\r" || character === "\n") {
+      if (character === "\r" && content[index + 1] === "\n") {
+        index += 1;
+      }
+      currentRow.push(currentCell);
+      rows.push(currentRow);
+      currentRow = [];
+      currentCell = "";
+    } else {
+      currentCell += character;
+    }
+  }
+  if (currentCell.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentCell);
+    rows.push(currentRow);
+  }
+  return rows.filter((row) => row.some((cell) => cell.length > 0));
 }

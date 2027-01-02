@@ -212,4 +212,30 @@ describe("设定网络卡片提取", () => {
     expect(extracted.entities.map((entity) => entity.displayName)).toContain("茶寮");
     expect(SCENE_PATH).toContain("茶寮");
   });
+
+  it("地点卡经共同出场角色参与连线，保留 2 字中文人名与不同关系标签", () => {
+    const firstLocation = createLocationCard([SHEN_YAN_ID, LIN_QING_ID]);
+    const secondLocation = createLocationCard([SHEN_YAN_ID]);
+    const shenYan = createCharacterCard(SHEN_YAN_ID, "沈砚");
+    const linQing = createCharacterCard(LIN_QING_ID, "林清");
+
+    const extracted = extractSettingNetwork({
+      characterCards: [shenYan, linQing],
+      locationCards: [firstLocation, secondLocation],
+    });
+    const coLocationReferences = extracted.references.filter((reference) =>
+      reference.relationLabel.startsWith("共现角色"),
+    );
+
+    expect(coLocationReferences).toHaveLength(1);
+    expect(coLocationReferences[0].relationLabel).toBe(`共现角色 ${SHEN_YAN_ID}`);
+    expect(coLocationReferences[0].sourceEntityId).toBe(firstLocation.locationId);
+    expect(coLocationReferences[0].targetEntityId).toBe(secondLocation.locationId);
+
+    const layout = buildSettingNetworkLayout(extracted.entities, extracted.references);
+    expect(layout.nodes.find((node) => node.data.label === "沈砚")?.data.label).toBe("沈砚");
+    expect(layout.edges.some((edge) => edge.id === coLocationReferences[0].referenceId)).toBe(true);
+    expect(layout.edges.some((edge) => edge.label === "关联角色" && edge.target === SHEN_YAN_ID)).toBe(true);
+    expect(layout.truncatedEdges).toBe(0);
+  });
 });

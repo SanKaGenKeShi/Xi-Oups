@@ -1,6 +1,7 @@
 import { escapeHtmlText } from "./html-exporter";
-import { buildAppendixLines, buildTableOfContentsLines, computeExportWordCount, flattenExportEntries } from "./export-manuscript";
-import { CJK_EAST_ASIA_FONT_NAME, applyChineseLineBreakRules, resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
+import { flattenExportEntries } from "./export-manuscript";
+import { buildDocumentLayoutPlan, type DocumentLayoutOptions } from "./document-layout";
+import { CJK_EAST_ASIA_FONT_NAME, applyChineseLineBreakRules, type ExportManuscript, type ExportOptions } from "./export-options";
 
 /** 字体栈只保留字体名常用字符，防止 CSS 注入与外部 url() 引用。 */
 export function sanitizePrintFontStack(fontFamily: string): string {
@@ -19,7 +20,7 @@ function sanitizePageSize(pageSize: string): string {
   return /^(?:A4|A5|Letter|Legal)$/.test(pageSize) ? pageSize : "A4";
 }
 
-export interface PrintHtmlOptions extends Partial<ExportOptions> {
+export interface PrintHtmlOptions extends DocumentLayoutOptions {
   pageSize?: string;
   lowInk?: boolean;
   includeToc?: boolean;
@@ -32,12 +33,13 @@ function buildPrintStylesheet(
   resolved: ExportOptions,
   pageSize: string,
   lowInk: boolean,
+  layout: ReturnType<typeof buildDocumentLayoutPlan>,
 ): string {
   const fontStack = sanitizePrintFontStack(resolved.fontFamily);
   const lineBreakValue = resolved.lineBreakStyle === "strict" ? "strict" : "normal";
-  const pageRule = resolved.includePageNumbers
-    ? `@page { size: ${pageSize}; margin: 22mm 18mm; @bottom-center { content: counter(page); font-family: ${fontStack}; font-size: 9pt; color: #555555; } }`
-    : `@page { size: ${pageSize}; margin: 22mm 18mm; }`;
+  const pageRule = layout.pageNumberRule === null
+    ? `@page { size: ${pageSize}; margin: 22mm 18mm; }`
+    : layout.pageNumberRule.replace("size: A4;", `size: ${pageSize};`);
   const inkRules = lowInk
     ? [
         "body { color: #222222; background: #ffffff; }",
@@ -54,11 +56,11 @@ function buildPrintStylesheet(
   return [
     pageRule,
     "html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
-    `body { margin: 0; font-family: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", ${fontStack};`,
-    "  font-size: 11pt; line-height: 1.85;",
+    `body { margin: 0; font-family: ${layout.bodyFontStack}, ${fontStack};`,
+    `  font-size: ${layout.fontSizePt}pt; line-height: ${layout.lineHeight};`,
     `  line-break: ${lineBreakValue}; word-break: normal; overflow-wrap: break-word;`,
     "  -webkit-line-break: " + lineBreakValue + "; }",
-    `h1, h2, h3, h4 { font-family: ${fontStack}; font-weight: 700; line-break: strict; page-break-after: avoid; break-after: avoid; }`,
+    `h1, h2, h3, h4 { font-family: ${layout.headingFontStack}; font-weight: 700; line-break: strict; page-break-after: avoid; break-after: avoid; }`,
     "h1 { font-size: 20pt; margin: 0 0 1.2rem; }",
     "h2 { font-size: 15pt; margin: 1.4rem 0 0.7rem; }",
     "h3 { font-size: 12.5pt; margin: 1.1rem 0 0.5rem; }",
@@ -89,12 +91,15 @@ function renderPrintParagraphs(text: string, lineBreakStyle: ExportOptions["line
     .map((paragraph) => `<p>${escapeHtmlText(paragraph)}</p>`);
 }
 
-function renderPrintToc(entries: ReturnType<typeof flattenExportEntries>): string {
-  const lines = buildTableOfContentsLines(entries, false);
-  const items = entries
+function renderPrintToc(
+  layout: ReturnType<typeof buildDocumentLayoutPlan>,
+  pageNumbers: Readonly<Record<string, number>> | undefined,
+): string {
+  const items = layout.tocEntries
     .map((entry, index) => {
-      const label = lines[index]?.trim() ?? entry.displayTitle;
-      return `<li class="toc-${entry.level}">${escapeHtmlText(label)}</li>`;
+      const label = layout.tocLines[index]?.trim() ?? entry.displayTitle;
+      const pageNumber = pageNumbers?.[entry.anchorId];
+      return `<li class="toc-${entry.level}">${escapeHtmlText(label)}${pageNumber === undefined ? '' : `<span class="toc-page-number">${pageNumber}</span>`}</li>`;
     })
     .join("\n");
   return `<nav id="xiopus-print-toc" aria-label="目录">\n<h2>目录</h2>\n<ol>\n${items}\n</ol>\n</nav>`;
@@ -105,7 +110,8 @@ export function exportPrintHtml(
   manuscript: ExportManuscript,
   options: PrintHtmlOptions = {},
 ): string {
-  const resolved = resolveExportOptions(options);
+  const layout = buildDocumentLayoutPlan(manuscript, options);
+  const resolved = layout.options;
   const pageSize = sanitizePageSize(options.pageSize ?? "A4");
   const lowInk = options.lowInk ?? false;
   const title = options.documentTitle ?? resolved.title;
@@ -118,7 +124,7 @@ export function exportPrintHtml(
   bodyParts.push("</header>");
 
   if (resolved.includeToc) {
-    bodyParts.push(renderPrintToc(entries));
+    bodyParts.push(renderPrintToc(layout, options.tocPageNumbers));
   }
 
   for (const entry of entries) {
@@ -135,11 +141,10 @@ export function exportPrintHtml(
     );
   }
 
-  if (resolved.includeAppendix) {
-    const appendixLines = buildAppendixLines(computeExportWordCount(manuscript));
+  if (resolved.includeAppendix && layout.appendixLines.length > 0) {
     bodyParts.push(
       '<section class="xiopus-appendix">\n<h2>附录</h2>\n' +
-        appendixLines.map((line) => `<p>${escapeHtmlText(line)}</p>`).join("\n") +
+        layout.appendixLines.map((line) => `<p>${escapeHtmlText(line)}</p>`).join("\n") +
         "\n</section>",
     );
   }
@@ -150,7 +155,7 @@ export function exportPrintHtml(
     "<head>",
     '<meta charset="utf-8">',
     `<title>${escapeHtmlText(title)}</title>`,
-    `<style>\n${buildPrintStylesheet(resolved, pageSize, lowInk)}\n</style>`,
+    `<style>\n${buildPrintStylesheet(resolved, pageSize, lowInk, layout)}\n</style>`,
     "</head>",
     "<body>",
     bodyParts.join("\n"),

@@ -12,3 +12,6 @@ export type {
   UsageRecord,
   EventLogEntry,
 } from "./log-schema";
+
+export { NarrativeAnchorIssueSchema } from "./anchor-issue";
+export type { NarrativeAnchorIssue } from "./anchor-issue";

@@ -5,11 +5,13 @@ import {
   REASON_LABELS,
   describeSnapshot,
   isSnapshotLockToggleAllowed,
+  normalizeCardManifestHash,
   recentCardSnapshotHashes,
   renderSnapshotDiff,
   restoreRequiresBackup,
   selectSnapshotsForRetention,
   sortSnapshotsNewestFirst,
+  updateRetentionPolicyField,
   type CardSnapshotArchive,
   type SnapshotListItem,
   type SnapshotRetentionPolicy,
@@ -80,6 +82,7 @@ export function SnapshotHistoryPanel({
   const candidateSnapshots = selectSnapshotsForRetention(snapshots, retentionPolicy, Date.now());
   const lockedCount = snapshots.filter((snapshot) => snapshot.isLocked).length;
   const recentCardArchives = recentCardSnapshotHashes(cardSnapshotArchives);
+  const normalizedCardManifestHash = normalizeCardManifestHash(cardManifestHash);
 
   const handleCheckpoint = () => {
     if (currentSceneId === null || newLabel.trim().length === 0) {
@@ -149,9 +152,9 @@ export function SnapshotHistoryPanel({
                   value={retentionPolicy.maxCountPerScene}
                   disabled={disabled || onRetentionPolicyChange === undefined}
                   onChange={(event) => {
-                    const maxCountPerScene = Number(event.target.value);
-                    if (Number.isInteger(maxCountPerScene) && maxCountPerScene >= 1 && maxCountPerScene <= 200) {
-                      onRetentionPolicyChange?.({ ...retentionPolicy, maxCountPerScene });
+                    const updated = updateRetentionPolicyField(retentionPolicy, 'maxCountPerScene', event.target.value);
+                    if (updated !== null) {
+                      onRetentionPolicyChange?.(updated);
                     }
                   }}
                 />
@@ -166,9 +169,9 @@ export function SnapshotHistoryPanel({
                   value={retentionPolicy.retainDays}
                   disabled={disabled || onRetentionPolicyChange === undefined}
                   onChange={(event) => {
-                    const retainDays = Number(event.target.value);
-                    if (Number.isInteger(retainDays) && retainDays >= 1 && retainDays <= 3650) {
-                      onRetentionPolicyChange?.({ ...retentionPolicy, retainDays });
+                    const updated = updateRetentionPolicyField(retentionPolicy, 'retainDays', event.target.value);
+                    if (updated !== null) {
+                      onRetentionPolicyChange?.(updated);
                     }
                   }}
                 />
@@ -223,8 +226,12 @@ export function SnapshotHistoryPanel({
           </label>
           <button
             type="button"
-            disabled={disabled || onRestoreCardSnapshot === undefined || cardManifestHash.length !== 64}
-            onClick={() => onRestoreCardSnapshot?.(cardManifestHash)}
+            disabled={disabled || onRestoreCardSnapshot === undefined || normalizedCardManifestHash === null}
+            onClick={() => {
+              if (normalizedCardManifestHash !== null) {
+                onRestoreCardSnapshot?.(normalizedCardManifestHash);
+              }
+            }}
           >
             回退卡片快照
           </button>

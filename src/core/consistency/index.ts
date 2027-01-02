@@ -120,6 +120,37 @@ export type {
 } from "./review-inputs";
 
 export {
+  ALL_CONSISTENCY_RULES,
+  RuleSettingSchema,
+  RuleSettingsSchema,
+  defaultRuleSettings,
+  mergeRuleSettings,
+  restoreRuleIssue,
+  ruleSettingsToPolicy,
+  suppressRuleIssue,
+  updateRuleSetting,
+} from "./rule-settings";
+export type { RuleSetting, RuleSettings } from "./rule-settings";
+
+export {
+  ReviewEvidenceDimensionSchema,
+  ReviewEvidenceIssueSchema,
+  ReviewEvidenceInputSchema,
+  ReviewEvidenceReportSchema,
+  ReviewEvidenceSceneStatsSchema,
+  buildReviewEvidenceReport,
+  buildReviewSceneStats,
+  classifyConsistencyIssueDimension,
+} from "./review-report-evidence";
+export type {
+  ReviewEvidenceDimension,
+  ReviewEvidenceInput,
+  ReviewEvidenceIssue,
+  ReviewEvidenceReport,
+  ReviewEvidenceSceneStats,
+} from "./review-report-evidence";
+
+export {
   RuleSeveritySchema,
   RulePolicySchema,
   ConsistencyIssueSchema,

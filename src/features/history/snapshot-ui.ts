@@ -104,6 +104,24 @@ export interface CardSnapshotArchive {
 
 const MANIFEST_HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
+export function normalizeCardManifestHash(input: string): string | null {
+  const normalized = input.trim().toLowerCase();
+  return MANIFEST_HASH_PATTERN.test(normalized) ? normalized : null;
+}
+
+export function updateRetentionPolicyField(
+  policy: SnapshotRetentionPolicy,
+  field: 'maxCountPerScene' | 'retainDays',
+  rawValue: string,
+): SnapshotRetentionPolicy | null {
+  const numericValue = Number(rawValue);
+  const bounds = field === 'maxCountPerScene' ? { min: 1, max: 200 } : { min: 1, max: 3650 };
+  if (!Number.isInteger(numericValue) || numericValue < bounds.min || numericValue > bounds.max) {
+    return null;
+  }
+  return { ...policy, [field]: numericValue };
+}
+
 /** 归档哈希是回退定位凭据；只保留合法哈希并按最近归档顺序向前排列，绝不自动触发回退。 */
 export function recentCardSnapshotHashes(
   archives: readonly CardSnapshotArchive[],

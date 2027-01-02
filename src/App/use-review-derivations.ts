@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import { platformClient } from '../platform';
+import { clearDraftRecoveryMarker } from './use-editor-history';
 import { ReviewReportSchema, type ReviewReport } from '../core/ai/review-report';
 import { scoreDialogueVoiceConsistency, type DialoguePolishTask, type DialogueSample } from '../core/ai/dialogue-polish';
 import { diagnosePacing } from '../core/consistency/pacing-diagnostics';
@@ -43,6 +45,28 @@ export function deriveIncrementalFactQueueItems(
     }));
 }
 
+export interface BeforeAutosaveSnapshotContext {
+  readonly project: import('./shared').WorkspaceProject | null;
+  readonly sceneId: string;
+  readonly setSnapshotStatusText: Dispatch<SetStateAction<string | null>>;
+}
+
+/** 自动保存前留一份 before_autosave 快照；仅在真源确认存在时调用。 */
+export async function createBeforeAutosaveSnapshot(
+  context: BeforeAutosaveSnapshotContext,
+): Promise<boolean> {
+  const { project, sceneId, setSnapshotStatusText } = context;
+  if (project === null || sceneId.length === 0) return false;
+  const snapshot = await platformClient.createSnapshot({
+    projectDirectory: project.projectDirectory,
+    projectId: project.projectId,
+    sceneId,
+    reason: 'before_autosave',
+  });
+  setSnapshotStatusText(`自动保存前已留快照 ${snapshot.snapshot_id}`);
+  return true;
+}
+
 export interface ReviewDerivationDeps {
   readonly project: WorkspaceProject | null;
   readonly nodes: readonly StructureNode[];
@@ -54,7 +78,9 @@ export interface ReviewDerivationDeps {
   readonly selectedCharacterId: string | null;
   readonly activeSceneText: string;
   readonly setBookScanIssues: Dispatch<SetStateAction<readonly import('../core/consistency/rule-engine').ConsistencyIssue[]>>;
+  readonly setBookScanReport?: Dispatch<SetStateAction<import('../core/consistency/book-scan').BookScanReport | null>>;
   readonly setBookScanSuppressionKeys: Dispatch<SetStateAction<readonly string[]>>;
+  readonly ruleSettings?: readonly import('../core/consistency/rule-settings').RuleSetting[];
   readonly setBookScanStatusText: Dispatch<SetStateAction<string | null>>;
   readonly setPromptTemplates: Dispatch<SetStateAction<readonly PromptTemplate[]>>;
   readonly setSelectedPromptTemplateId: Dispatch<SetStateAction<string | null>>;
@@ -64,27 +90,56 @@ export interface ReviewDerivationDeps {
   readonly setSlotStatusText: Dispatch<SetStateAction<string | null>>;
   readonly setAiErrorText: Dispatch<SetStateAction<string | null>>;
   readonly emitAutomationEvent: (eventType: 'consistency_issue_found') => void;
+  readonly beforeAutosaveSnapshotContext?: BeforeAutosaveSnapshotContext;
+  readonly draftRecoveryCleanup?: {
+    readonly setDraftRecoveryCandidates: Dispatch<SetStateAction<readonly import('../features/app-shell/draft-recovery-types').DraftRecoveryCandidatePayload[]>>;
+    readonly setSlotStatusText: Dispatch<SetStateAction<string | null>>;
+  };
 }
 
 export function useReviewDerivations(deps: ReviewDerivationDeps) {
   const {
     project, nodes, sceneTextByNode, cardBundle, reviewBundleInput, reviewSummary,
     bookScanIssues, selectedCharacterId, activeSceneText,
-    setBookScanIssues, setBookScanSuppressionKeys, setBookScanStatusText,
+    setBookScanIssues, setBookScanReport, setBookScanSuppressionKeys, setBookScanStatusText,
+    ruleSettings,
     setPromptTemplates, setSelectedPromptTemplateId, setAutomationRules,
     setActiveSuggestion, setDraftSuggestion, setSlotStatusText, setAiErrorText, emitAutomationEvent,
+    beforeAutosaveSnapshotContext, draftRecoveryCleanup,
   } = deps;
+
+  const handleBeforeAutosaveSnapshot = useCallback(() => {
+    if (beforeAutosaveSnapshotContext === undefined) return Promise.resolve(false);
+    return createBeforeAutosaveSnapshot(beforeAutosaveSnapshotContext)
+      .catch((error: unknown) => {
+        beforeAutosaveSnapshotContext.setSnapshotStatusText(`自动保存前快照失败：${String(error)}`);
+        return false;
+      });
+  }, [beforeAutosaveSnapshotContext]);
+
+  const handleClearDraftRecoveryMarker = useCallback((candidate: import('../features/app-shell/draft-recovery-types').DraftRecoveryCandidatePayload) => {
+    if (draftRecoveryCleanup === undefined) return Promise.resolve(false);
+    return clearDraftRecoveryMarker(
+      candidate,
+      draftRecoveryCleanup.setDraftRecoveryCandidates,
+      draftRecoveryCleanup.setSlotStatusText,
+    ).catch((error: unknown) => {
+      draftRecoveryCleanup.setSlotStatusText(`清除草稿脏标记失败：${String(error)}`);
+      return false;
+    });
+  }, [draftRecoveryCleanup]);
 
   const handleScanBook = useCallback((mode: BookScanMode) => {
     // 全书扫描结果必须回到审稿列表，light 与实时汇总同源，full 跑全规则并带出抑制键。
-    const report = scanBookConsistency(reviewBundleInput, { mode });
+    const report = scanBookConsistency(reviewBundleInput, { mode, settings: ruleSettings === undefined ? undefined : [...ruleSettings] });
+    setBookScanReport?.(report);
     setBookScanIssues(report.issues);
     setBookScanSuppressionKeys(report.suppressionKeys);
     setBookScanStatusText(
       `全书扫描（${mode === 'full' ? '批量全规则' : '实时轻量'}）：${report.progress.totalScenes} 场景 · 错误 ${report.counts.error} / 警告 ${report.counts.warning} / 提示 ${report.counts.info} · ${report.suppressionKeys.length} 个抑制键`,
     );
     emitAutomationEvent('consistency_issue_found');
-  }, [emitAutomationEvent, reviewBundleInput, setBookScanIssues, setBookScanStatusText, setBookScanSuppressionKeys]);
+  }, [emitAutomationEvent, reviewBundleInput, ruleSettings, setBookScanIssues, setBookScanReport, setBookScanStatusText, setBookScanSuppressionKeys]);
 
   const pacingPoints = useMemo(() => diagnosePacing(
     nodes.filter((node) => node.levelKind === 'scene')
@@ -215,5 +270,7 @@ export function useReviewDerivations(deps: ReviewDerivationDeps) {
     handleSaveAutomationRule,
     handleIssueToSuggestion,
     handleDialogueSubmitSuggestion,
+    handleBeforeAutosaveSnapshot,
+    handleClearDraftRecoveryMarker,
   };
 }

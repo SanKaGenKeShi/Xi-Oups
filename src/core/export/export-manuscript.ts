@@ -142,27 +142,61 @@ export function computeExportWordCount(manuscript: ExportManuscript): ExportWord
   return { total, volumes, characters };
 }
 
-export function buildTableOfContentsLines(entries: ExportEntry[], markdown: boolean): string[] {
-  const tocEntries = entries.filter(
-    (entry) => entry.level === "volume" || entry.level === "chapter" || entry.level === "scene",
-  );
+export interface TableOfContentsOptions {
+  maxDepth?: "volume" | "chapter" | "scene";
+  pageNumbers?: Readonly<Record<string, number>>;
+}
+
+const TOC_DEPTH_RANK: Readonly<Record<"volume" | "chapter" | "scene", number>> = {
+  volume: 1,
+  chapter: 2,
+  scene: 3,
+};
+
+export function buildTableOfContentsLines(
+  entries: ExportEntry[],
+  markdown: boolean,
+  options: TableOfContentsOptions = {},
+): string[] {
+  const maxDepthRank = TOC_DEPTH_RANK[options.maxDepth ?? "scene"];
   const lines: string[] = [];
-  for (const entry of tocEntries) {
+  for (const entry of entries) {
+    if (TOC_DEPTH_RANK[entry.level] > maxDepthRank) continue;
     const indent = entry.level === "volume" ? "" : entry.level === "chapter" ? "  " : "    ";
-    lines.push(markdown ? `${indent}- ${entry.displayTitle}` : `${indent}${entry.displayTitle}`);
+    const pageNumber = options.pageNumbers?.[entry.anchorId];
+    const suffix = pageNumber === undefined ? "" : `  ${String(pageNumber)}`;
+    const body = markdown ? `${indent}- ${entry.displayTitle}` : `${indent}${entry.displayTitle}`;
+    lines.push(`${body}${suffix}`);
   }
   return lines;
 }
 
-export function buildAppendixLines(wordCount: ExportWordCount): string[] {
-  const lines: string[] = [`全书字数：${wordCount.total}`];
-  for (const volume of wordCount.volumes) {
-    lines.push(`卷「${volume.title}」：${volume.count} 字`);
-    for (const chapter of volume.chapters) {
-      lines.push(`　章「${chapter.title}」：${chapter.count} 字`);
+export interface AppendixSectionFlags {
+  wordCount?: boolean;
+  chapterBreakdown?: boolean;
+  characterMentions?: boolean;
+}
+
+export function buildAppendixLines(
+  wordCount: ExportWordCount,
+  sections: AppendixSectionFlags = {},
+): string[] {
+  const includeWordCount = sections.wordCount ?? true;
+  const includeChapterBreakdown = sections.chapterBreakdown ?? true;
+  const includeCharacterMentions = sections.characterMentions ?? true;
+  const lines: string[] = [];
+  if (includeWordCount) {
+    lines.push(`全书字数：${wordCount.total}`);
+  }
+  if (includeChapterBreakdown) {
+    for (const volume of wordCount.volumes) {
+      lines.push(`卷「${volume.title}」：${volume.count} 字`);
+      for (const chapter of volume.chapters) {
+        lines.push(`　章「${chapter.title}」：${chapter.count} 字`);
+      }
     }
   }
-  if (wordCount.characters.length > 0) {
+  if (includeCharacterMentions && wordCount.characters.length > 0) {
     lines.push("人物提及次数：" + wordCount.characters.map((item) => `${item.name} ${item.mentions}`).join("、"));
   }
   return lines;

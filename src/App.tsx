@@ -19,7 +19,7 @@ import { useWorkspaceData } from './App/use-workspace-data';
 import { useReviewDerivations } from './App/use-review-derivations';
 import { useAutonomyContext } from './App/use-autonomy-context';
 import { useAutomationEvents } from './App/use-automation-events';
-import { useAiGeneration, type StreamState } from './App/use-ai-generation';
+import { useAiGeneration, loadAiOperationHistory, type StreamState } from './App/use-ai-generation';
 import { useSuggestionActions } from './App/use-suggestion-actions';
 import { useSearchReplace } from './App/use-search-replace';
 import type { GlobalRenameUndoPlan } from './core/character/global-rename';
@@ -42,6 +42,8 @@ import { createAutomationTriggerState, type AutomationTriggerState } from './cor
 import { diagnoseViewpointViolations } from './features/editor-infra/viewpoint-diagnostics';
 import type { ContextSegment } from './core/context/context-snapshot';
 import { buildReviewIssueSummary, reviewIssueCounts, type ReviewBundleInput } from './core/consistency/review-inputs';
+import { planImportStructurePreview } from './core/workspace/import-structure-refresh';
+import { defaultRuleSettings, updateRuleSetting } from './core/consistency/rule-settings';
 import type { ConsistencyIssue } from './core/consistency/rule-engine';
 import { deriveKnowledgeMentions } from './core/consistency/knowledge-mentions';
 import { CharacterStateEventSchema, type CharacterStateEvent } from './core/consistency/rule-engine';
@@ -582,7 +584,7 @@ function App() {
   const [selectedFactionId, setSelectedFactionId] = useState<string | null>(null);
   const [selectedTermId, setSelectedTermId] = useState<string | null>(null);
   const [confirmedOutlineDrafts, setConfirmedOutlineDrafts] = useState<Partial<Record<OutlineGenerationStepId, string>>>({});
-  const [snapshotRetentionPolicy, setSnapshotRetentionPolicy] = useState(DEFAULT_SNAPSHOT_RETENTION_POLICY);
+  const [snapshotRetentionPolicy] = useState(DEFAULT_SNAPSHOT_RETENTION_POLICY);
   const [cardSnapshotArchives, setCardSnapshotArchives] = useState<readonly CardSnapshotArchive[]>([]);
   const [scheduledCheckpointDocument, setScheduledCheckpointDocument] = useState<ScheduledCheckpointPolicyDocument>(createDefaultScheduledCheckpointPolicyDocument);
   const [scheduledCheckpointEnabled, setScheduledCheckpointEnabled] = useState(false);
@@ -616,6 +618,8 @@ function App() {
     }
   });
   const [bookScanIssues, setBookScanIssues] = useState<readonly ConsistencyIssue[]>([]);
+  const [ruleSettings, setRuleSettings] = useState(defaultRuleSettings);
+  const [bookScanReport, setBookScanReport] = useState<import('./core/consistency/book-scan').BookScanReport | null>(null);
   const [bookScanSuppressionKeys, setBookScanSuppressionKeys] = useState<readonly string[]>([]);
   const [automationQueueItems, setAutomationQueueItems] = useState<readonly ReviewQueueItem[]>([]);
   const [pendingSummarySuggestions, setPendingSummarySuggestions] = useState<readonly string[]>([]);
@@ -667,7 +671,7 @@ function App() {
   const [isWizardVisible, setIsWizardVisible] = useState(false);
   const [selectedHoverMention, setSelectedHoverMention] = useState<string | null>(null);
   const [generationMode, setGenerationMode] = useState<GenerationMode>('continue');
-  const [operationHistory, setOperationHistory] = useState<readonly OperationHistoryEntry[]>([]);
+  const [operationHistory, setOperationHistory] = useState<readonly OperationHistoryEntry[]>(() => loadAiOperationHistory(window.localStorage));
   const [keymapBindings, setKeymapBindings] = useState(loadPersistedKeymapBindings);
   const keymapRuntimeRef = useRef<KeymapRuntime>(createKeymapRuntime(keymapBindings));
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
@@ -953,7 +957,7 @@ function App() {
     };
     return input;
   }, [cardBundle, nodes, sceneTextByNode, selectedNode?.narrativeOrder]);
-  const reviewSummary = useMemo(() => buildReviewIssueSummary(reviewBundleInput), [reviewBundleInput]);
+  const reviewSummary = useMemo(() => buildReviewIssueSummary(reviewBundleInput, undefined, ruleSettings), [reviewBundleInput, ruleSettings]);
 
   const [bookScanStatusText, setBookScanStatusText] = useState<string | null>(null);
 
@@ -1374,10 +1378,11 @@ function App() {
     handleNamedCheckpoint,
     handleReorderDuplicateLocations,
     handleRestoreSnapshot,
+    handleRetentionPolicyChange,
     handleApplyRetentionPolicy,
     handleToggleSnapshotLock,
-    handleArchiveCardSnapshot,
-    handleRestoreCardSnapshot,
+    handleArchiveCardSnapshotAndRecord,
+    handleRestoreCardSnapshotAndReload,
     handleScheduledCheckpointPolicyChange,
     handleScheduledCheckpointEnabledChange,
   } = useSnapshotActions({
@@ -1447,6 +1452,7 @@ function App() {
     handleSaveAutomationRule,
     handleIssueToSuggestion,
     handleDialogueSubmitSuggestion,
+    handleClearDraftRecoveryMarker,
   } = useReviewDerivations({
     project,
     nodes,
@@ -1458,7 +1464,9 @@ function App() {
     selectedCharacterId,
     activeSceneText,
     setBookScanIssues,
+    setBookScanReport,
     setBookScanSuppressionKeys,
+    ruleSettings,
     setBookScanStatusText,
     setPromptTemplates,
     setSelectedPromptTemplateId,
@@ -1468,6 +1476,15 @@ function App() {
     setSlotStatusText,
     setAiErrorText,
     emitAutomationEvent,
+    beforeAutosaveSnapshotContext: {
+      project,
+      sceneId: activeSceneId ?? '',
+      setSnapshotStatusText,
+    },
+    draftRecoveryCleanup: {
+      setDraftRecoveryCandidates,
+      setSlotStatusText,
+    },
   });
   const {
     handleAutonomyLevelChange,
@@ -1547,6 +1564,7 @@ function App() {
     setSlotStatusText,
     setAiErrorText,
     handleModelSuggestionOutput,
+    loadOperationHistory: () => operationHistory,
   });
 
   const { handleRunSearch, handleReplaceHits } = useSearchReplace({
@@ -2066,6 +2084,21 @@ function App() {
         ? [...new Set([...reviewSummary.suppressionKeys, ...bookScanSuppressionKeys])]
         : reviewSummary.suppressionKeys,
       onScanBook: handleScanBook,
+      bookScanReport,
+      ruleSettings,
+      onToggleRule: (ruleId, enabled) => setRuleSettings((previous) => updateRuleSetting(previous, ruleId, { enabled })),
+      onChangeRuleSeverity: (ruleId, severity) => setRuleSettings((previous) => updateRuleSetting(previous, ruleId, { severity })),
+      onRestoreRuleSuppressedKey: (ruleId, suppressionKey) => {
+        setRuleSettings((previous) => previous.map((setting) =>
+          setting.ruleId === ruleId
+            ? { ...setting, suppressedKeys: setting.suppressedKeys.filter((key) => key !== suppressionKey) }
+            : setting,
+        ));
+        setCardBundle((previous) => ({
+          ...previous,
+          suppressedReviewKeys: previous.suppressedReviewKeys.filter((key) => key !== suppressionKey),
+        }));
+      },
       reviewQueueItems: [
         ...incrementalFactQueueItems,
         ...automationQueueItems,
@@ -2264,20 +2297,7 @@ function App() {
       setSlotStatusText(`已定位草稿恢复候选 ${candidate.sceneRelativePath}（${candidate.status}），请核对正文真源`);
     },
     onClearDraftMarker: (candidate) => {
-      void platformClient.clearDirtyMarker({ sceneRelativePath: candidate.sceneRelativePath })
-        .then((cleared) => {
-          setDraftRecoveryCandidates((previous) =>
-            cleared
-              ? previous.filter((entry) => entry.sceneRelativePath !== candidate.sceneRelativePath)
-              : previous,
-          );
-          setSlotStatusText(
-            cleared
-              ? `已清除草稿脏标记：${candidate.sceneRelativePath}`
-              : `草稿脏标记未清除：${candidate.sceneRelativePath}`,
-          );
-        })
-        .catch((error: unknown) => setSlotStatusText(`清除草稿脏标记失败：${String(error)}`));
+      void handleClearDraftRecoveryMarker(candidate);
     },
     onRestoreDraftSnapshot: (candidate) => {
       const targetNode = nodes.find((node) => node.sceneFileRelativePath === candidate.sceneRelativePath);
@@ -2292,6 +2312,13 @@ function App() {
       onBeforeRestoreBackup: (snapshotId) =>
         setSnapshotStatusText(`回退前为快照 ${snapshotId} 留档`),
       onRestoreSnapshot: handleRestoreSnapshot,
+      retentionPolicy: snapshotRetentionPolicy,
+      onRetentionPolicyChange: handleRetentionPolicyChange,
+      onApplyRetentionPolicy: handleApplyRetentionPolicy,
+      onToggleSnapshotLock: handleToggleSnapshotLock,
+      cardSnapshotArchives,
+      onArchiveCardSnapshot: handleArchiveCardSnapshotAndRecord,
+      onRestoreCardSnapshot: handleRestoreCardSnapshotAndReload,
     },
     stats: {
       wordCounts,
@@ -2611,16 +2638,15 @@ function App() {
                 <ImportRefreshPreview
                   plan={planImportStructureRefresh({
                     currentNodes: nodes,
-                    previewNodes: importState.preview.nodes.map((node, index) => ({
+                    previewNodes: planImportStructurePreview({
+                      text: importState.preview.nodes.map((node) => node.displayTitle).join('\n'),
+                      encoding: importState.encoding,
+                      sourcePath: importState.sourcePath.trim(),
+                    }).previewNodes.map((node, index) => ({
+                      ...node,
                       previewId: `${importState.preview?.importPreviewId ?? 'preview'}-${index}`,
                       parentPreviewId: null,
-                      levelKind: node.levelKind,
-                      displayTitle: node.displayTitle,
-                      summary: '',
-                      status: 'concept' as const,
-                      storyTimeKey: null,
-                      tags: [],
-                      sceneFileRelativePath: node.sourcePathHint ?? null,
+                      sceneFileRelativePath: importState.preview?.nodes[index]?.sourcePathHint ?? node.sceneFileRelativePath,
                     })),
                     provideNewNodeId: () => uuidv7(),
                   })}
@@ -2642,13 +2668,13 @@ function App() {
             onBeforeRestoreBackup={(snapshotId) => setSnapshotStatusText(`回退前为快照 ${snapshotId} 留档`)}
             onRestoreSnapshot={handleRestoreSnapshot}
             retentionPolicy={snapshotRetentionPolicy}
-            onRetentionPolicyChange={setSnapshotRetentionPolicy}
+            onRetentionPolicyChange={handleRetentionPolicyChange}
             onApplyRetentionPolicy={handleApplyRetentionPolicy}
             onToggleSnapshotLock={handleToggleSnapshotLock}
             cardSnapshotArchives={cardSnapshotArchives}
             scheduledCheckpointEnabled={scheduledCheckpointEnabled}
-            onArchiveCardSnapshot={handleArchiveCardSnapshot}
-            onRestoreCardSnapshot={handleRestoreCardSnapshot}
+            onArchiveCardSnapshot={handleArchiveCardSnapshotAndRecord}
+            onRestoreCardSnapshot={handleRestoreCardSnapshotAndReload}
           />
           <OperationHistoryTimeline
             eventLogEntries={eventLogEntries.map((entry) => ({

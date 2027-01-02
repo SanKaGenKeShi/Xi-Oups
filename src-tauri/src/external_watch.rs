@@ -340,4 +340,44 @@ mod tests {
         assert_eq!(observed.lock().unwrap().len(), 1);
         fs::remove_dir_all(parent).unwrap();
     }
+
+    #[test]
+    fn watch_callback_only_emits_events_and_never_rewrites_source() {
+        let (parent, project_directory) = initialize_test_project("emit-only");
+        let relative_path = "scenes/0004-沈砚·独白.md";
+        let original = "沈砚独白原文";
+        let external = "外部编辑器改写的正文";
+        files::write_scene_text(&project_directory, relative_path, original).unwrap();
+        let mut expected_hashes = BTreeMap::new();
+        expected_hashes.insert(
+            relative_path.to_string(),
+            db::sha256_hex(original.as_bytes()),
+        );
+
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let observed_writer = Arc::clone(&observed);
+        let mut handle = start_external_watch_with_interval(
+            project_directory.clone(),
+            expected_hashes,
+            Duration::from_millis(20),
+            move |event| observed_writer.lock().unwrap().push(event),
+        );
+        files::write_scene_text(&project_directory, relative_path, external).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if !observed.lock().unwrap().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        handle.stop();
+        assert_eq!(observed.lock().unwrap().len(), 1);
+        assert_eq!(observed.lock().unwrap()[0].status, ExternalSceneChangeKind::Modified);
+        assert_eq!(
+            fs::read_to_string(project_directory.join(relative_path)).unwrap(),
+            external,
+            "watch callback must never overwrite true source"
+        );
+        fs::remove_dir_all(parent).unwrap();
+    }
 }

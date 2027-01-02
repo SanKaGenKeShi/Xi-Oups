@@ -1,5 +1,6 @@
 import { ZipReader, ZipWriter, Uint8ArrayReader, Uint8ArrayWriter, TextReader, TextWriter } from "@zip.js/zip.js";
-import { buildAppendixLines, buildTableOfContentsLines, computeExportWordCount, flattenExportEntries } from "./export-manuscript";
+import { buildDocumentLayoutPlan, type DocumentLayoutOptions } from "./document-layout";
+import { buildTableOfContentsLines, flattenExportEntries } from "./export-manuscript";
 import { CJK_EAST_ASIA_FONT_NAME, resolveExportOptions, type ExportOptions } from "./export-options";
 import type { ExportManuscript } from "./export-options";
 
@@ -87,7 +88,9 @@ function buildDocumentXml(
   options: ExportOptions,
   eastAsiaFont: string,
   pageNumberLine: string,
+  tocPageNumbers: Readonly<Record<string, number>> | undefined,
 ): string {
+  const layout = buildDocumentLayoutPlan(manuscript, { ...options, tocPageNumbers });
   const entries = flattenExportEntries(manuscript, options.chapterTitleTemplate);
   const paragraphs: string[] = [
     buildParagraph(options.title, "Title", eastAsiaFont),
@@ -98,12 +101,12 @@ function buildDocumentXml(
 
   if (options.includeToc) {
     paragraphs.push(buildParagraph("目录", "Heading1", eastAsiaFont));
-    const tocLines = buildTableOfContentsLines(entries, false);
-    entries.forEach((entry, index) => {
-      paragraphs.push(
-        buildParagraph(tocLines[index]?.trim() ?? entry.displayTitle, "Normal", eastAsiaFont),
-      );
+    const tocLines = buildTableOfContentsLines(entries, false, {
+      maxDepth: layout.typography.tocDepth,
     });
+    for (const line of tocLines) {
+      paragraphs.push(buildParagraph(line.trim(), "Normal", eastAsiaFont));
+    }
   }
 
   for (const entry of entries) {
@@ -120,9 +123,9 @@ function buildDocumentXml(
     }
   }
 
-  if (options.includeAppendix) {
+  if (options.includeAppendix && layout.appendixLines.length > 0) {
     paragraphs.push(buildParagraph("附录", "Heading1", eastAsiaFont));
-    for (const line of buildAppendixLines(computeExportWordCount(manuscript))) {
+    for (const line of layout.appendixLines) {
       paragraphs.push(buildParagraph(line, "Normal", eastAsiaFont));
     }
   }
@@ -160,7 +163,7 @@ function buildCoreXml(title: string, author: string): string {
 /** 不写磁盘、不依赖平台 API；由调用方负责落盘。 */
 export async function exportDocx(
   manuscript: ExportManuscript,
-  options: Partial<ExportOptions> = {},
+  options: Partial<ExportOptions> & DocumentLayoutOptions = {},
 ): Promise<Uint8Array> {
   const resolved = resolveExportOptions({ ...options, format: "docx-html" });
   const eastAsiaFont = CJK_EAST_ASIA_FONT_NAME;
@@ -170,7 +173,7 @@ export async function exportDocx(
     ["_rels/.rels", DOCX_ROOT_RELS],
     [
       "word/document.xml",
-      buildDocumentXml(manuscript, resolved, eastAsiaFont, "第 PAGE 页"),
+      buildDocumentXml(manuscript, resolved, eastAsiaFont, "第 PAGE 页", options.tocPageNumbers),
     ],
     ["word/styles.xml", buildDocxStyles(eastAsiaFont)],
     ["word/_rels/document.xml.rels", DOCX_DOCUMENT_RELS],

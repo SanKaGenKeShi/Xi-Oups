@@ -11,6 +11,7 @@ export const RenameTargetKindSchema = z.enum([
   "character-relation",
   "tag",
   "alias-table",
+  "ai-context-segment",
 ]);
 export type RenameTargetKind = z.infer<typeof RenameTargetKindSchema>;
 
@@ -86,6 +87,11 @@ export interface RenameTagInput {
   label: string;
 }
 
+export interface RenameAiContextInput {
+  segmentId: string;
+  text: string;
+}
+
 export interface GlobalRenameInputs {
   characterId: string;
   oldName: string;
@@ -96,6 +102,7 @@ export interface GlobalRenameInputs {
   cards: readonly RenameCardInput[];
   relations: readonly RenameRelationInput[];
   tags: readonly RenameTagInput[];
+  aiContextSegments?: readonly RenameAiContextInput[];
   retiredOldNameToAlias?: boolean;
 }
 
@@ -217,6 +224,16 @@ export function previewGlobalRename(inputs: GlobalRenameInputs): GlobalRenameImp
       tag.tagId,
       "label",
       tag.label,
+      inputs.oldName,
+    );
+  }
+  for (const segment of inputs.aiContextSegments ?? []) {
+    appendTextImpactItems(
+      items,
+      "ai-context-segment",
+      segment.segmentId,
+      "text",
+      segment.text,
       inputs.oldName,
     );
   }
@@ -478,4 +495,93 @@ export function applyRenameToCharacterCard(
     aliasTable: renamedAliasTable,
     version: plan.versionAfter,
   });
+}
+
+export interface GlobalRenameSingleTransactionPlan {
+  readonly renamePlan: GlobalRenamePlan;
+  readonly undoPlan: GlobalRenameUndoPlan;
+  readonly snapshotLabel: string;
+  readonly documentWrites: readonly GlobalRenameTextPair[];
+  readonly isSingleTransaction: true;
+}
+
+/**
+ * 改名与撤销同属一个可撤销事务：撤销计划在建计划时即锁定，避免事后重新推导时命名或偏移已漂移。
+ */
+export function buildGlobalRenameSingleTransaction(
+  inputs: GlobalRenameInputs,
+  undoGroupId: string,
+  undoPlanId: string,
+  snapshotLabel?: string,
+): GlobalRenameSingleTransactionPlan {
+  const renamePlan = buildGlobalRenamePlan(inputs, undoGroupId, snapshotLabel);
+  const originalTextLookup = new Map<string, string>();
+  for (const scene of inputs.scenes) {
+    originalTextLookup.set(`manuscript-scene:${scene.sceneId}:bodyText`, scene.text);
+  }
+  for (const outlineCard of inputs.outlineCards) {
+    originalTextLookup.set(`outline-card:${outlineCard.cardId}:summary`, outlineCard.text);
+  }
+  for (const card of inputs.cards) {
+    originalTextLookup.set(`character-card:${card.cardId}:canonicalName`, card.canonicalName);
+    originalTextLookup.set(`character-card:${card.cardId}:displayName`, card.displayName);
+    const aliasTable = AliasTableSchema.safeParse(card.aliasTable);
+    if (aliasTable.success) {
+      for (const [aliasIndex, alias] of aliasTable.data.entries()) {
+        originalTextLookup.set(
+          `alias-table:${alias.id}:aliasTable[${aliasIndex}].text`,
+          alias.text,
+        );
+      }
+    }
+  }
+  for (const relation of inputs.relations) {
+    originalTextLookup.set(`character-relation:${relation.relationId}:publicAttitude`, relation.publicAttitude);
+    originalTextLookup.set(`character-relation:${relation.relationId}:trueAttitude`, relation.trueAttitude);
+  }
+  for (const tag of inputs.tags) {
+    originalTextLookup.set(`tag:${tag.tagId}:label`, tag.label);
+  }
+  for (const segment of inputs.aiContextSegments ?? []) {
+    originalTextLookup.set(`ai-context-segment:${segment.segmentId}:text`, segment.text);
+  }
+
+  const documentWrites: GlobalRenameTextPair[] = renamePlan.items.map((item) => {
+    const beforeText = originalTextLookup.get(
+      `${item.targetKind}:${item.targetId}:${item.fieldPath}`,
+    );
+    if (beforeText === undefined) {
+      throw new Error(`改名影响项缺少原文：${item.targetKind}:${item.targetId}:${item.fieldPath}`);
+    }
+    return GlobalRenameTextPairSchema.parse({
+      targetKind: item.targetKind,
+      targetId: item.targetId,
+      fieldPath: item.fieldPath,
+      beforeText,
+      afterText: beforeText.replaceAll(inputs.oldName, inputs.newName),
+      occurrenceCount: item.occurrenceCount,
+      utf16Offsets: findUtf16Occurrences(
+        beforeText.replaceAll(inputs.oldName, inputs.newName),
+        inputs.newName,
+      ),
+    });
+  });
+
+  const undoPlan = buildGlobalRenameUndoPlan({
+    plan: renamePlan,
+    textPairs: documentWrites,
+    undoPlanId,
+    snapshotLabel: `撤销全局改名：${inputs.newName} → ${inputs.oldName}`,
+  });
+  if (undoPlan.fieldReverts.length !== documentWrites.length) {
+    throw new Error("撤销计划未覆盖全部改名影响项");
+  }
+
+  return {
+    renamePlan,
+    undoPlan,
+    snapshotLabel: renamePlan.undoMarker.snapshotLabel,
+    documentWrites,
+    isSingleTransaction: true,
+  };
 }

@@ -92,6 +92,42 @@ describe("utf8ByteOffsetToUtf16Offset", () => {
     ).toBe("𠮷");
   });
 
+  it("中文与 emoji 代理对混排时逐字符边界换算与切片一致", () => {
+    const encoder = new TextEncoder();
+    const sample = "沈砚🎐把茶杯放在桌上，林清望着𠮷字碑，听夜雨声。";
+    let byteOffset = 0;
+    let utf16Offset = 0;
+    for (const character of sample) {
+      const characterBytes = encoder.encode(character).length;
+      const nextByteOffset = byteOffset + characterBytes;
+      const nextUtf16Offset = utf16Offset + character.length;
+      expect(utf8ByteOffsetToUtf16Offset(sample, nextByteOffset)).toBe(nextUtf16Offset);
+      expect(sample.slice(utf16Offset, nextUtf16Offset)).toBe(character);
+      expect(utf8ByteLength(sample.slice(nextUtf16Offset))).toBe(encoder.encode(sample).length - nextByteOffset);
+      if (characterBytes === 4) {
+        for (let middleOffset = byteOffset + 1; middleOffset < nextByteOffset; middleOffset += 1) {
+          expect(() => utf8ByteOffsetToUtf16Offset(sample, middleOffset)).toThrow(RangeError);
+        }
+      }
+      byteOffset = nextByteOffset;
+      utf16Offset = nextUtf16Offset;
+    }
+    expect(byteOffset).toBe(encoder.encode(sample).length);
+    expect(utf16Offset).toBe(sample.length);
+    expect(
+      sample.slice(
+        utf8ByteOffsetToUtf16Offset(sample, 6),
+        utf8ByteOffsetToUtf16Offset(sample, 10),
+      ),
+    ).toBe("🎐");
+    expect(
+      sample.slice(
+        utf8ByteOffsetToUtf16Offset(sample, 46),
+        utf8ByteOffsetToUtf16Offset(sample, 50),
+      ),
+    ).toBe("𠮷");
+  });
+
   it("换算结果与 TextEncoder 的 UTF-8 字节长度一致", () => {
     const encoder = new TextEncoder();
     const samples = [

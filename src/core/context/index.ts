@@ -53,6 +53,17 @@ export type {
 } from "./context-preset-store";
 
 export {
+  CONTEXT_PROTECTED_LAYERS,
+  ContextPresetEvaluationInputSchema,
+  ContextPresetEvaluationSchema,
+  evaluateContextPreset,
+} from "./context-preset-evaluation";
+export type {
+  ContextPresetEvaluationInput,
+  ContextPresetEvaluation,
+} from "./context-preset-evaluation";
+
+export {
   generateHighEntropyDelimiter,
   neutralizeRoleMarkers,
   wrapManuscriptForPrompt,

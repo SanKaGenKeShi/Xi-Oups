@@ -111,6 +111,18 @@ export type {
 } from "./generation-modes";
 
 export {
+  MultiCandidateRequestSchema,
+  CandidateEvaluationSchema,
+  MultiCandidateEvaluationSchema,
+  evaluateMultiCandidates,
+} from "./multi-candidate-evaluation";
+export type {
+  MultiCandidateRequest,
+  CandidateEvaluation,
+  MultiCandidateEvaluation,
+} from "./multi-candidate-evaluation";
+
+export {
   ContextPresetSchema,
   DEFAULT_CONTEXT_PRESETS,
   OperationContextRequestSchema,
@@ -137,6 +149,26 @@ export type {
   OperationHistoryQuery,
   RetryOperationParams,
 } from "./operation-history";
+
+export {
+  RedactedOperationHistoryEntrySchema,
+  redactOperationHistoryText,
+  redactOperationHistoryEntry,
+  reduceOperationHistory,
+  summarizeOperationHistory,
+} from "./operation-history-redaction";
+export type { RedactedOperationHistoryEntry } from "./operation-history-redaction";
+
+export {
+  OperationHistoryStoreSchema,
+  createEmptyOperationHistoryStore,
+  loadOperationHistoryStore,
+  saveOperationHistoryEntries,
+} from "./operation-history-persistence";
+export type {
+  OperationHistoryStore,
+  OperationHistoryPersistence,
+} from "./operation-history-persistence";
 
 export {
   PromptTemplateSchema,

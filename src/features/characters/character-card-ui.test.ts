@@ -3,10 +3,15 @@ import { v7 as uuidv7 } from 'uuid';
 import { CharacterCardSchema, type CharacterCard } from '../../core/character/character-card';
 import type { StateEvent } from '../../core/character/state-event-stream';
 import {
+  buildDerivedCharacterCard,
+  CHARACTER_TEMPLATE_PRESETS,
+  CHARACTER_TEMPLATE_PRESET_BY_KIND,
   collectVoiceSampleHints,
   countGlobalRenameOccurrences,
   createGlobalRenamePlanFromCards,
   getVoiceSampleHints,
+  isValidColorValue,
+  isValidReferenceImageUrl,
   summarizeCharacterHealth,
   validateGlobalRenameRequest,
 } from './character-card-hub';
@@ -268,5 +273,51 @@ describe('角色卡界面辅助函数', () => {
     expect(summary.averageDialogueLineLength).toBe(9.8);
     expect(summary.completionPercent).toBe(80);
     expect(summary.missingSections).toEqual(['关系层']);
+  });
+
+  it('情绪板参考图与配色校验与 FreeNotesMoodBoardSchema 一致，接受中文路径与 2 字人名', () => {
+    expect(isValidReferenceImageUrl('设定/人物/沈砚.png')).toBe(true);
+    expect(isValidReferenceImageUrl('./mood/夜雨.webp')).toBe(true);
+    expect(isValidReferenceImageUrl('https://example.com/boards/shen-yan.jpg')).toBe(true);
+    expect(isValidReferenceImageUrl('../../etc/passwd')).toBe(false);
+    expect(isValidReferenceImageUrl('javascript:alert(1)')).toBe(false);
+    expect(isValidReferenceImageUrl('设定/人物/沈砚.png" onerror="alert(1)')).toBe(false);
+
+    expect(isValidColorValue('#2F6F63')).toBe(true);
+    expect(isValidColorValue('#2c3e50cc')).toBe(true);
+    expect(isValidColorValue('#fff')).toBe(true);
+    expect(isValidColorValue('#fff;background:url(javascript:alert(1))')).toBe(false);
+    expect(isValidColorValue('#12345')).toBe(false);
+  });
+
+  it('模板预设覆盖五类角色与派生卡片，派生不复制别名与关系层', () => {
+    expect(CHARACTER_TEMPLATE_PRESETS.map((preset) => preset.kind)).toEqual([
+      'protagonist',
+      'mentor',
+      'antagonist',
+      'double-agent',
+      'ensemble',
+    ]);
+    expect(CHARACTER_TEMPLATE_PRESET_BY_KIND.antagonist.suggestedImportance).toBe('major');
+
+    const sourceCard = createShenYanCard({
+      freeNotes: {
+        text: '原始笔记',
+        referenceImages: ['设定/人物/沈砚.png'],
+        colorPalette: ['#2F6F63'],
+        moodWords: ['沉静'],
+      },
+    });
+    const derived = buildDerivedCharacterCard(sourceCard, '沈清', () => '00000000-0000-7000-8000-000000000099');
+
+    expect(derived.id).toBe('00000000-0000-7000-8000-000000000099');
+    expect(derived.version).toBe(1);
+    expect(derived.canonicalName).toBe('沈清');
+    expect(derived.aliasTable).toEqual([]);
+    expect(derived.relationLayer).toEqual([]);
+    expect(derived.freeNotes.referenceImages).toEqual(['设定/人物/沈砚.png']);
+    expect(derived.freeNotes.colorPalette).toEqual(['#2F6F63']);
+    expect(derived.freeNotes.text).toContain('沈砚');
+    expect(CharacterCardSchema.safeParse(derived).success).toBe(true);
   });
 });

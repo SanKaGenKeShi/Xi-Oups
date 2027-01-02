@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ThemeName } from '../app-state/store-types';
 import { detectHotkeyConflicts, type KeymapBinding } from '../interaction';
+import type { ContrastMode } from '../theme/contrast-mode';
 import { describeKeymapConflicts, type KeymapBindingView } from '../editor/editor-ui';
 import '../editor/feature-ui.css';
 
@@ -18,15 +19,39 @@ export interface CredentialProviderStatus {
   readonly fingerprint?: string;
 }
 
+export interface UsageCostEntry {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly operationCount: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly costUsd: number;
+  readonly priced: boolean;
+}
+
+export interface ContextPresetEditorEntry {
+  readonly presetId: string;
+  readonly name: string;
+  readonly tokenBudget: number;
+  readonly excludedSegmentIds: readonly string[];
+}
+
 export interface SettingsPanelProps {
   readonly themeName: ThemeName;
   readonly editorPaper: EditorPaperSettings;
   readonly keymapBindings: readonly KeymapBindingView[];
   readonly credentialProviders: readonly CredentialProviderStatus[];
+  readonly contrastMode?: ContrastMode;
+  readonly usageCostEntries?: readonly UsageCostEntry[];
+  readonly contextPresets?: readonly ContextPresetEditorEntry[];
   readonly onThemeChange: (themeName: ThemeName) => void;
   readonly onEditorPaperChange: (paper: EditorPaperSettings) => void;
   readonly onKeymapBindingChange: (commandId: string, hotkey: string) => void;
   readonly onCredentialManageRequested: (providerId: string) => void;
+  readonly onContrastModeChange?: (mode: ContrastMode) => void;
+  readonly onSaveContextPreset?: (name: string, excludedSegmentIds: readonly string[]) => void;
+  readonly onDeleteContextPreset?: (presetId: string) => void;
   readonly onIntegrityCheckRequested?: () => void;
   readonly onTestProviderConnection?: (providerId: string, baseUrl?: string) => void;
   readonly onCustomBaseUrlChange?: (providerId: string, baseUrl: string) => void;
@@ -34,7 +59,7 @@ export interface SettingsPanelProps {
   readonly onPersistEditorPaper?: (paper: EditorPaperSettings) => void;
 }
 
-type SettingsSectionId = 'appearance' | 'keymap' | 'credentials' | 'maintenance';
+type SettingsSectionId = 'appearance' | 'keymap' | 'credentials' | 'usage' | 'presets' | 'maintenance';
 
 /** 只允许 https，避免前端把 provider 请求指向明文或非主进程端点。 */
 function isValidHttpsBaseUrl(baseUrl: string): boolean {
@@ -76,6 +101,12 @@ export function SettingsPanel({
   onEditorPaperChange,
   onKeymapBindingChange,
   onCredentialManageRequested,
+  contrastMode = 'normal',
+  usageCostEntries = [],
+  contextPresets = [],
+  onContrastModeChange,
+  onSaveContextPreset,
+  onDeleteContextPreset,
   onIntegrityCheckRequested,
   onTestProviderConnection,
   onCustomBaseUrlChange,
@@ -85,11 +116,15 @@ export function SettingsPanel({
   const [draftHotkeys, setDraftHotkeys] = useState<Readonly<Record<string, string>>>({});
   const [customBaseUrlByProvider, setCustomBaseUrlByProvider] = useState<Readonly<Record<string, string>>>({});
   const [baseUrlValidationMessage, setBaseUrlValidationMessage] = useState<string | null>(null);
+  const [draftPresetName, setDraftPresetName] = useState('');
+  const [draftExcludedSegmentIds, setDraftExcludedSegmentIds] = useState('');
   // 展开状态仅存于本次界面会话，不写入设置表或项目目录。
   const [expandedSections, setExpandedSections] = useState<Readonly<Record<SettingsSectionId, boolean>>>({
     appearance: false,
     keymap: false,
     credentials: false,
+    usage: false,
+    presets: false,
     maintenance: false,
   });
 
@@ -141,6 +176,26 @@ export function SettingsPanel({
     }
   };
 
+  const handleSavePreset = () => {
+    const presetName = draftPresetName.trim();
+    if (presetName.length === 0) {
+      return;
+    }
+    const excludedSegmentIds = draftExcludedSegmentIds
+      .split(/[,，\s]+/)
+      .map((segmentId) => segmentId.trim())
+      .filter((segmentId) => segmentId.length > 0);
+    onSaveContextPreset?.(presetName, excludedSegmentIds);
+    setDraftPresetName('');
+    setDraftExcludedSegmentIds('');
+  };
+
+  const totalUsageCostUsd = usageCostEntries.reduce(
+    (total, entry) => total + (entry.priced ? entry.costUsd : 0),
+    0,
+  );
+  const pricedUsageCount = usageCostEntries.filter((entry) => entry.priced).length;
+
   return (
     <section className="xi-feature-panel" aria-label="系统与设置">
       <header className="xi-feature-panel__header">
@@ -168,6 +223,26 @@ export function SettingsPanel({
             深色主题
           </button>
         </div>
+        {onContrastModeChange !== undefined && (
+          <div className="xi-feature-toolbar" role="group" aria-label="对比度模式">
+            <button
+              className={`xi-feature-button${contrastMode === 'normal' ? ' xi-feature-button--active' : ''}`}
+              type="button"
+              aria-pressed={contrastMode === 'normal'}
+              onClick={() => onContrastModeChange('normal')}
+            >
+              标准对比度
+            </button>
+            <button
+              className={`xi-feature-button${contrastMode === 'high' ? ' xi-feature-button--active' : ''}`}
+              type="button"
+              aria-pressed={contrastMode === 'high'}
+              onClick={() => onContrastModeChange('high')}
+            >
+              高对比度
+            </button>
+          </div>
+        )}
       </section>
 
       <section className="xi-feature-section" aria-label="编辑器纸面与字号行距">
@@ -443,6 +518,123 @@ export function SettingsPanel({
             </table>
           )}
         </details>
+
+        <details open={expandedSections.usage}>
+          <summary
+            className="xi-feature-button"
+            onClick={() => toggleSection('usage')}
+          >
+            用量与成本展示
+            <span className="xi-feature-badge xi-numeric">{usageCostEntries.length}</span>
+          </summary>
+          <p className="xi-feature-section__hint">
+            按 provider 与模型汇总已知调用；未计价记录不计入成本，且永不显示密钥或请求头。
+          </p>
+          <p className="xi-feature-section__hint xi-numeric">
+            已计价 {pricedUsageCount} 条 · 合计 ${totalUsageCostUsd.toFixed(4)}
+          </p>
+          {usageCostEntries.length === 0 ? (
+            <p className="xi-feature-section__hint">暂无用量记录。</p>
+          ) : (
+            <table className="xi-feature-table">
+              <thead>
+                <tr>
+                  <th>Provider / 模型</th>
+                  <th>调用数</th>
+                  <th>输入</th>
+                  <th>输出</th>
+                  <th>缓存读取</th>
+                  <th>成本（USD）</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usageCostEntries.map((entry) => (
+                  <tr key={`${entry.providerId}-${entry.modelId}`}>
+                    <td>{entry.providerId} / {entry.modelId}</td>
+                    <td className="xi-numeric">{entry.operationCount}</td>
+                    <td className="xi-numeric">{entry.inputTokens}</td>
+                    <td className="xi-numeric">{entry.outputTokens}</td>
+                    <td className="xi-numeric">{entry.cacheReadTokens}</td>
+                    <td className="xi-numeric">
+                      {entry.priced ? `$${entry.costUsd.toFixed(4)}` : '未计价'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </details>
+
+        {onSaveContextPreset !== undefined && (
+          <details open={expandedSections.presets}>
+            <summary
+              className="xi-feature-button"
+              onClick={() => toggleSection('presets')}
+            >
+              上下文预设管理
+              <span className="xi-feature-badge xi-numeric">{contextPresets.length}</span>
+            </summary>
+            <div className="xi-feature-toolbar">
+              <label htmlFor="xi-settings-preset-name">预设名称</label>
+              <input
+                id="xi-settings-preset-name"
+                className="xi-feature-input"
+                value={draftPresetName}
+                onChange={(event) => setDraftPresetName(event.target.value)}
+              />
+              <label htmlFor="xi-settings-preset-excluded">排除段 ID（逗号分隔）</label>
+              <input
+                id="xi-settings-preset-excluded"
+                className="xi-feature-input"
+                value={draftExcludedSegmentIds}
+                onChange={(event) => setDraftExcludedSegmentIds(event.target.value)}
+              />
+              <button
+                className="xi-feature-button"
+                type="button"
+                disabled={draftPresetName.trim().length === 0}
+                onClick={handleSavePreset}
+              >
+                保存预设
+              </button>
+            </div>
+            {contextPresets.length === 0 ? (
+              <p className="xi-feature-section__hint">暂无已保存上下文预设。</p>
+            ) : (
+              <table className="xi-feature-table">
+                <thead>
+                  <tr>
+                    <th>名称</th>
+                    <th>Token 预算</th>
+                    <th>排除段</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contextPresets.map((preset) => (
+                    <tr key={preset.presetId}>
+                      <td>{preset.name}</td>
+                      <td className="xi-numeric">{preset.tokenBudget}</td>
+                      <td className="xi-numeric">{preset.excludedSegmentIds.length}</td>
+                      <td>
+                        {onDeleteContextPreset !== undefined && (
+                          <button
+                            className="xi-feature-button"
+                            type="button"
+                            aria-label={`删除预设 ${preset.name}`}
+                            onClick={() => onDeleteContextPreset(preset.presetId)}
+                          >
+                            删除
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </details>
+        )}
 
         {onIntegrityCheckRequested !== undefined && (
           <details open={expandedSections.maintenance}>

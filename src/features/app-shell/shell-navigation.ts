@@ -203,6 +203,11 @@ export interface ShellReviewData {
   readonly onDeleteAnnotation?: (annotationId: string) => void;
   readonly onJumpToAnnotation?: (target: import('../interaction/annotation-ui').AnnotationJumpTarget) => void;
   readonly onScanBook?: (mode: BookScanMode) => void;
+  readonly bookScanReport?: import('../../core/consistency/book-scan').BookScanReport | null;
+  readonly ruleSettings?: readonly import('../../core/consistency/rule-settings').RuleSetting[];
+  readonly onToggleRule?: (ruleId: string, enabled: boolean) => void;
+  readonly onChangeRuleSeverity?: (ruleId: string, severity: 'error' | 'warning' | 'info') => void;
+  readonly onRestoreRuleSuppressedKey?: (ruleId: string, suppressionKey: string) => void;
 }
 
 export interface ShellHistoryData {
@@ -211,6 +216,13 @@ export interface ShellHistoryData {
   readonly onCompareSnapshot?: (snapshotId: string, otherSnapshotId?: string) => void;
   readonly onRestoreSnapshot?: (snapshotId: string) => void;
   readonly onBeforeRestoreBackup?: (snapshotId: string) => void;
+  readonly retentionPolicy?: import('../history/snapshot-ui').SnapshotRetentionPolicy;
+  readonly onRetentionPolicyChange?: (policy: import('../history/snapshot-ui').SnapshotRetentionPolicy) => void;
+  readonly onApplyRetentionPolicy?: (snapshotIds: readonly string[]) => void;
+  readonly onToggleSnapshotLock?: (snapshotId: string, locked: boolean) => void;
+  readonly cardSnapshotArchives?: readonly import('../history/snapshot-ui').CardSnapshotArchive[];
+  readonly onArchiveCardSnapshot?: () => void;
+  readonly onRestoreCardSnapshot?: (manifestHash: string) => void;
 }
 
 export interface ShellStatsData {

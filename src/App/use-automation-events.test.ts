@@ -63,9 +63,19 @@ describe('自动化事件 hook 规则求值', () => {
 
     expect(harness.queueItems).toEqual([
       expect.objectContaining({
+        itemId: 'project-changan:rule-沈砚完稿:event-沈砚-01:write-gate:card_write',
+        riskLevel: 'high',
+        reviewNote: expect.stringContaining('写真源动作被拦截（card_write）'),
+      }),
+      expect.objectContaining({
+        itemId: 'project-changan:rule-沈砚完稿:event-沈砚-01:write-gate:manuscript_write',
+        riskLevel: 'high',
+        reviewNote: expect.stringContaining('写真源动作被拦截（manuscript_write）'),
+      }),
+      expect.objectContaining({
         itemId: 'project-changan:rule-沈砚完稿:event-沈砚-01',
         riskLevel: 'low',
-        reviewNote: '自动化候选（consistency_check）：须人工确认，不写真源',
+        reviewNote: expect.stringContaining('自动化候选（consistency_check）：须人工确认，不写真源'),
       }),
     ]);
     expect(harness.statusTexts).toEqual(['自动化有 2 项写真源动作被拦截，须人工裁决']);
@@ -96,10 +106,10 @@ describe('自动化事件 hook 规则求值', () => {
     });
 
     evaluateAutomationEvent(harness.deps, 'chapter_completed', 2000, 'event-沈砚-02');
-    expect(harness.queueItems).toHaveLength(1);
+    expect(harness.queueItems).toHaveLength(3);
     expect(harness.automationStateRef.current.pendingDebounceByKey).toEqual({});
 
     evaluateAutomationEvent(harness.deps, 'chapter_completed', 3000, 'event-沈砚-02');
-    expect(harness.queueItems).toHaveLength(1);
+    expect(harness.queueItems).toHaveLength(3);
   });
 });

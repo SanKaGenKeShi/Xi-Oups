@@ -160,3 +160,92 @@ export function compareTimelineAxes(
       .map((entry) => entry.event.eventId),
   };
 }
+
+export interface SharedTimelineSourceNode {
+  readonly nodeId: string;
+  readonly parentNodeId: string | null;
+  readonly levelKind: 'act' | 'sequence' | 'scene' | 'branch';
+  readonly displayTitle: string;
+  readonly narrativeOrder: number;
+  readonly storyTimeKey: StoryTimeKey | null;
+}
+
+export interface SharedTimelineSourceStateEvent {
+  readonly eventId: string;
+  readonly characterId: string;
+  readonly sceneId: string | null;
+  readonly eventKind: string;
+  readonly storyTimeKey: StoryTimeKey | null;
+  readonly occurredAt: string;
+  readonly summary: string;
+}
+
+export interface SharedTimelineSourceInput {
+  readonly nodes: readonly SharedTimelineSourceNode[];
+  readonly stateEvents: readonly SharedTimelineSourceStateEvent[];
+  readonly anchorTicksById?: ReadonlyMap<string, ResolvedTick>;
+}
+
+export interface SharedTimelineSource {
+  readonly events: TimelineEvent[];
+  readonly storyTimeOrderIds: string[];
+  readonly narrativeOrderIds: string[];
+  readonly flashbackEventIds: string[];
+  readonly entries: DualAxisEntry[];
+}
+
+/**
+ * 结构节点与状态事件流共用一套故事时间键与排序键：
+ * 先用叙事顺序建立稳定主键，再把可解析的故事时间映射到同一 rank 序列，
+ * 未标故事时间的事件只留在叙事轴，避免用 occurredAt 伪造故事内时间。
+ */
+export function buildSharedTimelineSource(
+  input: SharedTimelineSourceInput,
+): SharedTimelineSource {
+  const orderByNodeId = new Map<string, number>();
+  for (const node of input.nodes) {
+    orderByNodeId.set(node.nodeId, node.narrativeOrder);
+  }
+  const events: TimelineEvent[] = [];
+  for (const node of input.nodes) {
+    events.push(
+      TimelineEventSchema.parse({
+        eventId: node.nodeId,
+        title: node.displayTitle,
+        kind: 'scene',
+        narrativeOrder: node.narrativeOrder,
+        storyTimeKey: node.storyTimeKey,
+        nodeId: node.nodeId,
+        characterId: null,
+      }),
+    );
+  }
+  const sceneCount = input.nodes.filter((node) => node.levelKind === 'scene').length;
+  for (const stateEvent of input.stateEvents) {
+    const parentOrder = stateEvent.sceneId === null
+      ? null
+      : (orderByNodeId.get(stateEvent.sceneId) ?? null);
+    events.push(
+      TimelineEventSchema.parse({
+        eventId: stateEvent.eventId,
+        title: stateEvent.summary.trim() || stateEvent.eventKind,
+        kind: 'state_change',
+        narrativeOrder: parentOrder ?? sceneCount,
+        storyTimeKey: stateEvent.storyTimeKey,
+        nodeId: stateEvent.sceneId,
+        characterId: stateEvent.characterId,
+        summary: stateEvent.summary,
+      }),
+    );
+  }
+  const comparison = compareTimelineAxes(events, {
+    anchorTicksById: input.anchorTicksById ?? new Map<string, ResolvedTick>(),
+  });
+  return {
+    events,
+    storyTimeOrderIds: comparison.storyTimeOrderIds,
+    narrativeOrderIds: comparison.narrativeOrderIds,
+    flashbackEventIds: comparison.flashbackEventIds,
+    entries: comparison.entries,
+  };
+}

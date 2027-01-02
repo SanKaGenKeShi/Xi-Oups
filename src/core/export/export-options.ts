@@ -40,6 +40,30 @@ export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const LineBreakStyleSchema = z.enum(["strict", "normal"]);
 export type LineBreakStyle = z.infer<typeof LineBreakStyleSchema>;
 
+export const TocDepthSchema = z.enum(["volume", "chapter", "scene"]);
+export type TocDepth = z.infer<typeof TocDepthSchema>;
+
+export const PageNumberPositionSchema = z.enum(["bottom-center", "bottom-right", "top-right"]);
+export type PageNumberPosition = z.infer<typeof PageNumberPositionSchema>;
+
+export const AppendixSectionsSchema = z.object({
+  wordCount: z.boolean(),
+  chapterBreakdown: z.boolean(),
+  characterMentions: z.boolean(),
+});
+export type AppendixSections = z.infer<typeof AppendixSectionsSchema>;
+
+export const TypographyOptionsSchema = z.object({
+  fontSizePt: z.number().min(8).max(18),
+  lineHeight: z.number().min(1.2).max(2.5),
+  bodyFontFamily: z.string().min(1),
+  headingFontFamily: z.string().min(1),
+  tocDepth: TocDepthSchema,
+  pageNumberPosition: PageNumberPositionSchema,
+  appendixSections: AppendixSectionsSchema,
+});
+export type TypographyOptions = z.infer<typeof TypographyOptionsSchema>;
+
 export const ExportOptionsSchema = z.object({
   format: ExportFormatSchema,
   includeToc: z.boolean(),
@@ -50,8 +74,31 @@ export const ExportOptionsSchema = z.object({
   chapterTitleTemplate: z.string().min(1),
   lineBreakStyle: LineBreakStyleSchema,
   fontFamily: z.string().min(1),
+  fontSizePt: z.number().min(8).max(18),
+  lineHeight: z.number().min(1.2).max(2.5),
+  bodyFontFamily: z.string().min(1),
+  headingFontFamily: z.string().min(1),
+  tocDepth: TocDepthSchema,
+  pageNumberPosition: PageNumberPositionSchema,
+  appendixSections: AppendixSectionsSchema,
 });
 export type ExportOptions = z.infer<typeof ExportOptionsSchema>;
+
+export const DEFAULT_APPENDIX_SECTIONS: AppendixSections = {
+  wordCount: true,
+  chapterBreakdown: true,
+  characterMentions: true,
+};
+
+export const DEFAULT_TYPOGRAPHY_OPTIONS: TypographyOptions = {
+  fontSizePt: 11,
+  lineHeight: 1.85,
+  bodyFontFamily: 'Noto Serif CJK SC, Source Han Serif SC, Songti SC, SimSun',
+  headingFontFamily: "Noto Sans CJK SC, Microsoft YaHei, sans-serif",
+  tocDepth: "scene",
+  pageNumberPosition: "bottom-center",
+  appendixSections: DEFAULT_APPENDIX_SECTIONS,
+};
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   format: "markdown",
@@ -63,6 +110,7 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   chapterTitleTemplate: "{act}/{sequence}/{scene}",
   lineBreakStyle: "strict",
   fontFamily: "Noto Sans CJK SC, Microsoft YaHei, sans-serif",
+  ...DEFAULT_TYPOGRAPHY_OPTIONS,
 };
 
 export const CJK_EAST_ASIA_FONT_NAME = "Noto Sans CJK SC";
@@ -73,6 +121,27 @@ export function parseExportOptions(input: unknown): ExportOptions {
 
 export function resolveExportOptions(input: Partial<ExportOptions>): ExportOptions {
   return parseExportOptions({ ...DEFAULT_EXPORT_OPTIONS, ...input });
+}
+
+/** 平铺附录开关与嵌套排版选项都可能来自旧调用点，嵌套优先。 */
+export function resolveTypographyOptions(input: Partial<ExportOptions> & {
+  typography?: Partial<TypographyOptions>;
+}): TypographyOptions {
+  const flat: Partial<TypographyOptions> = {
+    fontSizePt: input.fontSizePt,
+    lineHeight: input.lineHeight,
+    bodyFontFamily: input.bodyFontFamily,
+    headingFontFamily: input.headingFontFamily,
+    tocDepth: input.tocDepth,
+    pageNumberPosition: input.pageNumberPosition,
+    appendixSections: input.appendixSections,
+  };
+  const merged: Partial<TypographyOptions> = {
+    ...DEFAULT_TYPOGRAPHY_OPTIONS,
+    ...Object.fromEntries(Object.entries(flat).filter(([, value]) => value !== undefined)),
+    ...(input.typography ?? {}),
+  };
+  return TypographyOptionsSchema.parse(merged);
 }
 
 export const EXPORT_CHINESE_PUNCTUATION = /[，。！？；：、（）【】《》“”‘’]/;

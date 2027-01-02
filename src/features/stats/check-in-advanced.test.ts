@@ -3,12 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   CheckInAdvancedDisplay,
+  CheckInMilestonesDisplay,
   CheckInMilestonesPanel,
+  CheckInStreakDisplay,
   CheckInStreakPanel,
+  YearHeatmapDisplay,
   YearHeatmapPanel,
 } from './check-in-advanced';
 import {
   computeCheckInMilestones,
+  computeStreakDays,
+  computeYearHeatmapData,
   DEFAULT_CHECK_IN_MILESTONES,
   getHeatmapLevel,
   type DailyWritingRecord,
@@ -102,5 +107,60 @@ describe('F10.2 只读展示组件', () => {
     );
     expect(yearHtml).toContain('2028 年写作热力图');
     expect(yearHtml).toContain('data-date="2028-12-31"');
+  });
+});
+
+describe('F10.2 连续打卡/热力图/里程碑纯展示基元', () => {
+  const records = makeRecords(4, 7, 600);
+  const todayForStats = new Date(2027, 0, 10);
+
+  it('基元组件只接收已计算数值，与汇总展示一致且不回写真源', () => {
+    const streakHtml = renderToStaticMarkup(
+      createElement(CheckInStreakDisplay, {
+        streakDays: computeStreakDays(records, todayForStats),
+        activeDays: 7,
+        goalReachedDays: 7,
+        dailyGoalWords: 500,
+      }),
+    );
+    const heatmapData = computeYearHeatmapData(records, 2027);
+    const heatmapHtml = renderToStaticMarkup(
+      createElement(YearHeatmapDisplay, {
+        year: 2027,
+        cells: heatmapData.cells,
+        activeDays: heatmapData.activeDays,
+        totalWords: heatmapData.totalWords,
+      }),
+    );
+    const summary = computeCheckInMilestones(records, todayForStats);
+    const milestoneHtml = renderToStaticMarkup(
+      createElement(CheckInMilestonesDisplay, {
+        milestones: summary.milestones,
+        streakDays: summary.streakDays,
+      }),
+    );
+    expect(streakHtml).toContain('7 天');
+    expect(heatmapHtml).toContain('data-date="2027-01-04"');
+    expect(milestoneHtml).toContain('已达成 · 2027年1月4日');
+    expect(streakHtml + heatmapHtml + milestoneHtml).not.toContain('<button');
+    expect(streakHtml + heatmapHtml + milestoneHtml).not.toContain('<input');
+  });
+
+  it('紧凑模式各面板只渲染对应分区', () => {
+    const streakHtml = renderToStaticMarkup(
+      createElement(CheckInStreakPanel, { dailyRecords: records, dailyGoalWords: 500, today: todayForStats, compact: true }),
+    );
+    const heatmapHtml = renderToStaticMarkup(
+      createElement(YearHeatmapPanel, { dailyRecords: records, dailyGoalWords: 500, today: todayForStats, year: 2027, compact: true }),
+    );
+    const milestoneHtml = renderToStaticMarkup(
+      createElement(CheckInMilestonesPanel, { dailyRecords: records, dailyGoalWords: 500, today: todayForStats, compact: true }),
+    );
+    expect(streakHtml).toContain('连续打卡');
+    expect(streakHtml).not.toContain('写作热力图');
+    expect(heatmapHtml).toContain('2027 年写作热力图');
+    expect(heatmapHtml).not.toContain('打卡里程碑');
+    expect(milestoneHtml).toContain('里程碑（已达成 2/4）');
+    expect(milestoneHtml).not.toContain('连续打卡');
   });
 });

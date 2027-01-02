@@ -14,6 +14,7 @@ import {
   createPairedBackspaceKeymap,
   createScreenplayFormatExtension,
   findEscTransitionsInPreset,
+  SceneSaveQueue,
   type EditorAppearanceSettings,
   type MentionEntry,
   type SceneEditorHandle,
@@ -233,6 +234,15 @@ export function EditorPanel({
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const editorHandleRef = useRef<SceneEditorHandle | null>(null);
   const onSceneTextChangeRef = useRef(onSceneTextChange);
+  // 切场景销毁时的待写回文本一律经此队列串行落盘，避免与下一次场景的保存并发竞争。
+  const pendingSceneSaveQueueRef = useRef<SceneSaveQueue | null>(null);
+  if (pendingSceneSaveQueueRef.current === null) {
+    pendingSceneSaveQueueRef.current = new SceneSaveQueue({
+      saveSceneText: (pendingSceneId, pendingText) => {
+        onSceneTextChangeRef.current(pendingSceneId, pendingText);
+      },
+    });
+  }
   // 构建 EditorView 时一次性锁定场景身份与初始文本，避免后续切场景读陈旧 ref。
   const initialSceneSnapshotRef = useRef({ sceneId, sceneText, formatPreset, writingMode, mentionEntries });
   const formattingCompartmentRef = useRef(new Compartment());
@@ -318,9 +328,10 @@ export function EditorPanel({
       editorHandleRef.current = null;
       const pendingSceneText = handle.destroy();
       if (pendingSceneText !== null) {
-        const pendingSceneId = initialSnapshot.sceneId;
-        pendingSceneText.flush().then(() => {
-          onSceneTextChangeRef.current(pendingSceneId, pendingSceneText.sceneText);
+        const pendingSceneId = initialSnapshot.sceneId ?? '';
+        void pendingSceneSaveQueueRef.current?.enqueue({
+          sceneId: pendingSceneId,
+          sceneText: pendingSceneText.sceneText,
         }).catch(() => {});
       }
     };

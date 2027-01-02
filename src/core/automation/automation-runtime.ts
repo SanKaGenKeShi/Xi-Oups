@@ -6,10 +6,8 @@ import {
   type AutonomousTask,
 } from "./autonomy-policy";
 import {
-  AutomationEventTypeSchema,
   buildAutomationIdempotencyKey,
   validateAutomationRule,
-  type AutomationEventType,
   type AutomationRule as ConfiguredAutomationRule,
 } from "../ai/automation-rule";
 import {
@@ -24,10 +22,12 @@ import {
   type RuleState,
 } from "./rule-state-machine";
 import {
+  BatchAutomationEventTypeSchema,
   evaluateEventTriggerRuntime,
   type AutomationActionCandidate,
   type AutomationSkipRecord,
   type AutomationWriteGate,
+  type BatchAutomationEventType,
 } from "./event-trigger-runtime";
 
 export type AutonomyGateDecision = "allow" | "deny";
@@ -56,7 +56,7 @@ export type AutomationTriggerState = z.infer<typeof AutomationTriggerStateSchema
 export const AutomationTriggerRequestSchema = z.object({
   eventId: z.string().min(1),
   projectId: z.string().min(1),
-  eventType: AutomationEventTypeSchema,
+  eventType: BatchAutomationEventTypeSchema,
   occurredAtMs: z.number().int().nonnegative(),
   nowMs: z.number().int().nonnegative(),
   autonomyLevel: z.enum(["L0", "L1", "L2", "L3", "L4"]),
@@ -165,7 +165,7 @@ export function evaluateAutomationTrigger(
   const eventInput = {
     eventId: parsedRequest.eventId,
     projectId: parsedRequest.projectId,
-    eventType: parsedRequest.eventType as AutomationEventType,
+    eventType: parsedRequest.eventType as BatchAutomationEventType,
     occurredAtMs: parsedRequest.occurredAtMs,
     nowMs: parsedRequest.nowMs,
     autonomyLevel: parsedRequest.autonomyLevel as AutonomyLevel,

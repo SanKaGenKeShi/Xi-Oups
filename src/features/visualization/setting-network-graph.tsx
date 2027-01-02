@@ -102,7 +102,7 @@ export const buildSettingNetworkLayout = createDerivationCache(
       if (!visibleIds.has(reference.sourceEntityId) || !visibleIds.has(reference.targetEntityId)) {
         continue;
       }
-      const pairKey = `${reference.sourceEntityId}\u0000${reference.targetEntityId}`;
+      const pairKey = `${reference.sourceEntityId}\u0000${reference.relationLabel}\u0000${reference.targetEntityId}`;
       if (seenPairs.has(pairKey)) {
         truncatedEdges += 1;
         continue;

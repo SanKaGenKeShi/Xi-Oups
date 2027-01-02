@@ -20,3 +20,17 @@ export type {
   ResolvedTick,
   AnchorCycle,
 } from "./story-time-key";
+
+export {
+  DualAxisEventInputSchema,
+  DualAxisEventEvaluationSchema,
+  DualAxisTimelineEvaluationSchema,
+  evaluateDualAxisTimeline,
+  compareDualAxisEvents,
+} from "./dual-axis-timeline";
+export type {
+  DualAxisEventInput,
+  DualAxisEventEvaluation,
+  DualAxisTimelineEvaluation,
+  DualAxisTimelineSourceInput,
+} from "./dual-axis-timeline";

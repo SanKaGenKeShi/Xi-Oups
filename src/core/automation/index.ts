@@ -40,8 +40,43 @@ export type {
 } from "./autonomy-runtime";
 
 export {
+  BatchAutomationEventTypeSchema,
   evaluateEventTriggerRuntime,
+  isBatchAutomationEventType,
+  resolveStoredTriggerEventType,
 } from "./event-trigger-runtime";
+export type {
+  BatchAutomationEventType,
+  EventTriggerEventType,
+} from "./event-trigger-runtime";
+
+export {
+  AutomationSeveritySchema,
+  AUTOMATION_ACTIONS,
+  BATCH_EVENT_LABELS,
+  BatchAutomationRuleSchema,
+  describeBatchAutomationRule,
+  parseBatchAutomationRule,
+  toStoredAutomationRule,
+} from "./batch-automation-rules";
+export type {
+  AutomationSeverity,
+  BatchAutomationRule,
+} from "./batch-automation-rules";
+
+export {
+  AUTOMATION_REVIEW_CATEGORIES,
+  AUTOMATION_REVIEW_SEVERITIES,
+  buildAutomationReviewQueueItems,
+  compareAutomationReviewSeverity,
+  describeAutomationWriteGateCategory,
+  groupAutomationReviewQueueItems,
+} from "./batch-review-queue";
+export type {
+  AutomationReviewCategory,
+  AutomationReviewQueueItem,
+  AutomationReviewSeverity,
+} from "./batch-review-queue";
 export type {
   EventTriggerInput,
   AutomationActionCandidate,

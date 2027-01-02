@@ -1278,8 +1278,8 @@ export function CharacterCardEditor({
         </section>
       )}
 
-      <section className="xi-character-section" aria-label="自由笔记">
-        <h4>自由笔记</h4>
+      <section className="xi-character-section" aria-label="自由笔记与情绪板">
+        <h4>自由笔记与情绪板</h4>
         <label>
           笔记
           <textarea
@@ -1304,7 +1304,7 @@ export function CharacterCardEditor({
           }
         />
         <div className="xi-character-section__block">
-          <h5>参考图 URL</h5>
+          <h5>情绪板参考图</h5>
           <ul className="xi-character-tag-list">
             {card.freeNotes.referenceImages.map((imageUrl, index) => (
               <li key={`reference-${index}-${imageUrl}`}>
@@ -1323,7 +1323,7 @@ export function CharacterCardEditor({
                           ),
                         },
                       },
-                      summary: "移除参考图 URL",
+                      summary: "移除参考图引用",
                     })
                   }
                 >
@@ -1337,7 +1337,7 @@ export function CharacterCardEditor({
               type="text"
               value={referenceImageDraft}
               disabled={disabled}
-              placeholder="图片 URL 或项目内相对路径"
+              placeholder="项目内相对路径或 http(s) 链接，不读图片二进制"
               onChange={(event) => setReferenceImageDraft(event.target.value)}
             />
             <button
@@ -1358,7 +1358,7 @@ export function CharacterCardEditor({
                       ],
                     },
                   },
-                  summary: "新增参考图 URL",
+                  summary: "新增参考图引用",
                 });
                 setReferenceImageDraft("");
               }}
@@ -1366,6 +1366,11 @@ export function CharacterCardEditor({
               添加参考图
             </button>
           </div>
+          {referenceImageDraft.trim().length > 0 && !isValidReferenceImageUrl(referenceImageDraft) && (
+            <p className="xi-character-hint" role="status">
+              参考图需为 http(s) 链接或项目内相对路径，禁止越界路径
+            </p>
+          )}
         </div>
         <div className="xi-character-section__block">
           <h5>配色板</h5>
@@ -1430,6 +1435,11 @@ export function CharacterCardEditor({
               添加颜色
             </button>
           </div>
+          {colorPaletteDraft.trim().length > 0 && !isValidColorValue(colorPaletteDraft) && (
+            <p className="xi-character-hint" role="status">
+              配色需为 #RGB、#RRGGBB 或 #RRGGBBAA
+            </p>
+          )}
         </div>
       </section>
       <p className="xi-character-hint">

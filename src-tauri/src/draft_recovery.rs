@@ -44,10 +44,26 @@ pub fn evaluate_draft_recovery(
     }
 }
 
-fn read_current_hash(project_root: &Path, relative_path: &str) -> Option<String> {
+pub fn read_current_scene_hash(project_root: &Path, relative_path: &str) -> Option<String> {
     let resolved = files::resolve_scene_path(project_root, relative_path).ok()?;
     let body = fs::read_to_string(resolved).ok()?;
     Some(db::sha256_hex(body.as_bytes()))
+}
+
+/// 自动保存前核对磁盘正文哈希：与编辑器加载基线不同则阻断，防止静默覆写外部编辑。
+pub fn verify_scene_save_baseline(
+    project_root: &Path,
+    relative_path: &str,
+    expected_content_hash: &str,
+) -> Result<(), String> {
+    let current_hash = read_current_scene_hash(project_root, relative_path)
+        .ok_or_else(|| format!("scene source missing before autosave: {relative_path}"))?;
+    if current_hash != expected_content_hash {
+        return Err(format!(
+            "external scene modification detected before autosave: {relative_path}"
+        ));
+    }
+    Ok(())
 }
 
 pub fn collect_draft_recovery_candidates(
@@ -61,7 +77,7 @@ pub fn collect_draft_recovery_candidates(
             .map_err(|cause| cause.to_string())?;
         let current_hash = project_root
             .as_deref()
-            .and_then(|root| read_current_hash(root, &draft.scene_relative_path));
+            .and_then(|root| read_current_scene_hash(root, &draft.scene_relative_path));
         let status = evaluate_draft_recovery(&draft.content_hash, current_hash.as_deref());
         candidates.push(UncleanDraftRecoveryCandidate {
             project_id: draft.project_id,
@@ -139,6 +155,31 @@ mod tests {
         assert_eq!(modified[0].marker_hash, marker_hash);
 
         crate::commands::set_test_projects_root_override(None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verify_scene_save_baseline_blocks_external_overwrite_and_missing_source() {
+        let root = std::env::temp_dir().join(format!(
+            "xiopus-save-baseline-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        let project_directory = root.join("长夜作品");
+        let relative_path = "scenes/0001-沈砚·初遇.md";
+        let original = "沈砚推开门，林清抬起头。";
+        fs::create_dir_all(project_directory.join("scenes")).unwrap();
+        files::write_scene_text(&project_directory, relative_path, original).unwrap();
+        let baseline = db::sha256_hex(original.as_bytes());
+
+        assert!(verify_scene_save_baseline(&project_directory, relative_path, &baseline).is_ok());
+        assert!(verify_scene_save_baseline(&project_directory, "../escape.md", &baseline).is_err());
+
+        files::write_scene_text(&project_directory, relative_path, "外部编辑器抢先写入").unwrap();
+        assert!(verify_scene_save_baseline(&project_directory, relative_path, &baseline).is_err());
+
+        fs::remove_file(project_directory.join(relative_path)).unwrap();
+        assert!(verify_scene_save_baseline(&project_directory, relative_path, &baseline).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

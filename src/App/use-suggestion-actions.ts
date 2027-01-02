@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { markSnapshotBeforeAcceptance, SuggestionBlockSchema, type PartialAcceptance, type SuggestionBlock } from '../core/diff/suggestion-block';
-import { ExtractionResultSchema, mapExtractionResultsToPendingQueue } from '../core/ai/card-extraction-queue';
+import { validateExtractionResultsForQueue } from '../core/ai/extraction-queue-validation';
 import { formatSummarySuggestions, parseSummaryModelOutputs } from '../core/ai/summary-suggestions';
 import { buildSummaryRequest } from './use-ai-generation';
 import type { ReviewQueueItem } from '../features/interaction/review-queue';
@@ -65,23 +65,9 @@ export function useSuggestionActions(deps: SuggestionActionsDeps) {
     });
   }, [activeSceneId, activeSceneText]);
 
-  const handleModelSuggestionOutput = useCallback((slotId: string, rawOutput: string) => {
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawOutput);
-    } catch {
-      const suggestion = createSuggestionBlockFromDraft(rawOutput);
-      if (suggestion === null) {
-        setAiErrorText(`${slotId} 输出为空或未选择场景，未生成建议块`);
-        return;
-      }
-      setActiveSuggestion(suggestion);
-      setDraftSuggestion(suggestion);
-      setSlotStatusText(`任务槽位 ${slotId} 普通文本输出已转为待审阅建议块，未改动正文真源`);
-      return;
-    }
+  const handleModelSuggestionOutput = useCallback((slotId: string, rawOutput: string, summaryOperationId?: string) => {
     if (slotId === 'summary-extraction') {
-      const summaryRequest = buildSummaryRequest(uuidv7(), activeSceneId, selectedNode, activeSceneText, characterCards.map((card) => card.canonicalName), selectedPresetName);
+      const summaryRequest = buildSummaryRequest(summaryOperationId ?? uuidv7(), activeSceneId, selectedNode, activeSceneText, characterCards.map((card) => card.canonicalName), selectedPresetName);
       if (summaryRequest === null) {
         setAiErrorText('未选择场景，无法构造摘要建议');
         return;
@@ -99,13 +85,27 @@ export function useSuggestionActions(deps: SuggestionActionsDeps) {
       setSlotStatusText(`摘要建议 ${bundle.candidates.length} 条已入待确认队列，未改动正文真源`);
       return;
     }
-    if (slotId === 'card-fact-extraction') {
-      const parsedResult = ExtractionResultSchema.safeParse(parsedJson);
-      if (!parsedResult.success) {
-        setAiErrorText('卡片抽取输出未通过 schema 校验，未入队');
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawOutput);
+    } catch {
+      const suggestion = createSuggestionBlockFromDraft(rawOutput);
+      if (suggestion === null) {
+        setAiErrorText(`${slotId} 输出为空或未选择场景，未生成建议块`);
         return;
       }
-      const mapping = mapExtractionResultsToPendingQueue(parsedResult.data);
+      setActiveSuggestion(suggestion);
+      setDraftSuggestion(suggestion);
+      setSlotStatusText(`任务槽位 ${slotId} 普通文本输出已转为待审阅建议块，未改动正文真源`);
+      return;
+    }
+    if (slotId === 'card-fact-extraction') {
+      const validation = validateExtractionResultsForQueue(parsedJson);
+      if (!validation.accepted || validation.mapping === null) {
+        setAiErrorText(`卡片抽取输出未通过校验，未入队：${validation.reason ?? validation.reasonCode ?? '未知原因'}`);
+        return;
+      }
+      const mapping = validation.mapping;
       const queuedItems: ReviewQueueItem[] = [];
       const rejectedReasons: string[] = mapping.rejectedClaims.map((claim) => `${claim.claimId}：${claim.reason}`);
       for (const entry of mapping.pendingEntries) {

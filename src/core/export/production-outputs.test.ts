@@ -6,6 +6,7 @@ import {
   buildCallSheetPrintPreview,
   buildDialogueStats,
   buildSceneList,
+  buildStoryboardPrintPreview,
   formatNodeStatusLabel,
 } from "./production-outputs";
 import { PRINT_COMMAND_NAME, PRINT_MARGIN_MM, PRINT_PAPER_SIZE } from "./pdf-print-flow";
@@ -148,5 +149,23 @@ describe("F6.6 制片输出", () => {
     expect(preview.callContract.outputExtension).toBe(".pdf");
     expect(preview.callContract.outputProducedByCore).toBe(false);
     expect(preview.callContract.printApiAvailableInFrontend).toBe(false);
+    expect(preview.callContract.platformCommandName).toBe("print_printable_html");
+  });
+
+  it("分镜表同时生成 CSV 与 A4 标准打印载荷，中文 2 字人名与中文路径不丢字", () => {
+    const preview = buildStoryboardPrintPreview(manuscript, preset, {
+      title: "长夜录·沈砚",
+      includePageNumbers: true,
+      pageNumberPosition: "bottom-right",
+    });
+    expect(preview.csv).toContain("沈砚");
+    expect(preview.rows.length).toBeGreaterThan(1);
+    expect(preview.html).toContain('<table class="xiopus-storyboard-table">');
+    expect(preview.html).toContain("沈砚");
+    expect(preview.html).toContain("@bottom-right");
+    expect(preview.html).not.toContain("<script");
+    expect(preview.callContract.htmlDocument).toBe(preview.html);
+    expect(preview.callContract.platformCommandName).toBe("print_printable_html");
+    expect(preview.callContract.outputProducedByCore).toBe(false);
   });
 });

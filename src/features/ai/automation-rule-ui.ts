@@ -4,6 +4,10 @@ import {
   type AutomationRule,
 } from '../../core/ai/automation-rule';
 import type { AutonomyLevel } from '../../core/automation/autonomy-policy';
+import {
+  toStoredAutomationRule,
+  type BatchAutomationRule,
+} from '../../core/automation/batch-automation-rules';
 
 export interface AutomationRuleValidationView {
   readonly valid: boolean;
@@ -40,4 +44,19 @@ export function canEnableAutomationRule(
   currentLevel: AutonomyLevel,
 ): boolean {
   return rule.enabled && inspectAutomationRule(rule, currentLevel).valid;
+}
+
+/** 批量规则以独立严重级别审阅，仍由 stored 规则校验档位；绝不产出写真源执行许可。 */
+export function inspectBatchAutomationRule(
+  rule: BatchAutomationRule,
+  currentLevel: AutonomyLevel,
+): AutomationRuleValidationView {
+  return inspectAutomationRule(toStoredAutomationRule(rule), currentLevel);
+}
+
+export function canEnableBatchAutomationRule(
+  rule: BatchAutomationRule,
+  currentLevel: AutonomyLevel,
+): boolean {
+  return rule.enabled && inspectBatchAutomationRule(rule, currentLevel).valid;
 }

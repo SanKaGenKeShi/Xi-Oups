@@ -244,6 +244,7 @@ pub fn configure_connection(connection: &Connection) -> rusqlite::Result<()> {
 pub fn open_project_db(project_directory: &Path) -> rusqlite::Result<Connection> {
     let mut connection = open_connection(&project_directory.join(INDEX_FILE_NAME))?;
     apply_migrations(&mut connection)?;
+    crate::events::ensure_event_log_append_only_triggers(&mut connection)?;
     Ok(connection)
 }
 

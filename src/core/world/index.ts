@@ -93,3 +93,20 @@ export type {
   WorldRuleCategory,
   WorldRule,
 } from "./world-rules";
+
+export {
+  KnowledgeSubjectKindSchema,
+  KnowledgeAcquisitionEventSchema,
+  KnowledgeMentionEventSchema,
+  KnowledgeBoundaryIssueSchema,
+  evaluateKnowledgeTimeline,
+} from "./knowledge-timeline";
+export type {
+  KnowledgeSubjectKind,
+  KnowledgeAcquisitionEvent,
+  KnowledgeMentionEvent,
+  KnowledgeBoundaryIssue,
+  KnowledgeTimelineSourceInput,
+  KnowledgeTimelineEvaluation,
+  KnowledgeTimelineQuery,
+} from "./knowledge-timeline";

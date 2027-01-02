@@ -59,6 +59,12 @@ export interface UndoEntry {
   readonly afterText: string;
 }
 
+export interface SnapshotRetentionPolicyState {
+  readonly maxCountPerScene: number;
+  readonly retainDays: number;
+  readonly keepLocked: boolean;
+}
+
 export interface CardBundle {
   readonly characterCards: readonly CharacterCard[];
   readonly stateEvents: StateEventStream;

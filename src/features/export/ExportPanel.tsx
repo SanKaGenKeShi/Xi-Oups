@@ -2,8 +2,11 @@ import { useState } from 'react';
 import {
   WEB_NOVEL_PLATFORM_PROFILES,
   splitManuscriptForWebNovel,
+  type AppendixSections,
   type ExportManuscript,
   type LineBreakStyle,
+  type PageNumberPosition,
+  type TocDepth,
   type WebNovelPlatform,
   type WebNovelSplitOptions,
   type WebNovelSplitResult,
@@ -37,6 +40,24 @@ export const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
   { id: 'storyboard-csv', label: '分镜表 CSV', category: 'screenplay' },
 ];
 
+export const EXPORT_TOC_DEPTH_OPTIONS: ReadonlyArray<{ id: TocDepth; label: string }> = [
+  { id: 'volume', label: '仅卷' },
+  { id: 'chapter', label: '卷与章' },
+  { id: 'scene', label: '卷、章与场景' },
+];
+
+export const EXPORT_PAGE_NUMBER_POSITION_OPTIONS: ReadonlyArray<{ id: PageNumberPosition; label: string }> = [
+  { id: 'bottom-center', label: '页脚居中' },
+  { id: 'bottom-right', label: '页脚右侧' },
+  { id: 'top-right', label: '页眉右侧' },
+];
+
+export const DEFAULT_APPENDIX_SECTION_FLAGS: AppendixSections = {
+  wordCount: true,
+  chapterBreakdown: true,
+  characterMentions: true,
+};
+
 export interface ExportLayoutOptions {
   readonly includeToc: boolean;
   readonly includePageNumbers: boolean;
@@ -45,6 +66,13 @@ export interface ExportLayoutOptions {
   readonly lineBreakStyle: LineBreakStyle;
   readonly fontFamily?: string;
   readonly chapterTitleTemplate?: string;
+  readonly fontSizePt?: number;
+  readonly lineHeight?: number;
+  readonly bodyFontFamily?: string;
+  readonly headingFontFamily?: string;
+  readonly tocDepth?: TocDepth;
+  readonly pageNumberPosition?: PageNumberPosition;
+  readonly appendixSections?: AppendixSections;
 }
 
 export const DEFAULT_EXPORT_LAYOUT_OPTIONS: ExportLayoutOptions = {
@@ -55,6 +83,13 @@ export const DEFAULT_EXPORT_LAYOUT_OPTIONS: ExportLayoutOptions = {
   lineBreakStyle: 'strict',
   fontFamily: 'Noto Sans CJK SC, Microsoft YaHei, sans-serif',
   chapterTitleTemplate: '{act}/{sequence}/{scene}',
+  fontSizePt: 11,
+  lineHeight: 1.85,
+  bodyFontFamily: 'Noto Serif CJK SC, Source Han Serif SC, Songti SC, SimSun',
+  headingFontFamily: 'Noto Sans CJK SC, Microsoft YaHei, sans-serif',
+  tocDepth: 'scene',
+  pageNumberPosition: 'bottom-center',
+  appendixSections: DEFAULT_APPENDIX_SECTION_FLAGS,
 };
 
 export interface WebNovelExportOptions {
@@ -80,17 +115,18 @@ export interface ExportFormatSupport {
   readonly includePageNumbers: boolean;
   readonly includeAppendix: boolean;
   readonly fontFamily: boolean;
+  readonly typography: boolean;
 }
 
 const FORMAT_SUPPORT: Readonly<Record<ExportFormatId, ExportFormatSupport>> = {
-  txt: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false },
-  markdown: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false },
-  docx: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true },
-  epub: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true },
-  pdf: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true },
-  fountain: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false },
-  fdx: { includeToc: true, includePageNumbers: false, includeAppendix: false, fontFamily: false },
-  'storyboard-csv': { includeToc: false, includePageNumbers: false, includeAppendix: false, fontFamily: false },
+  txt: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false, typography: false },
+  markdown: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false, typography: false },
+  docx: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true, typography: true },
+  epub: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true, typography: true },
+  pdf: { includeToc: true, includePageNumbers: true, includeAppendix: true, fontFamily: true, typography: true },
+  fountain: { includeToc: true, includePageNumbers: false, includeAppendix: true, fontFamily: false, typography: false },
+  fdx: { includeToc: true, includePageNumbers: false, includeAppendix: false, fontFamily: false, typography: false },
+  'storyboard-csv': { includeToc: false, includePageNumbers: false, includeAppendix: false, fontFamily: false, typography: false },
 };
 
 /** 排版选项只暴露当前格式渲染器真正消费的项，避免开关看似生效却未进入内容。 */
@@ -104,6 +140,13 @@ export function describeFormatSupport(
   if (support.includePageNumbers && options.includePageNumbers) activeOptions.push('页码');
   if (support.includeAppendix && options.includeAppendix) activeOptions.push('附录');
   if (support.fontFamily && options.fontFamily !== undefined) activeOptions.push('字体排版');
+  if (support.typography) {
+    if (options.fontSizePt !== undefined) activeOptions.push('字号');
+    if (options.lineHeight !== undefined) activeOptions.push('行距');
+    if (options.tocDepth !== undefined) activeOptions.push('目录层级');
+    if (options.pageNumberPosition !== undefined) activeOptions.push('页码位置');
+    if (options.appendixSections !== undefined) activeOptions.push('附录分区');
+  }
   return activeOptions;
 }
 
@@ -330,6 +373,126 @@ export function ExportPanel({
             value={layoutOptions.chapterTitleTemplate ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.chapterTitleTemplate ?? ''}
             onChange={(event) => updateLayout({ chapterTitleTemplate: event.target.value })}
           />
+          <label htmlFor="xi-export-toc-depth">目录层级</label>
+          <select
+            id="xi-export-toc-depth"
+            className="xi-feature-select"
+            disabled={!support.includeToc}
+            value={layoutOptions.tocDepth ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.tocDepth ?? 'scene'}
+            onChange={(event) => updateLayout({ tocDepth: event.target.value as TocDepth })}
+          >
+            {EXPORT_TOC_DEPTH_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          <label htmlFor="xi-export-page-number-position">页码位置</label>
+          <select
+            id="xi-export-page-number-position"
+            className="xi-feature-select"
+            disabled={!support.includePageNumbers}
+            value={layoutOptions.pageNumberPosition ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.pageNumberPosition ?? 'bottom-center'}
+            onChange={(event) => updateLayout({ pageNumberPosition: event.target.value as PageNumberPosition })}
+          >
+            {EXPORT_PAGE_NUMBER_POSITION_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>{option.label}</option>
+            ))}
+          </select>
+          <label htmlFor="xi-export-font-size">正文字号（磅）</label>
+          <input
+            id="xi-export-font-size"
+            className="xi-feature-input xi-numeric"
+            type="number"
+            min={8}
+            max={18}
+            step={0.5}
+            disabled={!support.typography}
+            value={layoutOptions.fontSizePt ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.fontSizePt ?? 11}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isFinite(parsed) && parsed >= 8 && parsed <= 18) {
+                updateLayout({ fontSizePt: parsed });
+              }
+            }}
+          />
+          <label htmlFor="xi-export-line-height">行距倍数</label>
+          <input
+            id="xi-export-line-height"
+            className="xi-feature-input xi-numeric"
+            type="number"
+            min={1.2}
+            max={2.5}
+            step={0.05}
+            disabled={!support.typography}
+            value={layoutOptions.lineHeight ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.lineHeight ?? 1.85}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isFinite(parsed) && parsed >= 1.2 && parsed <= 2.5) {
+                updateLayout({ lineHeight: parsed });
+              }
+            }}
+          />
+          <label htmlFor="xi-export-body-font">正文字体</label>
+          <input
+            id="xi-export-body-font"
+            className="xi-feature-input"
+            type="text"
+            disabled={!support.typography}
+            value={layoutOptions.bodyFontFamily ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.bodyFontFamily ?? ''}
+            onChange={(event) => updateLayout({ bodyFontFamily: event.target.value })}
+          />
+          <label htmlFor="xi-export-heading-font">标题字体</label>
+          <input
+            id="xi-export-heading-font"
+            className="xi-feature-input"
+            type="text"
+            disabled={!support.typography}
+            value={layoutOptions.headingFontFamily ?? DEFAULT_EXPORT_LAYOUT_OPTIONS.headingFontFamily ?? ''}
+            onChange={(event) => updateLayout({ headingFontFamily: event.target.value })}
+          />
+        </div>
+        <div className="xi-feature-toolbar" aria-label="附录分区选项">
+          <label>
+            <input
+              type="checkbox"
+              disabled={!support.includeAppendix}
+              checked={(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS).wordCount}
+              onChange={(event) => updateLayout({
+                appendixSections: {
+                  ...(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS),
+                  wordCount: event.target.checked,
+                },
+              })}
+            />
+            附录含总字数
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              disabled={!support.includeAppendix}
+              checked={(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS).chapterBreakdown}
+              onChange={(event) => updateLayout({
+                appendixSections: {
+                  ...(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS),
+                  chapterBreakdown: event.target.checked,
+                },
+              })}
+            />
+            附录含分卷分章字数
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              disabled={!support.includeAppendix}
+              checked={(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS).characterMentions}
+              onChange={(event) => updateLayout({
+                appendixSections: {
+                  ...(layoutOptions.appendixSections ?? DEFAULT_APPENDIX_SECTION_FLAGS),
+                  characterMentions: event.target.checked,
+                },
+              })}
+            />
+            附录含人物提及次数
+          </label>
         </div>
         <p className="xi-feature-section__hint">
           {activeLayoutLabels.length > 0

@@ -4,7 +4,7 @@ import {
   validateIncrementalFact,
   type IncrementalFact,
   type RejectionReasonCode,
-} from "../consistency";
+} from "../consistency/incremental-fact-validator";
 import { NarrativeOrderSchema, StoryTimeKeySchema } from "../storytime";
 
 const StableIdSchema = z.uuidv7();
@@ -173,4 +173,111 @@ export function buildIncrementalFactFromProposal(
     claim: proposalClaimText(proposal),
     narrativeAnchor: proposalAnchor(proposal),
   };
+}
+
+export const IncrementalFactProposalAggregateSchema = z.object({
+  proposals: z.array(IncrementalFactProposalSchema),
+  rejectedGeneralizations: z.array(
+    z.object({
+      claim: NonEmptyTextSchema,
+      reason: NonEmptyTextSchema,
+    }),
+  ),
+  duplicateCount: z.number().int().nonnegative(),
+  rejectedProposalCount: z.number().int().nonnegative(),
+  isSingleTransaction: z.literal(true),
+  canWriteSourceOfTruth: z.literal(false).prefault(false),
+});
+export type IncrementalFactProposalAggregate = z.infer<typeof IncrementalFactProposalAggregateSchema>;
+
+export interface IncrementalFactProposalAggregateInput {
+  sourceOperationId: string;
+  candidates: readonly unknown[];
+}
+
+interface RejectedGeneralization {
+  claim: string;
+  reason: string;
+}
+
+function proposalDedupKey(proposal: IncrementalFactProposal): string {
+  const anchor = proposal.narrativeAnchor;
+  const anchorPart = anchor === undefined ? "" : `${anchor.sceneId}:${anchor.narrativeOrder}`;
+  switch (proposal.kind) {
+    case "identity-addition":
+      return `identity:${proposal.characterId}:${proposal.field.trim()}:${proposal.proposedValue.trim()}`;
+    case "anchored-state-change":
+      return `state:${proposal.characterId}:${proposal.eventType}:${proposal.description.trim()}:${anchorPart}`;
+    case "card-contradiction":
+      return `contradiction:${proposal.characterId}:${proposal.cardFieldPath.trim()}:${proposal.cardValue.trim()}:${proposal.contradictingEvidence.trim()}:${anchorPart}`;
+  }
+}
+
+function buildClassifiedRejection(
+  candidate: unknown,
+  decision: Extract<ProposalValidationResult, { accepted: false }>,
+): RejectedGeneralization {
+  const claim =
+    typeof candidate === "object" && candidate !== null && "claim" in candidate && typeof candidate.claim === "string"
+      ? candidate.claim.trim()
+      : typeof candidate === "object" && candidate !== null && "proposedValue" in candidate && typeof candidate.proposedValue === "string"
+        ? candidate.proposedValue.trim()
+        : typeof candidate === "object" && candidate !== null && "description" in candidate && typeof candidate.description === "string"
+          ? candidate.description.trim()
+          : typeof candidate === "object" && candidate !== null && "contradictingEvidence" in candidate && typeof candidate.contradictingEvidence === "string"
+            ? candidate.contradictingEvidence.trim()
+            : decision.reason;
+  return { claim: claim.length > 0 ? claim : decision.reason, reason: decision.reason };
+}
+
+/**
+ * 聚合只保留三类合法增量事实，按语义键去重并记录被拒归纳；全部输出停在待确认，不写真源。
+ */
+export function aggregateIncrementalFactProposals(
+  input: IncrementalFactProposalAggregateInput,
+): IncrementalFactProposalAggregate {
+  StableIdSchema.parse(input.sourceOperationId);
+  const acceptedByKey = new Map<string, IncrementalFactProposal>();
+  const rejectedGeneralizations: RejectedGeneralization[] = [];
+  let duplicateCount = 0;
+  let rejectedProposalCount = 0;
+
+  for (const candidate of input.candidates) {
+    const decision = validateIncrementalFactProposal(candidate);
+    if (!decision.accepted) {
+      rejectedProposalCount += 1;
+      rejectedGeneralizations.push(buildClassifiedRejection(candidate, decision));
+      continue;
+    }
+    const dedupKey = proposalDedupKey(decision.proposal);
+    if (acceptedByKey.has(dedupKey)) {
+      duplicateCount += 1;
+      continue;
+    }
+    acceptedByKey.set(dedupKey, decision.proposal);
+  }
+
+  return IncrementalFactProposalAggregateSchema.parse({
+    proposals: [...acceptedByKey.values()],
+    rejectedGeneralizations,
+    duplicateCount,
+    rejectedProposalCount,
+    isSingleTransaction: true,
+    canWriteSourceOfTruth: false,
+  });
+}
+
+export function classifyIncrementalFactProposals(
+  proposals: readonly IncrementalFactProposal[],
+): Record<IncrementalFactProposalKind, IncrementalFactProposal[]> {
+  const classified: Record<IncrementalFactProposalKind, IncrementalFactProposal[]> = {
+    "identity-addition": [],
+    "anchored-state-change": [],
+    "card-contradiction": [],
+  };
+  for (const candidate of proposals) {
+    const parsed = IncrementalFactProposalSchema.parse(candidate);
+    classified[parsed.kind].push(parsed);
+  }
+  return classified;
 }

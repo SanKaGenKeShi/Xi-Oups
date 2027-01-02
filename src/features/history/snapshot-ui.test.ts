@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { recentCardSnapshotHashes, type CardSnapshotArchive } from './snapshot-ui';
+import {
+  DEFAULT_SNAPSHOT_RETENTION_POLICY,
+  normalizeCardManifestHash,
+  recentCardSnapshotHashes,
+  selectSnapshotsForRetention,
+  updateRetentionPolicyField,
+  type CardSnapshotArchive,
+} from './snapshot-ui';
 
 const OLDEST_HASH = 'a'.repeat(64);
 const MIDDLE_HASH = 'b'.repeat(64);
@@ -34,5 +41,41 @@ describe('F9.2 卡片快照归档列表', () => {
       MIDDLE_HASH,
     ]);
     expect(archives).toHaveLength(3);
+  });
+
+  it('归一化卡片回退清单哈希并拒绝非法值', () => {
+    expect(normalizeCardManifestHash(`  ${NEWEST_HASH}  `)).toBe(NEWEST_HASH.toLowerCase());
+    expect(normalizeCardManifestHash(INVALID_HASH)).toBeNull();
+    expect(normalizeCardManifestHash('abc')).toBeNull();
+  });
+
+  it('保留策略参数编辑限定边界并反映在待清理候选上', () => {
+    expect(updateRetentionPolicyField(DEFAULT_SNAPSHOT_RETENTION_POLICY, 'maxCountPerScene', '12')).toEqual({
+      ...DEFAULT_SNAPSHOT_RETENTION_POLICY,
+      maxCountPerScene: 12,
+    });
+    expect(updateRetentionPolicyField(DEFAULT_SNAPSHOT_RETENTION_POLICY, 'retainDays', '3650')).toEqual({
+      ...DEFAULT_SNAPSHOT_RETENTION_POLICY,
+      retainDays: 3650,
+    });
+    expect(updateRetentionPolicyField(DEFAULT_SNAPSHOT_RETENTION_POLICY, 'maxCountPerScene', '0')).toBeNull();
+    expect(updateRetentionPolicyField(DEFAULT_SNAPSHOT_RETENTION_POLICY, 'retainDays', '3651')).toBeNull();
+    expect(updateRetentionPolicyField(DEFAULT_SNAPSHOT_RETENTION_POLICY, 'retainDays', '1.5')).toBeNull();
+
+    const snapshots = Array.from({ length: 4 }, (_, index) => ({
+      snapshotId: `snap-${index}`,
+      sceneId: 'scene-沈砚',
+      sceneTitle: '第一场',
+      label: null,
+      reason: 'manual' as const,
+      isLocked: false,
+      createdAt: `2027-01-0${index + 1}T10:00:00Z`,
+      version: index + 1,
+    }));
+    const strictPolicy = { ...DEFAULT_SNAPSHOT_RETENTION_POLICY, maxCountPerScene: 1 };
+    expect(selectSnapshotsForRetention(snapshots, strictPolicy, Date.parse('2027-01-10T10:00:00Z')))
+      .toHaveLength(3);
+    expect(selectSnapshotsForRetention(snapshots, DEFAULT_SNAPSHOT_RETENTION_POLICY, Date.parse('2027-01-10T10:00:00Z')))
+      .toHaveLength(0);
   });
 });

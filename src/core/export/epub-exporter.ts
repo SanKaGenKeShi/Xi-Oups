@@ -1,6 +1,7 @@
 import { ZipReader, ZipWriter, Uint8ArrayReader, Uint8ArrayWriter, TextReader, TextWriter } from "@zip.js/zip.js";
 import type { FormatPreset } from "../manuscript";
-import { buildAppendixLines, computeExportWordCount, flattenExportEntries } from "./export-manuscript";
+import { buildDocumentLayoutPlan, type DocumentLayoutOptions } from "./document-layout";
+import { flattenExportEntries } from "./export-manuscript";
 import { CJK_EAST_ASIA_FONT_NAME, resolveExportOptions, type ExportManuscript, type ExportOptions } from "./export-options";
 import { escapeHtmlText } from "./html-exporter";
 
@@ -128,9 +129,10 @@ function buildContentOpf(
 export async function exportEpub(
   manuscript: ExportManuscript,
   preset: FormatPreset,
-  options: Partial<ExportOptions> = {},
+  options: Partial<ExportOptions> & DocumentLayoutOptions = {},
 ): Promise<Uint8Array> {
   const resolved: ExportOptions = resolveExportOptions({ ...options, format: "epub-html" });
+  const layout = buildDocumentLayoutPlan(manuscript, options);
   const entries = flattenExportEntries(manuscript, resolved.chapterTitleTemplate);
   const chapters: EpubChapterEntry[] = [];
   const styleHref = "style.css";
@@ -177,13 +179,12 @@ export async function exportEpub(
   }
   flushChapter();
 
-  if (resolved.includeAppendix) {
+  if (resolved.includeAppendix && layout.appendixLines.length > 0) {
     currentNumber += 1;
-    const appendixLines = buildAppendixLines(computeExportWordCount(manuscript));
     chapters.push({
       fileName: `chapter-${currentNumber}.xhtml`,
       title: "附录",
-      bodyHtml: appendixLines.map((line) => `<p>${escapeEpubXhtml(line)}</p>`).join("\n"),
+      bodyHtml: layout.appendixLines.map((line) => `<p>${escapeEpubXhtml(line)}</p>`).join("\n"),
     });
   }
 

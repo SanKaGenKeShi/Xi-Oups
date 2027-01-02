@@ -8,6 +8,9 @@ export {
   AddressContextCardSchema,
   AddressContextPromptInputSchema,
   buildAddressContextForPrompt,
+  AddressPromptAssemblyInputSchema,
+  AddressPromptAssemblyResultSchema,
+  assembleAddressFragmentsForAi,
 } from "./address-context";
 export type {
   AddressContextCharacter,
@@ -17,6 +20,8 @@ export type {
   AddressConstraintResult,
   AddressContextCard,
   AddressContextPromptInput,
+  AddressPromptAssemblyInput,
+  AddressPromptAssemblyResult,
 } from "./address-context";
 
 export {
@@ -135,6 +140,7 @@ export {
   invertUtf16Offsets,
   buildGlobalRenameUndoPlan,
   applyRenameToCharacterCard,
+  buildGlobalRenameSingleTransaction,
 } from "./global-rename";
 export type {
   RenameTargetKind,
@@ -146,12 +152,14 @@ export type {
   RenameCardInput,
   RenameRelationInput,
   RenameTagInput,
+  RenameAiContextInput,
   GlobalRenameInputs,
   GlobalRenameTextPair,
   GlobalRenameFieldRevert,
   GlobalRenameUndoPlan,
   GlobalRenameUndoInputs,
   RenamedCharacterCardResult,
+  GlobalRenameSingleTransactionPlan,
 } from "./global-rename";
 
 export {
@@ -164,6 +172,9 @@ export {
   IncrementalFactProposalBatchSchema,
   validateIncrementalFactProposal,
   buildIncrementalFactFromProposal,
+  IncrementalFactProposalAggregateSchema,
+  aggregateIncrementalFactProposals,
+  classifyIncrementalFactProposals,
 } from "./incremental-fact-proposals";
 export type {
   IncrementalFactProposalKind,
@@ -175,6 +186,8 @@ export type {
   IncrementalFactProposal,
   IncrementalFactProposalBatch,
   ProposalValidationResult,
+  IncrementalFactProposalAggregate,
+  IncrementalFactProposalAggregateInput,
 } from "./incremental-fact-proposals";
 
 export {

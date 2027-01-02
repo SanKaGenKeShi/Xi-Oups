@@ -177,7 +177,7 @@ fn clear_dirty_marker_safely(scene_relative_path: &str) {
 
 #[tauri::command]
 fn clear_dirty_marker(scene_relative_path: String) -> Result<bool, String> {
-    recovery::clear_scene_dirty(&app_data_directory(), &scene_relative_path)
+    recovery::clear_scene_dirty_for_app_data(&scene_relative_path)
         .map_err(|cause| cause.to_string())
 }
 
@@ -578,92 +578,22 @@ fn apply_snapshot_retention_policy(
     keep_locked: Option<bool>,
 ) -> Result<RetentionReportPayload, String> {
     let (mut connection, project_directory) = commands::open_project_by_id(&project_id)?;
-    let keep_locked = keep_locked.unwrap_or(true);
-    let retain_days = retain_days.unwrap_or(90);
-    let max_count_per_scene = max_count_per_scene.unwrap_or(20) as usize;
-    let now = chrono::Utc::now();
-    let mut statement = connection
-        .prepare(
-            "SELECT snapshot_id, scene_id, content_hash, is_locked, reason, created_at
-               FROM snapshots WHERE project_id = ?1
-              ORDER BY created_at DESC, rowid DESC",
-        )
-        .map_err(|cause| cause.to_string())?;
-    let rows = statement
-        .query_map([&project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)? != 0,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, String>(5)?,
-            ))
-        })
-        .map_err(|cause| cause.to_string())?;
-    let mut records = Vec::new();
-    for row in rows {
-        records.push(row.map_err(|cause| cause.to_string())?);
-    }
-    drop(statement);
-
-    let mut candidate_ids = std::collections::HashSet::new();
-    let mut content_hashes_by_id = std::collections::HashMap::new();
-    let age_limit = now - chrono::Duration::days(i64::from(retain_days));
-    let mut index_by_scene: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for (snapshot_id, scene_id, content_hash, is_locked, reason, created_at) in &records {
-        let kept_count = *index_by_scene.entry(scene_id.as_str()).or_insert(0);
-        if (keep_locked && *is_locked) || reason.as_deref() == Some("before_restore") {
-            index_by_scene.insert(scene_id.as_str(), kept_count + 1);
-            continue;
-        }
-        let is_expired = created_at
-            .parse::<chrono::DateTime<chrono::Utc>>()
-            .ok()
-            .is_some_and(|created| created < age_limit);
-        if kept_count >= max_count_per_scene || is_expired {
-            content_hashes_by_id.insert(snapshot_id.clone(), content_hash.clone());
-            candidate_ids.insert(snapshot_id.clone());
-        } else {
-            index_by_scene.insert(scene_id.as_str(), kept_count + 1);
-        }
-    }
-
-    let transaction = connection.transaction().map_err(|cause| cause.to_string())?;
-    let mut removed_ids = Vec::new();
-    for snapshot_id in &candidate_ids {
-        transaction
-            .execute(
-                "DELETE FROM snapshots WHERE project_id = ?1 AND snapshot_id = ?2",
-                [&project_id, snapshot_id],
-            )
-            .map_err(|cause| cause.to_string())?;
-        if let Some(content_hash) = content_hashes_by_id.get(snapshot_id) {
-            let remaining_references: i64 = transaction
-                .query_row(
-                    "SELECT COUNT(*) FROM snapshots WHERE content_hash = ?1",
-                    [content_hash],
-                    |row| row.get(0),
-                )
-                .map_err(|cause| cause.to_string())?;
-            if remaining_references == 0 {
-                let content_path = snapshot::snapshots_directory(&project_directory)
-                    .join(format!("{content_hash}.zst"));
-                if content_path.exists() {
-                    std::fs::remove_file(&content_path).map_err(|cause| cause.to_string())?;
-                }
-            }
-        }
-        removed_ids.push(snapshot_id.clone());
-    }
-    transaction.commit().map_err(|cause| cause.to_string())?;
-    let remaining: i64 = connection
-        .query_row("SELECT COUNT(*) FROM snapshots WHERE project_id = ?1", [&project_id], |row| row.get(0))
-        .map_err(|cause| cause.to_string())?;
+    let report = snapshot::apply_project_snapshot_retention_policy(
+        &mut connection,
+        &project_directory,
+        &project_id,
+        snapshot::ProjectRetentionParameters {
+            max_count_per_scene: max_count_per_scene.unwrap_or(20) as usize,
+            retain_days: retain_days.unwrap_or(90),
+            keep_locked: keep_locked.unwrap_or(true),
+        },
+        chrono::Utc::now(),
+    )
+    .map_err(|cause| cause.to_string())?;
     Ok(RetentionReportPayload {
-        removed_count: removed_ids.len(),
-        remaining_count: remaining as usize,
-        removed_snapshot_ids: removed_ids,
+        removed_count: report.removed_count,
+        remaining_count: report.remaining_count,
+        removed_snapshot_ids: report.removed_snapshot_ids,
     })
 }
 
@@ -720,7 +650,7 @@ fn restore_card_snapshot(
     let (_, project_directory) = commands::open_project_by_id(&project_id)?;
     let before_restore_manifest_hash = snapshot::archive_card_files_before_restore(&project_directory)
         .map_err(|cause| cause.to_string())?;
-    let restored = snapshot::restore_card_snapshot(&project_directory, &manifest_hash)
+    let restored = snapshot::restore_card_snapshot_with_event(&project_directory, &project_id, &manifest_hash)
         .map_err(|cause| cause.to_string())?;
     Ok(RestoreCardSnapshotPayload {
         manifest_hash: manifest_hash.to_ascii_lowercase(),

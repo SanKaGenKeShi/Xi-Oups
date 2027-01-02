@@ -2,14 +2,20 @@ export { StatsPanel } from './StatsPanel';
 export type { DailyWritingRecord, StatsPanelProps, WordCountBreakdown } from './StatsPanel';
 export {
   CheckInAdvancedDisplay,
+  CheckInMilestonesDisplay,
   CheckInMilestonesPanel,
+  CheckInStreakDisplay,
   CheckInStreakPanel,
+  YearHeatmapDisplay,
   YearHeatmapPanel,
 } from './check-in-advanced';
 export type {
   CheckInAdvancedDisplayProps,
+  CheckInMilestonesDisplayProps,
   CheckInMilestonesPanelProps,
+  CheckInStreakDisplayProps,
   CheckInStreakPanelProps,
+  YearHeatmapDisplayProps,
   YearHeatmapPanelProps,
 } from './check-in-advanced';
 export {

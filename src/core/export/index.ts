@@ -11,6 +11,16 @@ export {
 } from "./epub-exporter";
 
 export {
+  sanitizeFontStack,
+  buildPageNumberRule,
+  buildDocumentLayoutPlan,
+} from "./document-layout";
+export type {
+  DocumentLayoutOptions,
+  DocumentLayoutPlan,
+} from "./document-layout";
+
+export {
   countManuscriptWords,
   renderChapterTitleTemplate,
   makeExportAnchorId,
@@ -22,6 +32,8 @@ export {
 export type {
   ExportEntry,
   ExportWordCount,
+  TableOfContentsOptions,
+  AppendixSectionFlags,
 } from "./export-manuscript";
 
 export {
@@ -32,10 +44,17 @@ export {
   ExportFormatSchema,
   LineBreakStyleSchema,
   ExportOptionsSchema,
+  TocDepthSchema,
+  PageNumberPositionSchema,
+  AppendixSectionsSchema,
+  TypographyOptionsSchema,
+  DEFAULT_APPENDIX_SECTIONS,
+  DEFAULT_TYPOGRAPHY_OPTIONS,
   DEFAULT_EXPORT_OPTIONS,
   CJK_EAST_ASIA_FONT_NAME,
   parseExportOptions,
   resolveExportOptions,
+  resolveTypographyOptions,
   EXPORT_CHINESE_PUNCTUATION,
   EXPORT_NO_LINE_START_PUNCTUATION,
   EXPORT_NO_LINE_END_PUNCTUATION,
@@ -51,6 +70,10 @@ export type {
   ExportFormat,
   LineBreakStyle,
   ExportOptions,
+  TocDepth,
+  PageNumberPosition,
+  AppendixSections,
+  TypographyOptions,
 } from "./export-options";
 
 export {
@@ -129,6 +152,7 @@ export {
   buildDialogueStats,
   buildCallSheet,
   buildCallSheetPrintPreview,
+  buildStoryboardPrintPreview,
 } from "./production-outputs";
 export type {
   ProductionSceneMeta,
@@ -139,6 +163,7 @@ export type {
   DialogueStatsResult,
   CallSheetGroup,
   CallSheetResult,
+  StoryboardPrintPreview,
 } from "./production-outputs";
 
 export {

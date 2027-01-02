@@ -15,6 +15,7 @@ import {
   type RuleSeverity,
   type SceneTimelineEntry,
 } from "./rule-engine";
+import { RuleSettingSchema } from "./rule-settings";
 
 const REVIEW_SEVERITIES: readonly RuleSeverity[] = ["error", "warning", "info"];
 
@@ -97,6 +98,7 @@ export const ReviewBundleInputSchema = z.object({
   scenes: z.array(ReviewSceneTextSchema).default([]),
   cards: ReviewCardBundleSchema,
   policy: RulePolicySchema.optional(),
+  settings: z.array(RuleSettingSchema).optional(),
   currentNarrativeOrder: z.number().int().nonnegative().nullable().default(null),
   maxUnresolvedNarrativePositions: z.number().int().nonnegative().nullable().default(null),
   rules: z.custom<readonly ConsistencyRule[]>().optional(),
@@ -470,15 +472,25 @@ export function buildConsistencyCheckInput(bundle: ReviewBundleInput): Consisten
 export function buildReviewIssueSummary(
   bundle: ReviewBundleInput,
   policy: RulePolicy | undefined = (bundle as { policy?: RulePolicy }).policy,
+  settings: readonly import("./rule-settings").RuleSetting[] | undefined = (bundle as { settings?: readonly import("./rule-settings").RuleSetting[] }).settings,
 ): ReviewIssueSummary {
   const parsedPolicy = RulePolicySchema.parse(policy ?? {});
+  const effectivePolicy: RulePolicy = settings === undefined
+    ? parsedPolicy
+    : {
+        enabled: Object.fromEntries(settings.map((setting) => [setting.ruleId, setting.enabled])),
+        severityOverrides: Object.fromEntries(
+          settings.map((setting) => [setting.ruleId, setting.severity]),
+        ),
+        suppressedKeys: [...new Set([...parsedPolicy.suppressedKeys, ...settings.flatMap((setting) => setting.suppressedKeys)])],
+      };
   const rules = bundle.rules ?? [
     ...hardConsistencyRules,
     knowledgeBoundaryRule,
     ...foreshadowConsistencyRules,
   ];
   const checkInput = buildConsistencyCheckInput(bundle);
-  const issues = runConsistencyRules(rules, checkInput, parsedPolicy);
+  const issues = runConsistencyRules(rules, checkInput, effectivePolicy);
 
   const issuesBySeverity: Record<RuleSeverity, readonly ReviewIssue[]> = {
     error: issues.filter((issue) => issue.severity === "error"),
@@ -486,7 +498,7 @@ export function buildReviewIssueSummary(
     info: issues.filter((issue) => issue.severity === "info"),
   };
   const suppressionKeys = [
-    ...new Set([...parsedPolicy.suppressedKeys, ...issues.map((issue) => issue.suppressionKey)]),
+    ...new Set([...effectivePolicy.suppressedKeys, ...issues.map((issue) => issue.suppressionKey)]),
   ];
 
   return {

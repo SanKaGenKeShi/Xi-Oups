@@ -2,6 +2,30 @@ export { AiAssistantPanel } from './AiAssistantPanel';
 export type { AiAssistantPanelProps } from './AiAssistantPanel';
 export { AutomationRulePanel } from './AutomationRulePanel';
 export type { AutomationRulePanelProps } from './AutomationRulePanel';
+export { BatchAutomationRuleEditor } from './BatchAutomationRuleEditor';
+export type { BatchAutomationRuleEditorProps } from './BatchAutomationRuleEditor';
+export { BatchReviewCenterPanel } from './BatchReviewCenterPanel';
+export type { BatchReviewCenterPanelProps } from './BatchReviewCenterPanel';
+export {
+  AUTOMATION_ACTION_LABELS,
+  AUTOMATION_SEVERITY_LABELS,
+  createBatchRuleDraft,
+  describeBatchRuleEditor,
+  updateBatchRuleDraftField,
+} from './batch-rule-editor-ui';
+export {
+  AUTOMATION_REVIEW_CATEGORY_LABELS,
+  AUTOMATION_REVIEW_SEVERITY_LABELS,
+  DEFAULT_BATCH_REVIEW_CENTER_FILTER,
+  countBatchReviewQueueByCategory,
+  filterBatchReviewQueueItems,
+  summarizeBatchReviewQueue,
+} from './batch-review-center-ui';
+export type { BatchReviewCenterFilter } from './batch-review-center-ui';
+export {
+  canEnableBatchAutomationRule,
+  inspectBatchAutomationRule,
+} from './automation-rule-ui';
 export { PromptTemplatePanel } from './PromptTemplatePanel';
 export type { PromptTemplatePanelProps } from './PromptTemplatePanel';
 export { ContextPreviewPane } from './ContextPreviewPane';

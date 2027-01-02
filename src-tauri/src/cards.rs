@@ -34,6 +34,12 @@ const CARD_DIRECTORIES: &[(&str, &str)] = &[
     ("annotation", "annotations"),
     ("relation_event", "relation_events"),
     ("scrapbook", "settings/scrapbook"),
+    ("smart_view_store", "settings/persistence/smart-view-store"),
+    ("context_preset_store", "settings/persistence/context-preset-store"),
+    ("operation_history_store", "settings/persistence/operation-history-store"),
+    ("usage_summary_store", "settings/persistence/usage-summary-store"),
+    ("keymap_binding_store", "settings/persistence/keymap-binding-store"),
+    ("appearance_setting_store", "settings/persistence/appearance-setting-store"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,14 +116,14 @@ fn validate_card_id(card_id: &str) -> Result<(), String> {
 fn extract_card_id(content: &Value) -> Result<String, String> {
     for field in [
         "cardId", "id", "locationId", "factionId", "ruleId", "entityId", "annotationId", "eventId",
-        "entryId",
+        "entryId", "settingKey",
     ] {
         if let Some(candidate) = content.get(field).and_then(Value::as_str) {
             validate_card_id(candidate)?;
             return Ok(candidate.to_string());
         }
     }
-    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId, ruleId, entityId, annotationId, eventId or entryId)".to_string())
+    Err("card JSON must contain a stable id field (cardId, id, locationId, factionId, ruleId, entityId, annotationId, eventId, entryId or settingKey)".to_string())
 }
 
 fn card_relative_path(card_type: &str, card_id: &str) -> Result<String, String> {

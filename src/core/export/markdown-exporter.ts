@@ -1,15 +1,10 @@
 import {
   applyChineseLineBreakRules,
-  resolveExportOptions,
   type ExportManuscript,
   type ExportOptions,
 } from "./export-options";
-import {
-  buildAppendixLines,
-  buildTableOfContentsLines,
-  computeExportWordCount,
-  flattenExportEntries,
-} from "./export-manuscript";
+import { buildDocumentLayoutPlan, type DocumentLayoutOptions } from "./document-layout";
+import { buildTableOfContentsLines, flattenExportEntries } from "./export-manuscript";
 
 const EOL = "\r\n";
 
@@ -35,24 +30,25 @@ function formatSceneBody(text: string, lineBreakStyle: ExportOptions["lineBreakS
 
 export function exportToTxt(
   manuscript: ExportManuscript,
-  options: Partial<ExportOptions> = {},
+  options: Partial<ExportOptions> & DocumentLayoutOptions = {},
 ): string {
   return exportPlainOrMarkdown(manuscript, options, false);
 }
 
 export function exportToMarkdown(
   manuscript: ExportManuscript,
-  options: Partial<ExportOptions> = {},
+  options: Partial<ExportOptions> & DocumentLayoutOptions = {},
 ): string {
   return exportPlainOrMarkdown(manuscript, options, true);
 }
 
 export function exportPlainOrMarkdown(
   manuscript: ExportManuscript,
-  options: Partial<ExportOptions>,
+  options: Partial<ExportOptions> & DocumentLayoutOptions,
   markdown: boolean,
 ): string {
-  const resolved = resolveExportOptions(options);
+  const layout = buildDocumentLayoutPlan(manuscript, options);
+  const resolved = layout.options;
   const entries = flattenExportEntries(manuscript, resolved.chapterTitleTemplate);
   const sections: string[] = [];
 
@@ -63,7 +59,9 @@ export function exportPlainOrMarkdown(
 
   if (resolved.includeToc) {
     sections.push(markdown ? "## 目录" : "目录");
-    sections.push(buildTableOfContentsLines(entries, markdown).join(EOL));
+    sections.push(buildTableOfContentsLines(entries, markdown, {
+      maxDepth: layout.typography.tocDepth,
+    }).join(EOL));
   }
 
   for (const entry of entries) {
@@ -77,9 +75,9 @@ export function exportPlainOrMarkdown(
     }
   }
 
-  if (resolved.includeAppendix) {
+  if (resolved.includeAppendix && layout.appendixLines.length > 0) {
     sections.push(markdown ? "## 附录" : "附录");
-    sections.push(buildAppendixLines(computeExportWordCount(manuscript)).join(EOL));
+    sections.push(layout.appendixLines.join(EOL));
   }
 
   return sections.join(EOL + EOL) + EOL;

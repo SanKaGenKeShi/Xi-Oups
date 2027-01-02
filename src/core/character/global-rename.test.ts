@@ -4,6 +4,7 @@ import {
   applyRenameToCharacterCard,
   assertNoAliasConflict,
   buildGlobalRenamePlan,
+  buildGlobalRenameSingleTransaction,
   findUtf16Occurrences,
   GlobalRenamePlanSchema,
   previewGlobalRename,
@@ -145,5 +146,66 @@ describe("F2.8 全局改名", () => {
   it("UTF-16 偏移换算在含 emoji 与生僻字的文本上保持准确", () => {
     const text = "🎐沈砚𠮷沈砚";
     expect(findUtf16Occurrences(text, "沈砚")).toEqual([2, 6]);
+  });
+
+  it("预览覆盖 AI 上下文片段，并生成改名与撤销同锁定的单事务计划", () => {
+    const inputs = createInputs({
+      aiContextSegments: [
+        { segmentId: "01900000-0000-7000-8000-000000000031", text: "沈砚是藏书阁修撰" },
+        { segmentId: "01900000-0000-7000-8000-000000000032", text: "沈砚自称「在下」" },
+      ],
+    });
+    const preview = previewGlobalRename(inputs);
+    expect(preview.items.filter((item) => item.targetKind === "ai-context-segment")).toHaveLength(2);
+    expect(preview.totalOccurrences).toBe(11);
+
+    const transaction = buildGlobalRenameSingleTransaction(
+      inputs,
+      UNDO_GROUP_ID,
+      "01900000-0000-7000-8000-000000000098",
+    );
+    expect(transaction.isSingleTransaction).toBe(true);
+    expect(transaction.documentWrites).toHaveLength(preview.items.length);
+    expect(transaction.undoPlan.isSingleTransaction).toBe(true);
+    expect(transaction.undoPlan.fieldReverts).toHaveLength(preview.items.length);
+    expect(transaction.undoPlan.totalOccurrences).toBe(preview.totalOccurrences);
+    expect(transaction.undoPlan.undoMarker.eventLogUndoGroupId).toBe(
+      "01900000-0000-7000-8000-000000000098",
+    );
+
+    const sceneWrite = transaction.documentWrites.find(
+      (write) => write.targetKind === "manuscript-scene",
+    );
+    expect(sceneWrite?.afterText).toBe("沈墨推开藏书阁的门。林清望向沈墨，低声喊了声「沈墨」。");
+    expect(sceneWrite?.utf16Offsets).toEqual([0, 14, 23]);
+    const aiContextReverts = transaction.undoPlan.fieldReverts.filter(
+      (revert) => revert.targetKind === "ai-context-segment",
+    );
+    expect(aiContextReverts.map((revert) => revert.restoredText)).toEqual([
+      "沈砚是藏书阁修撰",
+      "沈砚自称「在下」",
+    ]);
+  });
+
+  it("AI 上下文片段在代理对文本上保持 UTF-16 偏移与撤销一致", () => {
+    const inputs = createInputs({
+      aiContextSegments: [
+        { segmentId: "01900000-0000-7000-8000-000000000033", text: "🎐沈砚𠮷与沈砚对话" },
+      ],
+    });
+    const transaction = buildGlobalRenameSingleTransaction(
+      inputs,
+      UNDO_GROUP_ID,
+      "01900000-0000-7000-8000-000000000098",
+    );
+    const aiContextWrite = transaction.documentWrites.find(
+      (write) => write.targetKind === "ai-context-segment",
+    );
+    expect(aiContextWrite?.utf16Offsets).toEqual([2, 7]);
+    const aiContextRevert = transaction.undoPlan.fieldReverts.find(
+      (revert) => revert.targetKind === "ai-context-segment",
+    );
+    expect(aiContextRevert?.beforeUtf16Offsets).toEqual([2, 7]);
+    expect(aiContextRevert?.restoredText).toBe("🎐沈砚𠮷与沈砚对话");
   });
 });

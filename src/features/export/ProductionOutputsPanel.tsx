@@ -4,14 +4,19 @@ import {
   buildCallSheetPrintPreview,
   buildDialogueStats,
   buildSceneList,
+  buildStoryboardPrintPreview,
   formatNodeStatusLabel,
 } from '../../core/export/production-outputs';
-import type { ProductionOptions, ProductionSceneMeta, SceneListRow } from '../../core/export/production-outputs';
+import type {
+  ProductionOptions,
+  ProductionSceneMeta,
+  SceneListRow,
+} from '../../core/export/production-outputs';
 import type { ExportManuscript } from '../../core/export/export-options';
 import type { FormatPreset } from '../../core/manuscript/format-preset';
 import '../editor/feature-ui.css';
 
-export type ProductionOutputTab = 'scene-list' | 'dialogue-stats' | 'call-sheet';
+export type ProductionOutputTab = 'scene-list' | 'dialogue-stats' | 'call-sheet' | 'storyboard';
 export type CallSheetPreviewFormat = 'plainText' | 'printableHtml' | 'pdfPrintPreview';
 export { PRINT_PREVIEW_HINT };
 export const PRINT_PREVIEW_ACTIONS = {
@@ -38,6 +43,7 @@ const OUTPUT_TABS: ReadonlyArray<{ id: ProductionOutputTab; label: string; scope
   { id: 'scene-list', label: '场景清单', scope: 'F6.6' },
   { id: 'dialogue-stats', label: '台词统计', scope: 'F6.6 / F6.7' },
   { id: 'call-sheet', label: '拍摄通告单', scope: 'F6.5 / F6.6' },
+  { id: 'storyboard', label: '分镜表', scope: 'F6.5 / F6.6' },
 ];
 
 const UNSCHEDULED_SHOOT_DAY = '待排期';
@@ -113,6 +119,12 @@ export function ProductionOutputsPanel({
       : null),
     [manuscript, preset, effectiveOptions, activeTab, payloadFormat],
   );
+  const storyboardPreview = useMemo(
+    () => (manuscript !== undefined && preset !== undefined && activeTab === 'storyboard'
+      ? buildStoryboardPrintPreview(manuscript, preset, effectiveOptions ?? {})
+      : null),
+    [manuscript, preset, effectiveOptions, activeTab],
+  );
 
   const sceneMeta = options?.sceneMeta ?? {};
   const resolveSceneKey = (row: SceneListRow): string =>
@@ -155,14 +167,15 @@ export function ProductionOutputsPanel({
   const canExportPrintableHtml =
     onExportPrintableHtml !== undefined &&
     activePayload !== null &&
-    activeTab === 'call-sheet' &&
-    (payloadFormat === 'printableHtml' || payloadFormat === 'pdfPrintPreview');
+    (activeTab === 'call-sheet' &&
+      (payloadFormat === 'printableHtml' || payloadFormat === 'pdfPrintPreview') ||
+      activeTab === 'storyboard');
 
   return (
     <section className="xi-feature-panel" aria-label="制片输出">
       <header className="xi-feature-panel__header">
         <h2 className="xi-feature-panel__title">制片输出</h2>
-        <p className="xi-feature-panel__scope">F6.6 场景清单 / 台词统计 / 拍摄通告单</p>
+        <p className="xi-feature-panel__scope">F6.6 场景清单 / 台词统计 / 拍摄通告单 / 分镜表</p>
       </header>
 
       <div className="xi-feature-toolbar" role="tablist" aria-label="制片输出类型">
@@ -359,6 +372,71 @@ export function ProductionOutputsPanel({
             </section>
           )}
 
+          {activeTab === 'storyboard' && storyboardPreview !== null && (
+            <section className="xi-feature-section" aria-label="分镜表预览">
+              <div className="xi-feature-toolbar">
+                <h3 className="xi-feature-section__title">分镜表</h3>
+                <span className="xi-feature-badge xi-numeric">
+                  {Math.max(0, storyboardPreview.rows.length - 1)} 行
+                </span>
+              </div>
+              {storyboardPreview.rows.length <= 1 ? (
+                <p className="xi-feature-section__hint">暂无分镜表数据。</p>
+              ) : (
+                <table className="xi-feature-table">
+                  <thead>
+                    <tr>
+                      {storyboardPreview.rows[0].map((column, index) => (
+                        <th key={`${column}-${index}`}>{column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {storyboardPreview.rows.slice(1).map((row, rowIndex) => (
+                      <tr key={`storyboard-row-${rowIndex}`}>
+                        {storyboardPreview.rows[0].map((_, columnIndex) => (
+                          <td key={`storyboard-cell-${rowIndex}-${columnIndex}`}>
+                            {row[columnIndex] ?? ''}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              <div className="xi-feature-actions" aria-label="分镜表标准 PDF 打印就绪信息">
+                <span className="xi-feature-badge">
+                  {`A4 · ${storyboardPreview.callContract.pageSettings.marginMm.top}mm/${storyboardPreview.callContract.pageSettings.marginMm.right}mm/${storyboardPreview.callContract.pageSettings.marginMm.bottom}mm/${storyboardPreview.callContract.pageSettings.marginMm.left}mm`}
+                </span>
+                <span className="xi-feature-badge">
+                  {`${storyboardPreview.callContract.commandName} · ${storyboardPreview.callContract.deliveryMode}`}
+                </span>
+                {onSavePrintableHtml !== undefined && (
+                  <button
+                    className="xi-feature-button"
+                    type="button"
+                    data-action={PRINT_PREVIEW_ACTIONS.saveHtmlAction}
+                    onClick={() => onSavePrintableHtml(storyboardPreview.callContract.htmlDocument)}
+                  >
+                    {PRINT_PREVIEW_ACTIONS.saveHtml}
+                  </button>
+                )}
+                {onPrintPrintableHtml !== undefined && (
+                  <button
+                    className="xi-feature-button xi-feature-button--active"
+                    type="button"
+                    data-action={PRINT_PREVIEW_ACTIONS.printHtmlAction}
+                    onClick={() => onPrintPrintableHtml(storyboardPreview.callContract.htmlDocument)}
+                  >
+                    {PRINT_PREVIEW_ACTIONS.openSystemPrint}
+                  </button>
+                )}
+                <p className="xi-feature-section__hint">{PRINT_PREVIEW_HINT}</p>
+              </div>
+              <pre className="xi-feature-note">{activePayload ?? ''}</pre>
+            </section>
+          )}
+
           <div className="xi-feature-actions">
             {canExportPlainText && (
               <button
@@ -366,7 +444,10 @@ export function ProductionOutputsPanel({
                 type="button"
                 onClick={() => {
                   if (activePayload !== null) {
-                    onExportPlainText?.(`production-${activeTab}.txt`, activePayload);
+                    const fileName = activeTab === 'storyboard'
+                      ? 'production-storyboard.csv'
+                      : `production-${activeTab}.txt`;
+                    onExportPlainText?.(fileName, activePayload);
                   }
                 }}
               >
@@ -380,9 +461,11 @@ export function ProductionOutputsPanel({
                 onClick={() => {
                   if (activePayload !== null) {
                     onExportPrintableHtml?.(
-                      payloadFormat === 'pdfPrintPreview'
-                        ? 'production-call-sheet-print.html'
-                        : 'production-call-sheet.html',
+                      activeTab === 'storyboard'
+                        ? 'production-storyboard-print.html'
+                        : payloadFormat === 'pdfPrintPreview'
+                          ? 'production-call-sheet-print.html'
+                          : 'production-call-sheet.html',
                       activePayload,
                     );
                   }

@@ -1,5 +1,6 @@
 import { v7 as uuidv7 } from "uuid";
 import type { CharacterCard } from "../../core/character/character-card";
+import { MoodBoardColorSchema, MoodBoardImageReferenceSchema } from "../../core/character/free-notes";
 import { evaluateVoiceSampleReadiness, type VoiceSampleReadiness } from "./character-card-view";
 
 export const CHARACTER_TEMPLATE_KINDS = [
@@ -19,6 +20,86 @@ export const CHARACTER_TEMPLATE_LABELS: Readonly<Record<CharacterTemplateKind, s
   "double-agent": "双面间谍",
   ensemble: "群像",
 };
+
+export interface CharacterTemplatePreset {
+  readonly kind: CharacterTemplateKind;
+  readonly label: string;
+  readonly description: string;
+  readonly suggestedImportance: CharacterCard["identityLayer"]["importance"];
+  readonly moodWords: readonly string[];
+  readonly colorPalette: readonly string[];
+}
+
+export const CHARACTER_TEMPLATE_PRESETS: readonly CharacterTemplatePreset[] = [
+  {
+    kind: "protagonist",
+    label: CHARACTER_TEMPLATE_LABELS.protagonist,
+    description: "推动主线的核心视角人物，优先补齐动机与成长弧",
+    suggestedImportance: "protagonist",
+    moodWords: ["执念", "成长"],
+    colorPalette: ["#2F6F63", "#C9A227"],
+  },
+  {
+    kind: "mentor",
+    label: CHARACTER_TEMPLATE_LABELS.mentor,
+    description: "提供信息、资源或价值参照，常与主角形成对照",
+    suggestedImportance: "supporting",
+    moodWords: ["沉稳", "克制"],
+    colorPalette: ["#4A5D6E", "#D9D2C5"],
+  },
+  {
+    kind: "antagonist",
+    label: CHARACTER_TEMPLATE_LABELS.antagonist,
+    description: "制造阻力与价值冲突，目标需与主角不可兼容",
+    suggestedImportance: "major",
+    moodWords: ["压迫", "暗涌"],
+    colorPalette: ["#8C2D2D", "#2B2B2B"],
+  },
+  {
+    kind: "double-agent",
+    label: CHARACTER_TEMPLATE_LABELS["double-agent"],
+    description: "公开立场与真实立场分裂，适合在关系层记录反差",
+    suggestedImportance: "supporting",
+    moodWords: ["暧昧", "试探"],
+    colorPalette: ["#5E4B7A", "#9A8C98"],
+  },
+  {
+    kind: "ensemble",
+    label: CHARACTER_TEMPLATE_LABELS.ensemble,
+    description: "群像中的并列角色，先以轻量身份层占位再按出场补全",
+    suggestedImportance: "minor",
+    moodWords: ["群像", "日常"],
+    colorPalette: ["#6B7A5E", "#B7A99A"],
+  },
+];
+
+export const CHARACTER_TEMPLATE_PRESET_BY_KIND: Readonly<
+  Record<CharacterTemplateKind, CharacterTemplatePreset>
+> = Object.fromEntries(
+  CHARACTER_TEMPLATE_PRESETS.map((preset) => [preset.kind, preset]),
+) as Readonly<Record<CharacterTemplateKind, CharacterTemplatePreset>>;
+
+/** 派生只复制可继承的设定层，身份标识与关系层必须由新卡独立拥有。 */
+export function buildDerivedCharacterCard(
+  sourceCard: CharacterCard,
+  displayName: string,
+  createId: () => string,
+): CharacterCard {
+  const trimmedName = displayName.trim() || `${sourceCard.canonicalName}·衍生`;
+  return {
+    ...sourceCard,
+    id: createId(),
+    version: 1,
+    canonicalName: trimmedName,
+    displayName: trimmedName,
+    aliasTable: [],
+    relationLayer: [],
+    freeNotes: {
+      ...sourceCard.freeNotes,
+      text: `派生自「${sourceCard.canonicalName}」`,
+    },
+  };
+}
 
 export interface GlobalRenameDraftState {
   readonly isOpen: boolean;
@@ -153,12 +234,13 @@ export function getVoiceSampleHints(library: CharacterCard["voiceSampleLibrary"]
   return collectVoiceSampleHints(evaluateVoiceSampleReadiness(library));
 }
 
+/** 情绪板输入与落盘 schema 共用同一校验，避免界面放行 schema 拒绝的路径或颜色。 */
 export function isValidReferenceImageUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url.trim()) || /^(?:\.{0,2}\/)?[\w\u4e00-\u9fff-]+(?:\/[\w\u4e00-\u9fff.-]+)*$/.test(url.trim());
+  return MoodBoardImageReferenceSchema.safeParse(url).success;
 }
 
 export function isValidColorValue(color: string): boolean {
-  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(color.trim());
+  return MoodBoardColorSchema.safeParse(color).success;
 }
 
 export interface CharacterAppearanceRow {

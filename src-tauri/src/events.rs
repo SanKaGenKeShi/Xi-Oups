@@ -77,6 +77,21 @@ pub fn ensure_event_log_idempotency_index(connection: &mut rusqlite::Connection)
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_event_log_idempotency_key
              ON event_log(project_id, idempotency_key)
              WHERE idempotency_key IS NOT NULL;",
+    )?;
+    ensure_event_log_append_only_triggers(connection)
+}
+
+/// 事件日志只能追加：触发器拦住 UPDATE/DELETE，回退必须写入新事件。
+pub fn ensure_event_log_append_only_triggers(
+    connection: &mut rusqlite::Connection,
+) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS trg_event_log_no_update
+             BEFORE UPDATE ON event_log
+             BEGIN SELECT RAISE(ABORT, 'event_log is append-only'); END;
+         CREATE TRIGGER IF NOT EXISTS trg_event_log_no_delete
+             BEFORE DELETE ON event_log
+             BEGIN SELECT RAISE(ABORT, 'event_log is append-only'); END;",
     )
 }
 
@@ -512,6 +527,85 @@ mod tests {
                 .unwrap();
         transaction.commit().unwrap();
         assert!(matches!(outcome, EventAppendOutcome::Appended { version: 1, .. }));
+        drop(connection);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn append_only_history_records_chinese_paths_and_repeated_saves() {
+        let directory = std::env::temp_dir().join(format!("xiopus-events-zh-{}", new_stable_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut connection = open_project_db(&directory).unwrap();
+        ensure_event_log_idempotency_index(&mut connection).unwrap();
+        let project_id = new_stable_id();
+        upsert_project(
+            &connection,
+            &project_id,
+            "长夜·沈砚作品",
+            "novel",
+            "novel-default",
+            &directory,
+        )
+        .unwrap();
+        let entity_id = new_stable_id();
+        let relative_path = "scenes/0001-沈砚与林清·初遇.md";
+
+        for revision in ["沈砚推开门。", "林清合上信。", "沈砚把灯调暗。"] {
+            let transaction = connection.transaction().unwrap();
+            let mut input = test_input(&project_id, &entity_id, None);
+            input.source = EventSource::Human;
+            input.autonomy_level = "L1".to_string();
+            input.adoption_status = AdoptionStatus::Accepted;
+            input.summary = format!("保存场景正文 {relative_path}：{revision}");
+            append_idempotent_event(&transaction, &input).unwrap();
+            transaction.commit().unwrap();
+        }
+
+        let entries = list_project_event_log(&connection, &project_id, 50).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries.iter().map(|entry| entry.version).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
+        assert!(entries.iter().all(|entry| entry.source == "human"
+            && entry.adoption_status == "accepted"
+            && entry.autonomy_level == "L1"
+            && entry.summary.contains(relative_path)));
+        assert_eq!(
+            entries[0].summary,
+            format!("保存场景正文 {relative_path}：沈砚把灯调暗。")
+        );
+
+        assert!(connection
+            .execute(
+                "UPDATE event_log SET summary = '篡改历史' WHERE project_id = ?1",
+                [&project_id],
+            )
+            .is_err(), "append-only triggers must forbid history mutation");
+        assert!(connection
+            .execute("DELETE FROM event_log WHERE project_id = ?1", [&project_id])
+            .is_err(), "append-only triggers must forbid history deletion");
+        assert_eq!(list_project_event_log(&connection, &project_id, 50).unwrap().len(), 3);
+
+        let rolled_back = connection.transaction().unwrap();
+        let outcome = append_idempotent_event(
+            &rolled_back,
+            &EventLogInput {
+                project_id: project_id.clone(),
+                entity_id: entity_id.clone(),
+                entity_type: "scene".to_string(),
+                source: EventSource::Human,
+                autonomy_level: "L1".to_string(),
+                adoption_status: AdoptionStatus::Accepted,
+                source_operation_id: None,
+                summary: "未提交事务不应留下历史".to_string(),
+                idempotency_key: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(outcome, EventAppendOutcome::Appended { version: 4, .. }));
+        rolled_back.rollback().unwrap();
+        assert_eq!(list_project_event_log(&connection, &project_id, 50).unwrap().len(), 3);
         drop(connection);
         std::fs::remove_dir_all(directory).unwrap();
     }

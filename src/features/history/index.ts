@@ -7,10 +7,12 @@ export {
   describeSnapshot,
   DEFAULT_SNAPSHOT_RETENTION_POLICY,
   isSnapshotLockToggleAllowed,
+  normalizeCardManifestHash,
   renderSnapshotDiff,
   restoreRequiresBackup,
   selectSnapshotsForRetention,
   sortSnapshotsNewestFirst,
+  updateRetentionPolicyField,
 } from './snapshot-ui';
 export type {
   SnapshotListItem,

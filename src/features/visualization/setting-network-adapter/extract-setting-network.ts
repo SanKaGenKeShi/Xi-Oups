@@ -115,12 +115,33 @@ export const extractSettingNetwork = createDerivationCache(
       addReference(makeReference(card.id, locationId, '关联地点', 'loc'));
     }
   }
+  const locationIdsByCharacterId = new Map<string, string[]>();
   for (const card of cards.locationCards ?? []) {
     for (const characterId of card.relatedCharacterIds) {
       addReference(makeReference(card.locationId, characterId, '关联角色', 'char'));
+      const linkedLocations = locationIdsByCharacterId.get(characterId) ?? [];
+      linkedLocations.push(card.locationId);
+      locationIdsByCharacterId.set(characterId, linkedLocations);
     }
     for (const sceneId of card.appearanceSceneIds) {
       addReference(makeReference(card.locationId, sceneId, '出场场景', 'scene'));
+    }
+  }
+  // 地点卡之间通过共同出场角色建立间接连线，避免同一角色关联的地点在设定网络中彼此孤立。
+  for (const [characterId, locationIds] of locationIdsByCharacterId) {
+    for (let firstIndex = 0; firstIndex < locationIds.length; firstIndex += 1) {
+      for (let secondIndex = firstIndex + 1; secondIndex < locationIds.length; secondIndex += 1) {
+        const firstLocationId = locationIds[firstIndex];
+        const secondLocationId = locationIds[secondIndex];
+        addReference(
+          makeReference(
+            firstLocationId,
+            secondLocationId,
+            `共现角色 ${characterId}`,
+            `co-location-${characterId}`,
+          ),
+        );
+      }
     }
   }
   if (options.includeTermAliases === true) {

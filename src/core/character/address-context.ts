@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ContextSegmentSchema, estimateChineseTokens } from "../context/context-snapshot";
+import { ContextSegmentSchema, estimateChineseTokens, type ContextSegment } from "../context/context-snapshot";
 import { AddressDictionarySchema } from "./character-card";
 import {
   EffectiveAddressDictionarySchema,
@@ -196,5 +196,55 @@ export function buildAddressContextForPrompt(
   return AddressConstraintResultSchema.parse({
     ...compiled,
     speakerSelfAddress: viewpointEvaluation.selfAddress,
+  });
+}
+
+export const AddressPromptAssemblyInputSchema = z.object({
+  viewpointCharacterId: StableIdSchema,
+  stageOrder: z.array(NonEmptyTextSchema).min(1),
+  currentStage: NonEmptyTextSchema,
+  addresseeCharacterIds: z.array(StableIdSchema).prefault([]),
+  cards: z.array(AddressContextCardSchema).min(1),
+});
+export type AddressPromptAssemblyInput = z.infer<typeof AddressPromptAssemblyInputSchema>;
+
+export const AddressPromptAssemblyResultSchema = z.object({
+  dialogueSegment: ContextSegmentSchema,
+  viewpointSegment: ContextSegmentSchema,
+  unresolvedAddresseeIds: z.array(StableIdSchema),
+  canWriteSourceOfTruth: z.literal(false).prefault(false),
+});
+export type AddressPromptAssemblyResult = z.infer<typeof AddressPromptAssemblyResultSchema>;
+
+/**
+ * 对白段收在场受话人的称呼约束，视角段只保留视点人物的自称与对他人称呼说明；
+ * 两者都只产出可预览的上下文片段，不发送请求也不改动正文或角色卡。
+ */
+export function assembleAddressFragmentsForAi(
+  input: AddressPromptAssemblyInput,
+  segmentIdPrefix = "character-address",
+): AddressPromptAssemblyResult {
+  const validated = AddressPromptAssemblyInputSchema.parse(input);
+  const dialogue = buildAddressContextForPrompt(
+    validated,
+    `${segmentIdPrefix}-dialogue`,
+  );
+  const viewpoint = buildAddressContextForPrompt(
+    { ...validated, addresseeCharacterIds: [] },
+    `${segmentIdPrefix}-viewpoint`,
+  );
+
+  const viewpointText = `视角人物${viewpoint.segment.text}`;
+  const viewpointSegment: ContextSegment = ContextSegmentSchema.parse({
+    ...viewpoint.segment,
+    text: viewpointText,
+    estimatedTokens: estimateChineseTokens(viewpointText),
+  });
+
+  return AddressPromptAssemblyResultSchema.parse({
+    dialogueSegment: dialogue.segment,
+    viewpointSegment,
+    unresolvedAddresseeIds: dialogue.unresolvedAddresseeIds,
+    canWriteSourceOfTruth: false,
   });
 }

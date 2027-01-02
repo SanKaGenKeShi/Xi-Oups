@@ -6,22 +6,35 @@ import {
   type AutonomousTaskKind,
 } from "./autonomy-policy";
 import {
-  AutomationEventTypeSchema,
   buildAutomationIdempotencyKey,
   validateAutomationRule,
-  type AutomationEventType,
   type AutomationRule,
 } from "../ai/automation-rule";
+import { toStoredAutomationRule } from "./batch-automation-rules";
 import {
   PipelineTaskKindSchema,
   createPipelineChain,
   type PipelineTaskKind,
 } from "./rule-state-machine";
 
+import {
+  BatchAutomationEventTypeSchema,
+  resolveStoredTriggerEventType,
+  type EventTriggerEventType,
+} from "./automation-events";
+
+export {
+  BatchAutomationEventTypeSchema,
+  isBatchAutomationEventType,
+  resolveStoredTriggerEventType,
+  type BatchAutomationEventType,
+  type EventTriggerEventType,
+} from "./automation-events";
+
 export interface EventTriggerInput {
   readonly eventId: string;
   readonly projectId: string;
-  readonly eventType: AutomationEventType;
+  readonly eventType: EventTriggerEventType;
   readonly occurredAtMs: number;
   readonly nowMs: number;
   readonly autonomyLevel: AutonomyLevel;
@@ -87,8 +100,8 @@ function matchesRuleEvent(rule: AutomationRule, input: EventTriggerInput): boole
       : rule.triggerProjectId === input.projectId;
   return (
     projectMatches &&
-    AutomationEventTypeSchema.safeParse(input.eventType).success &&
-    rule.triggerEventType === input.eventType
+    BatchAutomationEventTypeSchema.safeParse(input.eventType).success &&
+    resolveStoredTriggerEventType(rule.triggerEventType) === resolveStoredTriggerEventType(input.eventType)
   );
 }
 
@@ -130,7 +143,11 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
   );
 
   for (const rule of sortedRules) {
-    const validation = validateAutomationRule(rule, input.autonomyLevel);
+    const storedRule = 'severity' in rule
+      ? toStoredAutomationRule({ ...rule, severity: 'info', minAutonomyLevel: 'L2' })
+      : rule;
+    const effectiveRule = storedRule;
+    const validation = validateAutomationRule(storedRule, input.autonomyLevel);
     if (!validation.valid) {
       skipped.push({
         ruleId: rule.ruleId,
@@ -138,13 +155,13 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
       });
       continue;
     }
-    if (!rule.enabled || !matchesRuleEvent(rule, input)) {
+    if (!effectiveRule.enabled || !matchesRuleEvent(effectiveRule, input)) {
       continue;
     }
 
     const idempotencyKey = buildAutomationIdempotencyKey(
-      rule.projectId,
-      rule.ruleId,
+      effectiveRule.projectId,
+      effectiveRule.ruleId,
       input.eventId,
     );
     if (seenKeys.has(idempotencyKey)) {
@@ -169,7 +186,7 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
 
     if (
       previousDebounceAtMs !== undefined &&
-      input.nowMs - previousDebounceAtMs < rule.debounceMs
+      input.nowMs - previousDebounceAtMs < effectiveRule.debounceMs
     ) {
       pendingDebounceByKey[idempotencyKey] = Math.max(
         previousDebounceAtMs,
@@ -183,7 +200,7 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
     }
     if (
       previousDebounceAtMs === undefined &&
-      input.nowMs - input.occurredAtMs < rule.debounceMs
+      input.nowMs - input.occurredAtMs < effectiveRule.debounceMs
     ) {
       pendingDebounceByKey[idempotencyKey] = input.occurredAtMs;
       skipped.push({
@@ -215,7 +232,7 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
 
     const chain = createPipelineChain(idempotencyKey, input.eventId);
     const allowedKinds = new Set<PipelineTaskKind>();
-    for (const step of rule.taskSequence) {
+    for (const step of effectiveRule.taskSequence) {
       const parsedKind = PipelineTaskKindSchema.safeParse(step.kind);
       if (!parsedKind.success || !LOW_RISK_KINDS.has(parsedKind.data)) {
         continue;
@@ -234,15 +251,15 @@ export function evaluateEventTriggerRuntime(input: EventTriggerInput): EventTrig
       if (!allowedKinds.has(chainStep.kind)) {
         continue;
       }
-      const signature = `${rule.projectId}:${chainStep.kind}`;
+      const signature = `${effectiveRule.projectId}:${chainStep.kind}`;
       if (queuedSignatures.has(signature)) {
         continue;
       }
       queuedSignatures.add(signature);
       candidates.push({
         idempotencyKey,
-        ruleId: rule.ruleId,
-        projectId: rule.projectId,
+        ruleId: effectiveRule.ruleId,
+        projectId: effectiveRule.projectId,
         sourceEventId: input.eventId,
         kind: chainStep.kind,
         order: candidates.length,

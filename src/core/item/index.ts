@@ -49,3 +49,14 @@ export type {
   PossessionConflictKind,
   PossessionConflict,
 } from "./possession-stream";
+
+export {
+  PossessionStateLinkInputSchema,
+  PossessionStateConflictSchema,
+  evaluatePossessionStateLink,
+} from "./possession-state-link";
+export type {
+  PossessionStateLinkInput,
+  PossessionStateConflict,
+  PossessionStateLinkEvaluation,
+} from "./possession-state-link";

@@ -72,6 +72,7 @@ export {
   TimelineEventKindSchema,
   TimelineEventSchema,
   compareTimelineAxes,
+  buildSharedTimelineSource,
 } from "./timeline";
 export type {
   TimelineEventKind,
@@ -80,4 +81,18 @@ export type {
   TimelineOrderRelation,
   DualAxisEntry,
   DualAxisComparison,
+  SharedTimelineSourceNode,
+  SharedTimelineSourceStateEvent,
+  SharedTimelineSourceInput,
+  SharedTimelineSource,
 } from "./timeline";
+
+export {
+  buildSceneHeadingRenumberPlan,
+  extractSceneHeadingLocation,
+} from "./scene-heading-renumber-plan";
+export type {
+  SceneHeadingRenumberInput,
+  SceneHeadingRenumberChange,
+  SceneHeadingRenumberPlan,
+} from "./scene-heading-renumber-plan";

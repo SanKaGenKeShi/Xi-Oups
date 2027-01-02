@@ -23,3 +23,17 @@ export type {
   ImportRefreshNodeRow,
   ImportRefreshPreviewView,
 } from './import-refresh-preview';
+export { ProjectLibraryActions } from './ProjectLibraryActions';
+export type { ProjectLibraryActionsProps } from './ProjectLibraryActions';
+export {
+  ProjectLibraryActionKindSchema,
+  ProjectLibraryEntrySchema,
+  buildProjectLibraryRow,
+  filterProjectLibraryEntries,
+} from './project-library-actions';
+export type {
+  ProjectLibraryActionDescriptor,
+  ProjectLibraryActionKind,
+  ProjectLibraryEntry,
+  ProjectLibraryFilter,
+} from './project-library-actions';

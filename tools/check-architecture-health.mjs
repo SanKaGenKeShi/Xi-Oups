@@ -161,6 +161,27 @@ export function findLargestBlock(filePath, content) {
   return best;
 }
 
+export function inspectFeatureTiers(executionDocument) {
+  const tiers = { complete: 0, partial: 0, missing: 0 };
+  const phases = {};
+  const seenFeatureIds = new Set();
+  for (const line of executionDocument.split(/\r?\n/)) {
+    const rowMatch = /^\|\s*(F\d+\.\d+)\s*\|[^|]*\|\s*([^|]+?)\s*\|\s*(✅|◐|✗)\s*\|/.exec(line);
+    if (rowMatch === null || seenFeatureIds.has(rowMatch[1])) {
+      continue;
+    }
+    seenFeatureIds.add(rowMatch[1]);
+    const phase = rowMatch[2];
+    if (!Object.hasOwn(phases, phase)) {
+      phases[phase] = { complete: 0, partial: 0, missing: 0 };
+    }
+    const tierKey = rowMatch[3] === "✅" ? "complete" : rowMatch[3] === "◐" ? "partial" : "missing";
+    tiers[tierKey] += 1;
+    phases[phase][tierKey] += 1;
+  }
+  return { total: seenFeatureIds.size, tiers, phases };
+}
+
 export function collectArchitectureHealth(rootDirectory = projectRoot) {
   const fileMetrics = [];
   const coreBoundaryHits = [];
@@ -180,8 +201,12 @@ export function collectArchitectureHealth(rootDirectory = projectRoot) {
       largestBlock = candidateBlock;
     }
   }
+  const executionDocumentPath = join(rootDirectory, "Docs", "EXECUTION.md");
+  const featureTiers = existsSync(executionDocumentPath)
+    ? inspectFeatureTiers(readFileSync(executionDocumentPath, "utf8"))
+    : null;
   fileMetrics.sort((left, right) => right.lineCount - left.lineCount || left.filePath.localeCompare(right.filePath));
-  return { fileMetrics, coreBoundaryHits, largestBlock };
+  return { fileMetrics, coreBoundaryHits, largestBlock, featureTiers };
 }
 
 export function buildHealthReport(rootDirectory = projectRoot, maxLines = defaultMaxLines) {
@@ -203,6 +228,7 @@ export function buildHealthReport(rootDirectory = projectRoot, maxLines = defaul
     largestBlock: collected.largestBlock,
     coreBoundaryHits: collected.coreBoundaryHits,
     moduleSummary,
+    featureTiers: collected.featureTiers,
     fileMetrics: collected.fileMetrics,
     passed: overThresholdFiles.length === 0 && collected.coreBoundaryHits.length === 0,
     forbiddenCoreKeywords,
@@ -216,6 +242,13 @@ export function formatHealthReport(report) {
     `模块摘要：src/core ${report.moduleSummary.coreFiles} · src/features ${report.moduleSummary.featureFiles} · src/platform ${report.moduleSummary.platformFiles} · src-tauri/src ${report.moduleSummary.rustFiles}`,
     `src/core 边界：${report.moduleSummary.coreBoundaryClean ? "无 tauri/react/fs 命中" : `发现 ${report.coreBoundaryHits.length} 处命中`}`,
   ];
+  if (report.featureTiers !== null) {
+    const { total, tiers, phases } = report.featureTiers;
+    lines.push(`功能档位统计（Docs/EXECUTION.md）：共 ${total} 条 · ✅ ${tiers.complete} · ◐ ${tiers.partial} · ✗ ${tiers.missing}`);
+    for (const [phase, counts] of Object.entries(phases).sort(([left], [right]) => left.localeCompare(right))) {
+      lines.push(`  ${phase}：✅ ${counts.complete} · ◐ ${counts.partial} · ✗ ${counts.missing}`);
+    }
+  }
   if (report.largestBlock !== null) {
     lines.push(
       `最大函数/组件近似行数：${report.largestBlock.approximateLines} 行（${report.largestBlock.filePath}:${report.largestBlock.startLine}-${report.largestBlock.endLine}）`,

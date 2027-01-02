@@ -460,6 +460,11 @@ export function ShellViewContent(props: ShellViewContentProps) {
                 onSuppressIssues={review?.onSuppressIssues ?? (() => {})}
                 onRestoreSuppressedKey={review?.onRestoreSuppressedKey}
                 onScanBook={review?.onScanBook}
+                bookScanReport={review?.bookScanReport}
+                ruleSettings={review?.ruleSettings}
+                onToggleRule={review?.onToggleRule}
+                onChangeRuleSeverity={review?.onChangeRuleSeverity}
+                onRestoreRuleSuppressedKey={review?.onRestoreRuleSuppressedKey}
                 disabled={review?.onSuppressIssues === undefined}
               />
             )}
@@ -525,6 +530,13 @@ export function ShellViewContent(props: ShellViewContentProps) {
             onCompareSnapshot={history?.onCompareSnapshot ?? (() => {})}
             onRestoreSnapshot={onRestoreSnapshot ?? history?.onRestoreSnapshot ?? (() => {})}
             onBeforeRestoreBackup={history?.onBeforeRestoreBackup}
+            retentionPolicy={history?.retentionPolicy}
+            onRetentionPolicyChange={history?.onRetentionPolicyChange}
+            onApplyRetentionPolicy={history?.onApplyRetentionPolicy}
+            onToggleSnapshotLock={history?.onToggleSnapshotLock}
+            cardSnapshotArchives={history?.cardSnapshotArchives}
+            onArchiveCardSnapshot={history?.onArchiveCardSnapshot}
+            onRestoreCardSnapshot={history?.onRestoreCardSnapshot}
             disabled={onRestoreSnapshot === undefined && history?.onRestoreSnapshot === undefined}
           />
         );

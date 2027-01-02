@@ -2,11 +2,15 @@ import { useCallback } from 'react';
 import type { Dispatch, SetStateAction, RefObject } from 'react';
 import { platformClient } from '../platform';
 import { findDuplicateLocations } from '../core/manuscript/duplicate-location-check';
-import { isSnapshotLockToggleAllowed, type SnapshotRetentionPolicy } from '../features/history/snapshot-ui';
+import {
+  isSnapshotLockToggleAllowed,
+  normalizeCardManifestHash,
+  type SnapshotListItem,
+  type SnapshotRetentionPolicy,
+} from '../features/history/snapshot-ui';
 import type { ScheduledCheckpointPolicy } from '../core/workspace/scheduled-checkpoint';
 import type { FormatPreset } from '../core/manuscript/format-preset';
 import type { StructureNode } from '../core/workspace/project-model';
-import type { SnapshotListItem } from '../features/history/snapshot-ui';
 import type { WorkspaceStore } from '../features/app-state/workspace-store';
 import type { WorkspaceProject } from './shared';
 
@@ -14,6 +18,27 @@ export interface CardSnapshotArchive {
   readonly manifestHash: string;
   readonly fileCount?: number;
   readonly archivedAt?: string;
+}
+
+export interface RetentionPolicyChangeOutcome {
+  readonly policy: SnapshotRetentionPolicy;
+  readonly statusText: string;
+}
+
+export function describeRetentionPolicyChange(
+  policy: SnapshotRetentionPolicy,
+): RetentionPolicyChangeOutcome {
+  return {
+    policy,
+    statusText: `保留策略已设为每场景 ${policy.maxCountPerScene} 份、保留 ${policy.retainDays} 天${policy.keepLocked ? '、保护锁定快照' : ''}`,
+  };
+}
+
+export function prepareCardSnapshotRestoreCall(
+  manifestHash: string,
+): { manifestHash: string } | null {
+  const normalizedHash = normalizeCardManifestHash(manifestHash);
+  return normalizedHash === null ? null : { manifestHash: normalizedHash };
 }
 
 export interface SnapshotActionsDeps {
@@ -36,6 +61,7 @@ export interface SnapshotActionsDeps {
   readonly restoreCardBundleFromRecords: (records: readonly import('../platform/commands').CardFileRecord[]) => {
     readonly bundle: import('./shared').CardBundle;
   };
+  readonly setSnapshotRetentionPolicy?: Dispatch<SetStateAction<SnapshotRetentionPolicy>>;
   readonly setSnapshotStatusText: Dispatch<SetStateAction<string | null>>;
   readonly setSaveErrorText: Dispatch<SetStateAction<string | null>>;
   readonly setSnapshots: Dispatch<SetStateAction<readonly SnapshotListItem[]>>;
@@ -60,7 +86,7 @@ export function useSnapshotActions(deps: SnapshotActionsDeps) {
     activeFormatPreset, nodes, sceneTextByNode, snapshotRetentionPolicy,
     scheduledCheckpointEnabled, scheduledCheckpointDocument,
     flushPendingSaveRefCallback, persistNodes, restoreCardBundleFromRecords,
-    setSnapshotStatusText, setSaveErrorText, setSnapshots, setSceneTextByNode, setCardBundle,
+    setSnapshotRetentionPolicy, setSnapshotStatusText, setSaveErrorText, setSnapshots, setSceneTextByNode, setCardBundle,
     setCardSnapshotArchives, setUndoHistory, setRedoHistory,
     setScheduledCheckpointEnabled, setScheduledCheckpointDocument, workspaceStore,
     sceneRelativePathForNode,
@@ -178,6 +204,12 @@ export function useSnapshotActions(deps: SnapshotActionsDeps) {
       });
   }, [activeSceneId, activeSceneIdRef, activeSceneRelativePathRef, flushPendingSaveRefCallback, project, setRedoHistory, setSaveErrorText, setSnapshotStatusText, setUndoHistory, workspaceStore]);
 
+  const handleRetentionPolicyChange = useCallback((policy: SnapshotRetentionPolicy) => {
+    const outcome = describeRetentionPolicyChange(policy);
+    setSnapshotRetentionPolicy?.(outcome.policy);
+    setSnapshotStatusText(outcome.statusText);
+  }, [setSnapshotRetentionPolicy, setSnapshotStatusText]);
+
   const handleApplyRetentionPolicy = useCallback((_snapshotIds: readonly string[]) => {
     const currentProject = projectRef.current;
     if (currentProject === null) return;
@@ -192,6 +224,48 @@ export function useSnapshotActions(deps: SnapshotActionsDeps) {
       setSnapshotStatusText(`已按保留策略清理 ${result.removedCount} 条快照，剩余 ${result.remainingCount} 条`);
     }).catch((error: unknown) => setSnapshotStatusText(`保留策略执行失败：${String(error)}`));
   }, [projectRef, setSnapshotStatusText, setSnapshots, snapshotRetentionPolicy]);
+
+  const handleArchiveCardSnapshotAndRecord = useCallback(() => {
+    const currentProject = projectRef.current;
+    if (currentProject === null) {
+      setSnapshotStatusText('作品尚未创建，无法归档卡片快照');
+      return;
+    }
+    void platformClient.createCardSnapshot({ projectId: currentProject.projectId })
+      .then((result) => {
+        setCardSnapshotArchives((previous) => [
+          { manifestHash: result.manifestHash, fileCount: result.fileCount, archivedAt: new Date().toISOString() },
+          ...previous,
+        ]);
+        setSnapshotStatusText(`卡片快照已归档：${result.manifestHash}（${result.fileCount} 个文件）`);
+      })
+      .catch((error: unknown) => setSnapshotStatusText(`卡片快照归档失败：${String(error)}`));
+  }, [projectRef, setCardSnapshotArchives, setSnapshotStatusText]);
+
+  const handleRestoreCardSnapshotAndReload = useCallback((manifestHash: string) => {
+    const currentProject = projectRef.current;
+    if (currentProject === null) {
+      setSnapshotStatusText('作品尚未创建，无法回退卡片快照');
+      return;
+    }
+    const preparedCall = prepareCardSnapshotRestoreCall(manifestHash);
+    if (preparedCall === null) {
+      setSnapshotStatusText('卡片快照回退清单哈希无效，已取消回退');
+      return;
+    }
+    void platformClient.restoreCardSnapshot({
+      projectId: currentProject.projectId,
+      manifestHash: preparedCall.manifestHash,
+    })
+      .then(async (result) => {
+        const restored = await platformClient.loadProjectCards({ projectId: currentProject.projectId });
+        setCardBundle(restoreCardBundleFromRecords(restored.cards).bundle);
+        setSnapshotStatusText(
+          `卡片快照已回退至 ${result.manifestHash}，回退前留档 ${result.beforeRestoreManifestHash}；需刷新工程核对卡片真源`,
+        );
+      })
+      .catch((error: unknown) => setSnapshotStatusText(`卡片快照回退失败：${String(error)}`));
+  }, [projectRef, restoreCardBundleFromRecords, setCardBundle, setSnapshotStatusText]);
 
   const handleToggleSnapshotLock = useCallback((snapshotId: string, locked: boolean) => {
     const currentProject = projectRef.current;
@@ -272,10 +346,13 @@ export function useSnapshotActions(deps: SnapshotActionsDeps) {
     handleNamedCheckpoint,
     handleReorderDuplicateLocations,
     handleRestoreSnapshot,
+    handleRetentionPolicyChange,
     handleApplyRetentionPolicy,
     handleToggleSnapshotLock,
     handleArchiveCardSnapshot,
     handleRestoreCardSnapshot,
+    handleArchiveCardSnapshotAndRecord,
+    handleRestoreCardSnapshotAndReload,
     handleScheduledCheckpointPolicyChange,
     handleScheduledCheckpointEnabledChange,
   };

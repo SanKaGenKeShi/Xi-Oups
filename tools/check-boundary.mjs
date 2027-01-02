@@ -172,7 +172,18 @@ const featureForbiddenModules = [
   /^better-sqlite3($|\/)/,
   /^rusqlite($|\/)/,
   /^sqlite($|\/)/,
+  /^(node:)?fs($|\/)/,
 ];
+// 基线白名单按「文件::规则」登记存量命中，仅阻断新增违规；收敛后逐条删除。
+
+const baselineBoundaryFindings = new Set([
+  "src/features/app-shell/app-shell.test.ts::node-fs-import",
+  "src/features/app-shell/app-shell.test.ts::feature-fs-call",
+  "src/features/theme/design-tokens.test.ts::node-fs-import",
+  "src/features/theme/design-tokens.test.ts::feature-fs-call",
+  "src/features/visualization/level-label-mapping.test.ts::node-fs-import",
+  "src/features/visualization/level-label-mapping.test.ts::feature-fs-call",
+]);
 // 多行 import 的模块名在结束行，按 import 语句起始行定位报告。
 
 export function collectModuleReferences(lines) {
@@ -225,10 +236,24 @@ function createViolationCollector() {
   };
 }
 
+function addBoundaryFinding(filePath, lineNumber, text, rule, findingKey, collector) {
+  if (baselineBoundaryFindings.has(`${filePath}::${findingKey}`)) {
+    return;
+  }
+  collector.add(filePath, lineNumber, text, rule);
+}
+
 export function checkCoreFileContent(filePath, lines, collector) {
   for (const reference of collectModuleReferences(lines)) {
     if (coreForbiddenModules.some((forbidden) => forbidden.test(reference.moduleName))) {
-      collector.add(filePath, reference.lineNumber, reference.line, `src/core 禁止平台依赖模块 "${reference.moduleName}"`);
+      addBoundaryFinding(
+        filePath,
+        reference.lineNumber,
+        reference.line,
+        `src/core 禁止平台依赖模块 "${reference.moduleName}"`,
+        "core-forbidden-module",
+        collector,
+      );
     }
   }
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
@@ -237,10 +262,44 @@ export function checkCoreFileContent(filePath, lines, collector) {
       continue;
     }
     if (/\bReact\.[A-Za-z_$]/.test(line)) {
-      collector.add(filePath, lineIndex + 1, line, "src/core 禁止 React 命名空间调用");
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/core 禁止 React 命名空间调用",
+        "core-react-namespace",
+        collector,
+      );
     }
     if (/\b(?:require|import)\s*\(\s*["'](?:tauri|@tauri-apps\/|react|react-dom|fs|node:fs|rusqlite|sqlite|better-sqlite3|keyring)/.test(line)) {
-      collector.add(filePath, lineIndex + 1, line, "src/core 禁止动态加载平台依赖模块");
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/core 禁止动态加载平台依赖模块",
+        "core-dynamic-import",
+        collector,
+      );
+    }
+    if (/\b(?:readFileSync|writeFileSync|readdirSync|mkdirSync|existsSync|openSync|createReadStream|createWriteStream)\s*\(/.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/core 禁止直接调用文件系统 API",
+        "core-fs-call",
+        collector,
+      );
+    }
+    if (/\b(?:execute|prepare|query|queryRow)\s*\(/.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/core 禁止直接调用 SQLite API",
+        "core-sqlite-call",
+        collector,
+      );
     }
   }
 }
@@ -248,7 +307,14 @@ export function checkCoreFileContent(filePath, lines, collector) {
 export function checkFeatureFileContent(filePath, lines, collector) {
   for (const reference of collectModuleReferences(lines)) {
     if (featureForbiddenModules.some((forbidden) => forbidden.test(reference.moduleName))) {
-      collector.add(filePath, reference.lineNumber, reference.line, `src/features 禁止直接导入 "${reference.moduleName}"，必须经 src/platform/`);
+      addBoundaryFinding(
+        filePath,
+        reference.lineNumber,
+        reference.line,
+        `src/features 禁止直接导入 "${reference.moduleName}"，必须经 src/platform/`,
+        "node-fs-import",
+        collector,
+      );
     }
   }
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
@@ -257,7 +323,54 @@ export function checkFeatureFileContent(filePath, lines, collector) {
       continue;
     }
     if (/\binvoke\s*\(/.test(line)) {
-      collector.add(filePath, lineIndex + 1, line, "src/features 禁止直接调用 invoke()，必须经 src/platform/");
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/features 禁止直接调用 invoke()，必须经 src/platform/",
+        "feature-direct-invoke",
+        collector,
+      );
+    }
+    if (/\b(?:readFileSync|writeFileSync|readdirSync|mkdirSync|existsSync|openSync|createReadStream|createWriteStream)\s*\(/.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/features 禁止直接调用文件系统 API",
+        "feature-fs-call",
+        collector,
+      );
+    }
+    if (/\b(?:execute|prepare|query|queryRow)\s*\(/.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/features 禁止直接执行 SQL",
+        "feature-sql-call",
+        collector,
+      );
+    }
+    if (/\b(?:getPassword|setPassword|deletePassword|findCredentials)\s*\(/.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/features 禁止接触系统凭据库",
+        "feature-keyring-call",
+        collector,
+      );
+    }
+    if (/\b(?:SELECT\s+.+\bFROM|INSERT\s+INTO|UPDATE\s+.+\bSET|DELETE\s+FROM)\b/i.test(line)) {
+      addBoundaryFinding(
+        filePath,
+        lineIndex + 1,
+        line,
+        "src/features 禁止内联 SQL 语句",
+        "feature-sql-literal",
+        collector,
+      );
     }
   }
 }
@@ -341,6 +454,7 @@ const allowedCoreDeepImportTargets = new Set([
   "automation/autonomy-policy",
   "character/address-context",
   "character/state-event-stream",
+  "consistency/incremental-fact-validator",
   "context/context-snapshot",
 ]);
 

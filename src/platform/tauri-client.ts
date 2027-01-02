@@ -6,7 +6,17 @@ import {
   COMMAND_RESULT_SCHEMAS,
   EXTERNAL_SCENE_CHANGE_EVENT_NAME,
   ExternalSceneChangeEventSchema,
+  AppearanceSettingPayloadSchema,
+  ContextPresetStorePayloadSchema,
+  DeletePersistenceSettingArgsSchema,
+  KeymapBindingStorePayloadSchema,
+  LoadPersistenceSettingArgsSchema,
+  OperationHistoryStorePayloadSchema,
+  SavePersistenceSettingArgsSchema,
+  SmartViewStoreDocumentPayloadSchema,
+  UsageSummaryStorePayloadSchema,
   type ExternalSceneChangeEvent,
+  type PersistenceCardType,
   type PlatformCommandCall,
   type PlatformCommandName,
 } from './commands';
@@ -141,7 +151,92 @@ export const platformClient = {
     invokePlatformCommand('check_external_scene_changes', args),
   testProviderConnection: (args: PlatformCommandCall['test_provider_connection']['args']) =>
     invokePlatformCommand('test_provider_connection', args),
+  loadPersistenceSetting: (args: PlatformCommandCall['load_persistence_setting']['args']) =>
+    invokePlatformCommand('load_persistence_setting', args),
+  savePersistenceSetting: (args: PlatformCommandCall['save_persistence_setting']['args']) =>
+    invokePlatformCommand('save_persistence_setting', args),
+  deletePersistenceSetting: (args: PlatformCommandCall['delete_persistence_setting']['args']) =>
+    invokePlatformCommand('delete_persistence_setting', args),
 };
+
+// 类型化封装复用 load_project_cards / save_world_card / delete_card：
+// 先按对应 schema 校验，再映射成项目目录内单文件 JSON 卡片，不新增 Rust 命令。
+// 密钥不出主进程，任何文档都不含密钥或请求头。
+export const persistenceCardDirectoryByType: Readonly<Record<PersistenceCardType, string>> = {
+  smart_view_store: 'settings/persistence/smart-view-store',
+  context_preset_store: 'settings/persistence/context-preset-store',
+  operation_history_store: 'settings/persistence/operation-history-store',
+  usage_summary_store: 'settings/persistence/usage-summary-store',
+  keymap_binding_store: 'settings/persistence/keymap-binding-store',
+  appearance_setting_store: 'settings/persistence/appearance-setting-store',
+};
+
+export const persistenceCardSchemas = {
+  smart_view_store: SmartViewStoreDocumentPayloadSchema,
+  context_preset_store: ContextPresetStorePayloadSchema,
+  operation_history_store: OperationHistoryStorePayloadSchema,
+  usage_summary_store: UsageSummaryStorePayloadSchema,
+  keymap_binding_store: KeymapBindingStorePayloadSchema,
+  appearance_setting_store: AppearanceSettingPayloadSchema,
+} as const;
+
+export function buildPersistenceCardJson(
+  cardType: PersistenceCardType,
+  settingKey: string,
+  document: unknown,
+): Record<string, unknown> {
+  const schema = persistenceCardSchemas[cardType];
+  const parsed = schema.safeParse(document);
+  if (!parsed.success) {
+    throw new PlatformCommandValidationError('save_world_card', 'args', formatIssues(parsed.error));
+  }
+  return { settingKey, cardType, document: parsed.data };
+}
+
+export async function saveTypedPersistenceCard(
+  args: PlatformCommandCall['save_persistence_setting']['args'],
+): Promise<PlatformCommandCall['save_world_card']['result']> {
+  const parsed = SavePersistenceSettingArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    throw new PlatformCommandValidationError('save_world_card', 'args', formatIssues(parsed.error));
+  }
+  const cardJson = buildPersistenceCardJson(parsed.data.cardType, parsed.data.settingKey, parsed.data.document);
+  return platformClient.saveWorldCard({
+    projectId: parsed.data.projectId,
+    cardType: parsed.data.cardType,
+    cardJson,
+  });
+}
+
+export async function loadTypedPersistenceCard(
+  args: PlatformCommandCall['load_persistence_setting']['args'],
+): Promise<Record<string, unknown>> {
+  const parsed = LoadPersistenceSettingArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    throw new PlatformCommandValidationError('load_project_cards', 'args', formatIssues(parsed.error));
+  }
+  const loaded = await platformClient.loadProjectCards({ projectId: parsed.data.projectId });
+  const expectedRelativePath = `${persistenceCardDirectoryByType[parsed.data.cardType]}/${parsed.data.settingKey}.json`;
+  const found = loaded.cards.find(
+    (card) => card.cardType === parsed.data.cardType && card.relativePath === expectedRelativePath,
+  );
+  return (found?.content.document as Record<string, unknown> | undefined) ?? {};
+}
+
+export async function deleteTypedPersistenceCard(
+  args: PlatformCommandCall['delete_persistence_setting']['args'],
+): Promise<boolean> {
+  const parsed = DeletePersistenceSettingArgsSchema.safeParse(args);
+  if (!parsed.success) {
+    throw new PlatformCommandValidationError('delete_card', 'args', formatIssues(parsed.error));
+  }
+  await platformClient.deleteCard({
+    projectId: parsed.data.projectId,
+    cardType: parsed.data.cardType,
+    cardId: parsed.data.settingKey,
+  });
+  return true;
+}
 
 export async function listenExternalSceneChanges(
   onEvent: (event: ExternalSceneChangeEvent) => void,

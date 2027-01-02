@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { StoryTimeKeySchema } from "../storytime";
 import type { ResolvedTick } from "../storytime";
-import { compareTimelineAxes, TimelineEventSchema } from "./timeline";
-import type { TimelineAxisContext } from "./timeline";
+import {
+  buildSharedTimelineSource,
+  compareTimelineAxes,
+  TimelineEventSchema,
+} from "./timeline";
+import type { SharedTimelineSourceStateEvent, TimelineAxisContext } from "./timeline";
 
 const EVENT_ONE = "01900000-0000-7000-8000-000000000061";
 const EVENT_TWO = "01900000-0000-7000-8000-000000000062";
@@ -87,5 +91,85 @@ describe("compareTimelineAxes", () => {
     expect(comparison.storyTimeOrderIds).not.toContain(undated.eventId);
     expect(comparison.entries[3].storyTimeRank).toBeNull();
     expect(comparison.entries[3].isFlashback).toBeNull();
+  });
+});
+
+describe("buildSharedTimelineSource", () => {
+  const SCENE_TEAHOUSE = "01900000-0000-7000-8000-000000000071";
+  const SCENE_FLASHBACK = "01900000-0000-7000-8000-000000000072";
+  const STATE_EVENT_ID = "01900000-0000-7000-8000-000000000073";
+
+  const stateEvents: SharedTimelineSourceStateEvent[] = [
+    {
+      eventId: STATE_EVENT_ID,
+      characterId: VIEWPOINT_SHEN,
+      sceneId: SCENE_TEAHOUSE,
+      eventKind: 'identity_fact',
+      storyTimeKey: StoryTimeKeySchema.parse({
+        precision: 'day',
+        startTick: 20,
+        endTick: 20,
+      }),
+      occurredAt: '2027-01-02T08:00:00Z',
+      summary: '沈砚在茶馆亮出卷宗',
+    },
+  ];
+
+  it("结构节点与状态事件流共用同一故事时间排序键", () => {
+    const source = buildSharedTimelineSource({
+      nodes: [
+        {
+          nodeId: SCENE_TEAHOUSE,
+          parentNodeId: null,
+          levelKind: 'scene',
+          displayTitle: '沈砚与林清在茶馆',
+          narrativeOrder: 1,
+          storyTimeKey: StoryTimeKeySchema.parse({ precision: 'day', startTick: 10, endTick: 10 }),
+        },
+        {
+          nodeId: SCENE_FLASHBACK,
+          parentNodeId: null,
+          levelKind: 'scene',
+          displayTitle: '三年前雨夜',
+          narrativeOrder: 2,
+          storyTimeKey: StoryTimeKeySchema.parse({ precision: 'day', startTick: 2, endTick: 3 }),
+        },
+      ],
+      stateEvents,
+    });
+    expect(source.events).toHaveLength(3);
+    expect(source.storyTimeOrderIds).toEqual([
+      SCENE_FLASHBACK,
+      SCENE_TEAHOUSE,
+      STATE_EVENT_ID,
+    ]);
+    expect(source.flashbackEventIds).toEqual([SCENE_FLASHBACK]);
+    expect(source.entries[1].event.eventId).toBe(STATE_EVENT_ID);
+    expect(source.entries[1].event.title).toBe('沈砚在茶馆亮出卷宗');
+    expect(source.entries[1].storyTimeRank).toBe(3);
+  });
+
+  it("未标故事时间的状态事件不进入故事时间轴，也不以 occurredAt 伪造顺序", () => {
+    const undated: SharedTimelineSourceStateEvent = {
+      ...stateEvents[0],
+      eventId: '01900000-0000-7000-8000-000000000074',
+      storyTimeKey: null,
+    };
+    const source = buildSharedTimelineSource({
+      nodes: [
+        {
+          nodeId: SCENE_TEAHOUSE,
+          parentNodeId: null,
+          levelKind: 'scene',
+          displayTitle: '茶馆',
+          narrativeOrder: 0,
+          storyTimeKey: StoryTimeKeySchema.parse({ precision: 'day', startTick: 10, endTick: 10 }),
+        },
+      ],
+      stateEvents: [undated],
+    });
+    expect(source.storyTimeOrderIds).toEqual([SCENE_TEAHOUSE]);
+    expect(source.entries[1].storyTimeRank).toBeNull();
+    expect(source.entries[1].axisRelation).toBe('undated');
   });
 });

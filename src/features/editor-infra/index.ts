@@ -1,10 +1,22 @@
 export {
   AutosaveController,
   DEFAULT_AUTOSAVE_DEBOUNCE_MS,
+  SceneSaveQueue,
   type AutosaveControllerOptions,
   type EditorAppearanceSettings,
+  type SaveSceneTextCallback,
   type SaveTextCallback,
+  type SceneSaveQueueOptions,
+  type SceneSaveTask,
 } from "./autosave-controller";
+export {
+  SceneSaveSerializer,
+  type SceneWriteCanceller,
+  type SceneWriteRequest,
+  type SceneWriteScheduler,
+  type SceneWriteTarget,
+  type SceneWriteTransport,
+} from "./scene-save-serializer";
 export {
   EDITOR_FIXED_HEIGHT_CSS,
   createAppearanceExtensions,

@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import type { BookScanMode } from '../../core/consistency/book-scan';
+import type { BookScanMode, BookScanReport } from '../../core/consistency/book-scan';
+import type { RuleSetting } from '../../core/consistency/rule-settings';
 import type { ConsistencyIssue, RuleSeverity, SceneTimelineEntry } from '../../core/consistency/rule-engine';
 import { ConsistencyIssueList } from './ConsistencyIssueList';
+import { RuleSettingsPanel } from './RuleSettingsPanel';
 import './review-ui.css';
 
 export interface IssueLocationPayload {
@@ -20,6 +22,11 @@ export interface ReviewPanelProps {
   readonly onSuppressIssues: (suppressionKeys: readonly string[]) => void;
   readonly onRestoreSuppressedKey?: (suppressionKey: string) => void;
   readonly onScanBook?: (mode: BookScanMode) => void;
+  readonly bookScanReport?: BookScanReport | null;
+  readonly ruleSettings?: readonly RuleSetting[];
+  readonly onToggleRule?: (ruleId: string, enabled: boolean) => void;
+  readonly onChangeRuleSeverity?: (ruleId: string, severity: RuleSetting['severity']) => void;
+  readonly onRestoreRuleSuppressedKey?: (ruleId: string, suppressionKey: string) => void;
   readonly disabled?: boolean;
 }
 
@@ -38,9 +45,14 @@ export function ReviewPanel({
   onSuppressIssues,
   onRestoreSuppressedKey,
   onScanBook,
+  bookScanReport,
+  ruleSettings,
+  onToggleRule,
+  onChangeRuleSeverity,
+  onRestoreRuleSuppressedKey,
   disabled = false,
 }: ReviewPanelProps) {
-  const [activeView, setActiveView] = useState<'issues' | 'summary'>('issues');
+  const [activeView, setActiveView] = useState<'issues' | 'rules' | 'summary'>('issues');
   const [bookScanMode, setBookScanMode] = useState<BookScanMode>('full');
   const counts = SEVERITIES.map((severity) => ({
     severity,
@@ -72,6 +84,16 @@ export function ReviewPanel({
         >
           一致性问题清单（<span className="xi-numeric">{issues.length}</span>）
         </button>
+        {ruleSettings !== undefined && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'rules'}
+            onClick={() => setActiveView('rules')}
+          >
+            规则配置（<span className="xi-numeric">{ruleSettings.filter((setting) => setting.enabled).length}</span>）
+          </button>
+        )}
         <button
           type="button"
           role="tab"
@@ -108,7 +130,27 @@ export function ReviewPanel({
         </div>
       )}
 
-      {activeView === 'issues' ? (
+      {bookScanReport !== undefined && bookScanReport !== null && (
+        <p className="review-ui__meta" aria-label="全书扫描进度">
+          {describeBookScanMode(bookScanReport.progress.mode)}：
+          <span className="xi-numeric">{bookScanReport.progress.totalScenes}</span> 场景 ·
+          错误 <span className="xi-numeric">{bookScanReport.counts.error}</span> /
+          警告 <span className="xi-numeric">{bookScanReport.counts.warning}</span> /
+          提示 <span className="xi-numeric">{bookScanReport.counts.info}</span> ·
+          已处理 <span className="xi-numeric">{bookScanReport.progress.processedBatches}</span>/
+          <span className="xi-numeric">{bookScanReport.progress.totalBatches}</span> 批
+        </p>
+      )}
+
+      {activeView === 'rules' && ruleSettings !== undefined ? (
+        <RuleSettingsPanel
+          settings={ruleSettings}
+          onToggleRule={onToggleRule}
+          onChangeSeverity={onChangeRuleSeverity}
+          onRestoreSuppressedKey={onRestoreRuleSuppressedKey}
+          disabled={disabled}
+        />
+      ) : activeView === 'issues' ? (
         <ConsistencyIssueList
           issues={issues}
           scenes={scenes}

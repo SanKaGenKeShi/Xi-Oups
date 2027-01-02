@@ -181,16 +181,26 @@ function compareIssues(left: ConsistencyIssue, right: ConsistencyIssue): number 
 export function runConsistencyRules(
   rules: readonly ConsistencyRule[],
   input: ConsistencyCheckInput,
-  policy: RulePolicy = EMPTY_POLICY,
+  policy: RulePolicy | { readonly settings: readonly import("./rule-settings").RuleSetting[] } = EMPTY_POLICY,
 ): ConsistencyIssue[] {
-  const suppressedKeys = new Set(policy.suppressedKeys ?? []);
+  const effectivePolicy: RulePolicy =
+    "settings" in policy
+      ? {
+          enabled: Object.fromEntries(policy.settings.map((setting) => [setting.ruleId, setting.enabled])),
+          severityOverrides: Object.fromEntries(
+            policy.settings.map((setting) => [setting.ruleId, setting.severity]),
+          ),
+          suppressedKeys: [...new Set(policy.settings.flatMap((setting) => setting.suppressedKeys))],
+        }
+      : policy;
+  const suppressedKeys = new Set(effectivePolicy.suppressedKeys ?? []);
   const issues: ConsistencyIssue[] = [];
 
   for (const rule of rules) {
-    if (policy.enabled?.[rule.id] === false) {
+    if (effectivePolicy.enabled?.[rule.id] === false) {
       continue;
     }
-    const severity = policy.severityOverrides?.[rule.id] ?? rule.defaultSeverity;
+    const severity = effectivePolicy.severityOverrides?.[rule.id] ?? rule.defaultSeverity;
     for (const emitted of rule.evaluate(input)) {
       const issue: ConsistencyIssue = {
         ...emitted,
