@@ -69,10 +69,12 @@ function restoreSnapshot(project: E2ECreatedProject, snapshotId: string): Promis
 
 function searchManuscript(projectId: string, query: string): Promise<E2ESearchResult> {
   return bridge.invoke('search_manuscript', {
-    projectId,
-    query,
-    scopes: ['manuscript'],
-    limit: 50,
+    args: {
+      projectId,
+      query,
+      scopes: ['manuscript'],
+      limit: 50,
+    },
   }) as Promise<E2ESearchResult>;
 }
 

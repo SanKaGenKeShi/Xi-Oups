@@ -810,6 +810,7 @@ pub fn run() {
             .plugin(tauri_plugin_wdio_webdriver::init());
     }
     app_builder
+        .manage(commands::CommandState::default())
         .manage(std::sync::Arc::new(commands::CommandState::default()))
         .setup(|app| {
             start_external_watches_for_app(app.handle());

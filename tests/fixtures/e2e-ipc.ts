@@ -50,11 +50,11 @@ export function getE2EInvokeBridge(): E2EInvokeBridge {
             title: payload.title,
             creationMode: 'novel',
             defaultFormatPresetId: 'novel-default',
-            parentDirectory: payload.projectsRoot,
+            parentDirectory: '',
           });
           return { project, sceneId: crypto.randomUUID() };
         })();
-      }, JSON.stringify({ title, projectsRoot: E2E_PROJECTS_ROOT })) as {
+      }, JSON.stringify({ title })) as {
         project: E2ECreatedProject;
         sceneId: string;
       };

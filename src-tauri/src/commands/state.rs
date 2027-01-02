@@ -271,10 +271,14 @@ pub(crate) fn candidate_project_directories() -> BTreeMap<String, PathBuf> {
             if let Ok(entries) = fs::read_dir(&directory) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_dir()
-                        && !path.join(db::INDEX_FILE_NAME).is_file()
-                        && path.file_name().is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+                    if !path.is_dir()
+                        || path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
                     {
+                        continue;
+                    }
+                    if path.join(db::INDEX_FILE_NAME).is_file() {
+                        discovered.insert(path.to_string_lossy().into_owned(), path);
+                    } else {
                         stack.push(path);
                     }
                 }
@@ -897,4 +901,25 @@ mod tests {
         }
         fs::remove_dir_all(parent).unwrap();
     }
+    #[test]
+    #[serial_test::serial]
+    fn candidate_project_directories_discovers_indexed_project_subdirectories() {
+        let parent = std::env::temp_dir().join(format!(
+            "xiopus-discovery-{}-{}",
+            std::process::id(),
+            db::new_stable_id()
+        ));
+        fs::create_dir_all(&parent).unwrap();
+        let project_directory = parent.join(format!("xiopus-{}", db::new_stable_id()));
+        fs::create_dir_all(&project_directory).unwrap();
+        {
+            let _connection = db::open_project_db(&project_directory).unwrap();
+        }
+        set_test_projects_root_override(Some(parent.clone()));
+        let discovered = candidate_project_directories();
+        assert!(discovered.contains_key(&project_directory.to_string_lossy().into_owned()));
+        set_test_projects_root_override(None);
+        fs::remove_dir_all(&parent).unwrap();
+    }
+
 }
